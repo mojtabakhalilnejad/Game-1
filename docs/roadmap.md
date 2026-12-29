@@ -68,7 +68,8 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Theme and components | 191,621 |
 | App session layer | 128,210 |
 | Chat and call screens | 199,264 |
-| **Total** | **1,790,066** |
+| Evidence, notebook and puzzles | 241,038 |
+| **Total** | **2,031,104** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 

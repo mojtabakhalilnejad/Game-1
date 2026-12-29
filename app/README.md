@@ -1,13 +1,13 @@
 # game_app
 
-The game client. So far: the theme, the reusable right-to-left components, the
-session layer, the case list, chat, call and voice-message screens and, in the
-mock flavor only, the technology proof of
+The game client: the theme, the reusable right-to-left components, the session
+layer, the case list, chat, call, evidence, notebook and puzzle screens and, in
+the mock flavor only, the technology proof of
 `docs/adr/0001-client-technology.md`. Sample text in the proof and the gallery
-is invented; the screen tests use case 1.
+is invented; the screen tests use case 1 and small invented cases.
 
-Not built yet: evidence, notebook, puzzle and hint screens (a case stops at its
-first puzzle), and sound playback.
+Not built yet: sound playback. Case 1 has no picture files yet, so every picture
+is a placeholder with its description.
 
 ## Layout
 
@@ -18,7 +18,7 @@ first puzzle), and sound playback.
 | `lib/ui/strings.dart` | Every interface label |
 | `lib/ui/session/` | Loads a bundled case, plays and saves it, and turns its history into chat threads |
 | `lib/ui/case_library.dart`, `home_screen.dart` | Loads the bundled cases and lists them |
-| `lib/ui/play/` | Case shell, thread list, chat and calls |
+| `lib/ui/play/` | Case shell, thread list, chat, calls, evidence, notebook and puzzles |
 | `lib/ui/display_text.dart`, `content_text.dart` | Persian digits, mixed-direction text |
 | `lib/proof/` | Benchmark, report, cold start and component gallery; mock flavor only |
 | `assets/fonts/SOURCES.md` | Font origin, hashes and licences |
@@ -46,8 +46,17 @@ skips the typing delay. With reduced motion there is no delay; with a screen
 reader there is a button for the next message instead. A call is answered and
 ended by the player; leaving it keeps it waiting.
 
-A puzzle screen plugs in as `HomeScreen.puzzleBuilder` and plays through the
-`GameSession` it is given.
+## Puzzles and notebook
+
+`PuzzleScreen` is the default `HomeScreen.puzzleBuilder`. Unsubmitted answers
+live in `GameSession.drafts`, in memory only. A code is submitted as typed; only
+where the puzzle accepts any digits are they shown, and submitted, in Persian.
+A number pad appears only for such a puzzle whose answers are all digits.
+
+No screen reads a solution, apart from that choice of keyboard. The order starts
+as authored. "People met" are those who have sent a message or called.
+Conclusions in the notebook are the submitted answers of contradiction, picture
+and accusation puzzles.
 
 ## Toolchain
 
@@ -68,12 +77,31 @@ Run from `app/`. Building needs an Android SDK.
 
 | Store | Run on a phone | Build |
 |---|---|---|
-| mock (default) | `flutter run --flavor mock` | `flutter build apk --release --flavor mock --split-per-abi` |
-| Cafe Bazaar | `flutter run --flavor bazaar` | `flutter build apk --release --flavor bazaar --split-per-abi` |
-| Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi` |
+| mock (default) | `flutter run --flavor mock` | `flutter build apk --release --flavor mock --split-per-abi --split-debug-info=build/symbols` |
+| Cafe Bazaar | `flutter run --flavor bazaar` | `flutter build apk --release --flavor bazaar --split-per-abi --split-debug-info=build/symbols` |
+| Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
 `python3 ../tool/check_apk_billing.py bazaar <apk>`.
+
+## APK size
+
+The limit is 20,000,000 bytes per APK. Release builds use `--split-debug-info`,
+which moves the Dart debug symbols out of the APK. Stack traces from such a build
+are addresses, not names.
+
+To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
+run that built that APK (symbols of any other build do not work), save the whole
+trace, with its `***` header lines, to a file, and pick the file for the
+phone's processor:
+
+    flutter symbolize -i trace.txt -d app.android-arm64.symbols
+
+(`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
+`x86_64`.) GitHub deletes the artifact after 90 days at most: before any store
+release, keep a permanent copy of its symbols.
+
+R8 and resource shrinking are on (the Flutter default for release builds).
 
 The bazaar flavor downloads from jitpack.io and the myket flavor from
 maven.myket.ir. No flavor makes a purchase or holds a store key. Release

@@ -26,14 +26,14 @@ Duration typingDelay(int length) =>
 /// that a long history is not laid out to get there.
 const _anchorAtEnd = 30;
 
-Route<void> _chatRoute(CaseView view, String threadId) =>
+Route<void> chatRoute(CaseView view, String threadId) =>
     MaterialPageRoute<void>(
       builder: (_) => ChatScreen(view: view, threadId: threadId),
     );
 
 void openThread(BuildContext context, CaseView view, String threadId) {
   if (!isOnTop(context)) return;
-  unawaited(Navigator.of(context).push(_chatRoute(view, threadId)));
+  unawaited(Navigator.of(context).push(chatRoute(view, threadId)));
 }
 
 class ChatScreen extends StatefulWidget {
@@ -432,7 +432,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
           NoticeAction(Strings.open, () {
             if (!isOnTop(context)) return;
             unawaited(
-              Navigator.of(context).pushReplacement(_chatRoute(view, threadId)),
+              Navigator.of(context).pushReplacement(chatRoute(view, threadId)),
             );
           }, primary: true),
         ],

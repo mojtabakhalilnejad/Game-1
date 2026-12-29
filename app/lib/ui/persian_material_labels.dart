@@ -46,6 +46,48 @@ class PersianMaterialLabels extends DefaultMaterialLocalizations {
       toPersianDigits('زبانهٔ $tabIndex از $tabCount');
 }
 
+/// The actions a screen reader offers on a list that can be reordered.
+class PersianWidgetsLabels extends DefaultWidgetsLocalizations {
+  const PersianWidgetsLabels();
+
+  static const delegate = _WidgetsDelegate();
+
+  @override
+  TextDirection get textDirection => TextDirection.rtl;
+
+  @override
+  String get reorderItemUp => Strings.moveUp;
+
+  @override
+  String get reorderItemDown => Strings.moveDown;
+
+  @override
+  String get reorderItemLeft => Strings.moveDown;
+
+  @override
+  String get reorderItemRight => Strings.moveUp;
+
+  @override
+  String get reorderItemToStart => Strings.moveToStart;
+
+  @override
+  String get reorderItemToEnd => Strings.moveToEnd;
+}
+
+class _WidgetsDelegate extends LocalizationsDelegate<WidgetsLocalizations> {
+  const _WidgetsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<WidgetsLocalizations> load(Locale locale) =>
+      SynchronousFuture(const PersianWidgetsLabels());
+
+  @override
+  bool shouldReload(_WidgetsDelegate old) => false;
+}
+
 class _Delegate extends LocalizationsDelegate<MaterialLocalizations> {
   const _Delegate();
 

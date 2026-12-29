@@ -42,3 +42,10 @@ bool startsLeftToRight(String text) {
   final strong = _strong.firstMatch(text);
   return strong != null && strong[0]!.codeUnitAt(0) < 0x0600;
 }
+
+/// Whether the first strong letter is Persian or Arabic. Unlike
+/// [startsLeftToRight], text of digits alone counts as left to right.
+bool startsRightToLeft(String text) {
+  final strong = _strong.firstMatch(text);
+  return strong != null && strong[0]!.codeUnitAt(0) >= 0x0600;
+}

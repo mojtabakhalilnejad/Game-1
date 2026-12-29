@@ -7,6 +7,7 @@ import 'components/app_bars.dart';
 import 'components/states.dart';
 import 'content_text.dart';
 import 'play/case_view.dart';
+import 'play/puzzle_screen.dart';
 import 'session/game_session.dart';
 import 'strings.dart';
 import 'theme/theme.dart';
@@ -17,7 +18,7 @@ class HomeScreen extends StatefulWidget {
     super.key,
     this.footer,
     this.load = loadLibrary,
-    this.puzzleBuilder = puzzleNotBuilt,
+    this.puzzleBuilder = puzzleScreen,
   });
 
   final Widget? footer;

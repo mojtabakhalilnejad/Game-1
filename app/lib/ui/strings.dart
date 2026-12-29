@@ -33,6 +33,65 @@ abstract final class Strings {
   static const clue = 'سرنخ پیداشده';
   static const conclusion = 'برداشت شما (ثابت‌نشده)';
   static const selected = 'انتخاب‌شده';
+
+  // Evidence.
+  static const newEvidence = 'تازه';
+  static const noEvidenceTitle = 'هنوز مدرکی نیست';
+  static const noEvidenceMessage = 'هر چه پیدا کنید اینجا می‌آید.';
+  static const kindPhoto = 'عکس';
+  static const kindMessage = 'پیام';
+  static const kindLog = 'گزارش ثبت‌شده';
+  static const kindRecording = 'صدای ضبط‌شده';
+  static const kindDocument = 'سند';
+  static const kindObject = 'شیء';
+  static const enlarge = 'بزرگ‌نمایی تصویر';
+  static const zoomIn = 'بزرگ‌تر';
+  static const zoomOut = 'کوچک‌تر';
+
+  // Notebook.
+  static const tabFindings = 'یافته‌ها';
+  static const tabTimeline = 'خط زمانی';
+  static const tabPeople = 'آدم‌ها';
+  static const currentGoal = 'هدف فعلی';
+  static const cluesHeading = 'سرنخ‌ها';
+  static const conclusionsHeading = 'برداشت‌های شما';
+  static const noCluesMessage = 'هنوز سرنخی پیدا نکرده‌اید.';
+  static const noConclusions = 'هنوز برداشتی ثبت نکرده‌اید.';
+  static const noTimelineTitle = 'خط زمانی هنوز خالی است';
+  static const noTimelineMessage = 'آنچه روشن شود اینجا به ترتیب می‌آید.';
+  static const noPeopleTitle = 'هنوز با کسی آشنا نشده‌اید';
+  static const noPeopleMessage = 'هر کس با شما حرف بزند اینجا می‌آید.';
+  static String doesNotFit(String evidence, String statement) =>
+      'مدرک «$evidence» با این حرف جور در نمی‌آید: $statement';
+
+  // Puzzle screens.
+  static const seeEvidence = 'دیدن مدارک';
+  static const codeTooLong = 'پاسخ از ۲۵۶ نویسه بلندتر است. کوتاه‌ترش کنید.';
+  static const orderHelp =
+      'برای جابه‌جا کردن، دکمه‌های بالا و پایین را بزنید یا دسته را بکشید.';
+  static const dragHandle = 'کشیدن';
+  static const moveUp = 'بالا بردن';
+  static const moveDown = 'پایین بردن';
+  static const moveToStart = 'بردن به اول';
+  static const moveToEnd = 'بردن به آخر';
+  static String moveItemUp(String item) => 'بالا بردن «$item»';
+  static String moveItemDown(String item) => 'پایین بردن «$item»';
+  static String movedTo(String item, int place) =>
+      toPersianDigits('«$item» به جایگاه $place رفت.');
+  static const noChoices = 'مدرکی برای انتخاب ندارید.';
+  static const accusationQuestion = 'گزارش نهایی را ثبت می‌کنید؟';
+  static const accusationFinal = 'بعد از ثبت، نمی‌توان آن را تغییر داد.';
+  static const fileReport = 'ثبت نهایی';
+  static const reviewReport = 'بازبینی';
+  static const solved = 'پاسخ درست بود';
+  static const reportFiled = 'گزارش ثبت شد';
+  static const backToChat = 'بازگشت به گفت‌وگو';
+  static const actionRefused = 'این کار انجام نشد. دوباره تلاش کنید.';
+  static String hintCount(int shown, int total) =>
+      toPersianDigits('راهنمایی‌های دیده‌شده: $shown از $total');
+  static const lastHintQuestion = 'آخرین راهنمایی را می‌خواهید؟';
+  static const lastHintExplain = 'این راهنمایی تقریباً پاسخ را می‌گوید.';
+  static const showLastHint = 'نشان بده';
   static const codeLabel = 'رمز';
   static const submit = 'ثبت پاسخ';
   static const wrongAnswer = 'درست نبود. دوباره تلاش کنید.';
@@ -68,10 +127,6 @@ abstract final class Strings {
   static const navMessages = 'پیام‌ها';
   static const navEvidence = 'مدارک';
   static const navNotebook = 'دفترچه';
-  static const evidenceSoonTitle = 'بخش مدارک هنوز ساخته نشده';
-  static const notebookSoonTitle = 'دفترچه هنوز ساخته نشده';
-  static const soonMessage =
-      'در نسخهٔ بعدی اضافه می‌شود. پیشرفت شما نگه داشته می‌شود.';
   static const noMessages = 'هنوز پیامی نیست';
   static const waitingForYou = 'منتظر شما';
   static const newMessages = 'پیام‌های تازه';
@@ -89,14 +144,10 @@ abstract final class Strings {
   static const endCall = 'پایان تماس';
   static const callTranscript = 'متن تماس';
 
-  // Puzzles, until their screens exist.
+  // Puzzles.
   static const puzzleWaiting = 'یک معما منتظر شماست.';
   static const openPuzzle = 'دیدن معما';
   static const puzzleTitle = 'معما';
-  static const puzzleNotBuiltTitle = 'این بخش هنوز ساخته نشده';
-  static const puzzleNotBuiltMessage =
-      'معماها در نسخهٔ بعدی اضافه می‌شوند. تا آن وقت بازی از اینجا جلوتر '
-      'نمی‌رود. پیشرفت شما نگه داشته می‌شود.';
 
   // Session.
   static const writeFailed = 'پیشرفت تازه ذخیره نشد.';

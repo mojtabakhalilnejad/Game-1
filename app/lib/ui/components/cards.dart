@@ -14,6 +14,8 @@ class EvidenceCard extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.selected,
+    this.badge,
+    this.detailLines,
   });
 
   final String title;
@@ -23,6 +25,12 @@ class EvidenceCard extends StatelessWidget {
 
   /// Null where nothing is picked.
   final bool? selected;
+
+  /// A short mark, such as "new".
+  final String? badge;
+
+  /// Cuts a long [detail].
+  final int? detailLines;
 
   @override
   Widget build(BuildContext context) {
@@ -53,9 +61,18 @@ class EvidenceCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (badge != null)
+                          Text(
+                            badge!,
+                            style: TextStyles.caption.copyWith(
+                              color: AppColors.amber,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ContentText(title, style: TextStyles.label),
                         ContentText(
                           detail,
+                          maxLines: detailLines,
                           style: TextStyles.small.copyWith(
                             color: AppColors.textMuted,
                           ),
@@ -131,7 +148,10 @@ class DocumentCard extends StatelessWidget {
                       style: TextStyles.manuscript,
                     ),
                   ),
-                if (body != null) ContentText(body!, style: TextStyles.small),
+                // Each line takes its own direction.
+                if (body != null)
+                  for (final line in body!.split('\n'))
+                    ContentText(line, style: TextStyles.small),
                 if (footer != null)
                   Align(
                     alignment: AlignmentDirectional.centerStart,

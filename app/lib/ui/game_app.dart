@@ -16,7 +16,10 @@ class GameApp extends StatelessWidget {
       title: Strings.appTitle,
       debugShowCheckedModeBanner: false,
       theme: buildInkTheme(),
-      localizationsDelegates: const [PersianMaterialLabels.delegate],
+      localizationsDelegates: const [
+        PersianMaterialLabels.delegate,
+        PersianWidgetsLabels.delegate,
+      ],
       // The whole app is Persian, so it is right-to-left on every device.
       builder: (context, child) =>
           Directionality(textDirection: TextDirection.rtl, child: child!),
