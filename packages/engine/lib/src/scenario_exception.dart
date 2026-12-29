@@ -7,6 +7,9 @@ enum ScenarioError {
   unknownField,
   invalidValue,
   duplicateId,
+
+  /// One JSON object has the same key twice.
+  duplicateKey,
   missingReference,
   invalidPuzzle,
   flagType,

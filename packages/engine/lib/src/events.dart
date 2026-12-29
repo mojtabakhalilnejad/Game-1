@@ -56,7 +56,8 @@ final class CallReceived extends GameEvent {
 }
 
 final class ChoiceOffered extends GameEvent {
-  const ChoiceOffered(this.nodeId, this.threadId, this.optionIds);
+  ChoiceOffered(this.nodeId, this.threadId, Iterable<String> optionIds)
+    : optionIds = List.unmodifiable(optionIds);
   final String nodeId;
   final String threadId;
 
