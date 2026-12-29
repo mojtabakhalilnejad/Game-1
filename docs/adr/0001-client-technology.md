@@ -28,14 +28,15 @@ The game is a text, list, image and audio interface, not a simulation. The decid
 
 ## Consequences
 - The engine package must not import Flutter, so it runs in fast tests and could serve other clients.
-- Each store gets its own build flavor holding only that store's billing code.
-- The Bazaar package is the weakest dependency. If it fails on the pinned Flutter version, write a thin adapter over Bazaar's native Poolakey SDK. Store code stays behind one interface, so the engine is unaffected.
+- Each store gets its own Android build flavor holding only that store's billing code.
+- Amended in Phase 1, task 1: both stores use their native Android SDK directly (Poolakey 2.2.0, Myket billing 2.2), behind one small Kotlin interface. Flutter packages would put both stores in every APK, and Bazaar's is ageing.
+- Both SDKs come from their own Maven servers, each limited to its own package group.
 
 ## Proof required in the first Phase 1 task
-Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release or profile build, model and OS build named in the report. Stop and reopen this decision if any of these fails:
+Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release build, model and OS build named in the report. Stop and reopen this decision if any of these fails:
 1. Release APK without media is 20 MB or less per ABI.
 2. Performance on that phone, with a chat of 500 mixed Persian and Latin messages:
-   - Scrolling for 30 seconds in profile mode: at most 5% of frames over 16.7 ms, at most 1% over 33 ms, none over 100 ms.
+   - Automatic scrolling for 30 seconds, frame time as max(build, raster) from Flutter's frame timings: at most 5% of frames over 16.7 ms, at most 1% over 33 ms, none over 100 ms.
    - Cold start to a usable home screen: median of 5 runs at most 3 seconds.
    - Memory (total PSS) after the scroll: at most 250 MB.
 3. Both store packages compile on the pinned version, each in its own flavor, with no real purchase.

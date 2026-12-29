@@ -1,0 +1,53 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'sample_messages.dart';
+import 'theme.dart';
+
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({super.key, required this.message});
+
+  final SampleMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final outgoing = message.outgoing;
+    return Align(
+      // "Start" is the right edge in right-to-left layout.
+      alignment: outgoing
+          ? AlignmentDirectional.centerStart
+          : AlignmentDirectional.centerEnd,
+      child: FractionallySizedBox(
+        widthFactor: 0.85,
+        child: Align(
+          alignment: outgoing
+              ? AlignmentDirectional.centerStart
+              : AlignmentDirectional.centerEnd,
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: outgoing ? inkBubbleOut : inkBubbleIn,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  message.text,
+                  textDirection: startsLeftToRight(message.text)
+                      ? TextDirection.ltr
+                      : TextDirection.rtl,
+                ),
+                Text(
+                  message.time,
+                  style: const TextStyle(fontSize: 11, color: inkTurquoise),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,116 @@
+name: android
+on:
+  pull_request:
+    paths: ['app/**', 'tool/**', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['app/**', 'tool/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+# Toolchain: Flutter 3.50.4 (Dart 3.14.4) from tool/install_flutter.sh; Gradle,
+# AGP, Kotlin and Android SDK versions are pinned in app/android/.
+env:
+  JAVA_VERSION: '17.0.16+8'
+  FLUTTER_DIR: ${{ github.workspace }}/../flutter-sdk
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock') }}
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics && flutter --version
+      - run: python3 -m unittest discover -s tool
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: dart format --output=none --set-exit-if-changed .
+        working-directory: app
+      - run: flutter analyze
+        working-directory: app
+      - run: flutter test
+        working-directory: app
+      - name: Upload golden differences
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: golden-failures
+          path: app/test/failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  apk:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [mock, bazaar, myket]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-${{ matrix.flavor }}-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - name: Print toolchain versions
+        run: |
+          flutter config --no-analytics
+          flutter --version
+          java -version
+          grep distributionUrl app/android/gradle/wrapper/gradle-wrapper.properties
+          grep -E 'com.android.application|kotlin.android' app/android/settings.gradle.kts
+          grep -E 'compileSdk|targetSdk|minSdk|buildToolsVersion|ndkVersion' app/android/app/build.gradle.kts
+          echo "Android SDK: $ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - run: flutter build apk --release --no-pub --flavor ${{ matrix.flavor }} --split-per-abi
+        working-directory: app
+      - name: Check sizes, store SDKs and checksums
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+        run: |
+          shopt -s nullglob
+          apks=(app/build/app/outputs/flutter-apk/app-*-"$FLAVOR"-release.apk)
+          if [ "${#apks[@]}" -ne 3 ]; then
+            echo "Expected 3 APKs, found ${#apks[@]}"; exit 1
+          fi
+          too_big=0
+          for apk in "${apks[@]}"; do
+            bytes=$(stat -c %s "$apk")
+            echo "$(basename "$apk"): $bytes bytes"
+            # Limit: 20 MB, with 1 MB = 1,000,000 bytes.
+            if [ "$bytes" -gt 20000000 ]; then echo "  over 20 MB"; too_big=1; fi
+          done
+          python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
+          sha256sum "${apks[@]}"
+          exit "$too_big"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: apk-${{ matrix.flavor }}
+          path: app/build/app/outputs/flutter-apk/app-*-${{ matrix.flavor }}-release.apk
+          if-no-files-found: error
+          retention-days: 14
