@@ -113,7 +113,22 @@ state under the new package, and after a major migration they may name ids the
 package no longer has. The UI must tolerate a missing id or text key.
 
 A playthrough holds at most 10000 actions (`maxHistorySteps`), then refuses
-with `historyFull`; only `startOver` gets past that. A file over 8 MiB
+with `historyFull`; only `startOver` gets past that.
+
+A save at the limit, written by the same case and engine version, is valid: it
+loads and its history can be shown, but `apply` returns
+`Rejection.historyFull`. The app should then say that this playthrough has
+reached its length limit and cannot continue, keep the history readable, and
+offer to start over. Call `startOver` only when the player chooses it; the old
+save is kept as `save.kept-N.json`.
+
+After an update the ending check counts the actions left, so a save at or near
+the limit can be refused with `SaveProblem.historyFull`. Its history cannot be
+shown through `load` then. The app should say the same and offer the same; the
+files stay as they are until the player chooses, and a later package with a
+short enough route would load them.
+
+A file over 8 MiB
 (`maxSaveBytes`) is refused and not read in full. Each save rewrites the whole
 file. Measured in the Dart VM on a Linux development machine, not on a phone:
 
@@ -153,15 +168,18 @@ at all. It changes the state only, never the history or the action count.
 When the case or engine version differs from the save's, after migration, the
 engine searches from the state for any ending: open options, right answers and
 one report per outcome, breadth first. It changes neither state nor history.
+A route counts only if it fits in `maxHistorySteps`; an ending reached by the
+last allowed action counts.
 
 | Result | Refusal |
 |---|---|
 | No ending can be reached, including a current node with no accepted action | `noEndingReachable` |
+| No ending within the actions left, and the search stopped at the limit | `historyFull` |
 | More than 20000 different states (`maxSearchStates`) | `endingSearchTooLarge` |
 
 States that no condition can tell apart count once. A counter that only rises,
 or only falls, is merged beyond the numbers it is compared with; one that moves
-both ways without limit can hit the cap. A refused file stays as it is; the
+both ways without limit ends at the state cap or at the action limit. A refused file stays as it is; the
 usual backup and `startOver` rules apply, and a later `CaseMigration` can still
 repair it.
 
@@ -173,7 +191,7 @@ repeated.
 On case 1, in the Dart VM on the development machine (not a phone): at most 882
 states and about 18 ms from the start (worst run 33 ms), 7 ms a quarter in,
 2 ms from the middle on, under 0.5 ms near the end. Reaching the cap on the
-test fixture takes about 0.2 s.
+test fixture takes about 0.3 s.
 
 The scenario schema has no way yet for a retired node to point to a replacement.
 

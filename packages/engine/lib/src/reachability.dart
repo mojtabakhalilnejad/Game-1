@@ -4,13 +4,15 @@
 ///
 /// The search tries everything that can change later play: every open option,
 /// each puzzle's right answer and one report per outcome. Wrong answers and
-/// hints change nothing a condition can read.
+/// hints change nothing a condition can read, but use up actions, so a route
+/// never gains from them. A route must fit in [maxHistorySteps].
 library;
 
 import 'dart:convert';
 
 import 'actions.dart';
 import 'engine.dart';
+import 'limits.dart';
 import 'scenario.dart';
 import 'state.dart';
 
@@ -20,6 +22,10 @@ const maxSearchStates = 20000;
 enum EndingSearch {
   reachable,
   unreachable,
+
+  /// No ending within the actions the playthrough has left, and the search
+  /// stopped at that limit, so a longer route may exist.
+  historyFull,
 
   /// Gave up at [maxSearchStates]; nothing is known.
   tooLarge,
@@ -32,8 +38,18 @@ EndingSearch searchEnding(Engine engine, GameState from) {
   final key = _StateKey(engine.scenario);
   final seen = {key.of(from)};
   // Breadth first, so that a loop that only counts cannot hide a short route.
+  // Every accepted action adds one to the action count, so it also visits
+  // states in order of that count: of the states that share a key, the first
+  // seen has the most actions left, and can do all that the others can. So
+  // leaving the count out of the key cannot lose a route that fits.
   final queue = [from];
+  var cut = false;
   for (var i = 0; i < queue.length; i++) {
+    // Playthrough.apply refuses from here on.
+    if (queue[i].actionCount >= maxHistorySteps) {
+      cut = true;
+      continue;
+    }
     for (final action in _actions(engine, queue[i])) {
       final result = engine.reduce(queue[i], action);
       if (result.rejection != null) continue;
@@ -44,7 +60,7 @@ EndingSearch searchEnding(Engine engine, GameState from) {
       queue.add(next);
     }
   }
-  return EndingSearch.unreachable;
+  return cut ? EndingSearch.historyFull : EndingSearch.unreachable;
 }
 
 List<GameAction> _actions(Engine engine, GameState state) {

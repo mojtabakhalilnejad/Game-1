@@ -19,6 +19,7 @@ import 'dart:convert';
 
 import 'engine.dart';
 import 'integrity.dart';
+import 'limits.dart';
 import 'playthrough.dart';
 import 'reachability.dart';
 import 'scenario.dart';
@@ -95,6 +96,10 @@ enum SaveProblem {
   /// After a version change: the search for an ending gave up, so it is not
   /// known whether the case can be finished.
   endingSearchTooLarge,
+
+  /// After a version change: no ending can be reached in the actions the
+  /// playthrough has left before [maxHistorySteps].
+  historyFull,
 
   /// The journal cannot be read, or does not lead to the saved state.
   invalidHistory,
@@ -204,6 +209,12 @@ class SaveCodec {
         return;
       case EndingSearch.unreachable:
         _refuse(SaveProblem.noEndingReachable, "stuck at '${state.nodeId}'");
+      case EndingSearch.historyFull:
+        _refuse(
+          SaveProblem.historyFull,
+          'no ending within ${maxHistorySteps - state.actionCount} actions '
+          "from '${state.nodeId}'",
+        );
       case EndingSearch.tooLarge:
         _refuse(
           SaveProblem.endingSearchTooLarge,

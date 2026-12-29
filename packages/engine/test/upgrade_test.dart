@@ -49,31 +49,50 @@ CaseMigration repair({String to = '1.1.0', int from = 1}) => CaseMigration(
   },
 );
 
-/// A package in which only a counter reaching [target] leads to the end.
-Scenario counting(int target, {int by = 1, bool blocked = false}) =>
-    versioned('1.1.0', (p) {
-      entry(p, 'nodes', 'n_hub')['options'] = [
-        {
-          'id': 'opt_count',
-          'text_key': 't.opt',
-          'next': 'n_hub',
-          'effects': [
-            {'add_to_flag': 'fx_count', 'by': by},
-          ],
-        },
-        {
-          'id': 'opt_done',
-          'text_key': 't.opt',
-          'next': 'n_end_good',
-          'when': {
-            'all': [
-              {'flag': 'fx_count', 'op': 'gte', 'value': target},
-              if (blocked) {'has_evidence': 'ev_three'},
-            ],
-          },
-        },
-      ];
-    });
+/// A package in which only a counter reaching [target] leads to the end. With
+/// [wide], a second counter must reach it too, so there are many states within
+/// few actions.
+Scenario counting(
+  int target, {
+  int by = 1,
+  bool blocked = false,
+  bool wide = false,
+}) => versioned('1.1.0', (p) {
+  if (wide) {
+    (p['flags']! as List<Object?>).add({'id': 'fx_second', 'initial': 0});
+  }
+  entry(p, 'nodes', 'n_hub')['options'] = [
+    {
+      'id': 'opt_count',
+      'text_key': 't.opt',
+      'next': 'n_hub',
+      'effects': [
+        {'add_to_flag': 'fx_count', 'by': by},
+      ],
+    },
+    if (wide)
+      {
+        'id': 'opt_second',
+        'text_key': 't.opt',
+        'next': 'n_hub',
+        'effects': [
+          {'add_to_flag': 'fx_second', 'by': 1},
+        ],
+      },
+    {
+      'id': 'opt_done',
+      'text_key': 't.opt',
+      'next': 'n_end_good',
+      'when': {
+        'all': [
+          {'flag': 'fx_count', 'op': 'gte', 'value': target},
+          if (wide) {'flag': 'fx_second', 'op': 'gte', 'value': target},
+          if (blocked) {'has_evidence': 'ev_three'},
+        ],
+      },
+    },
+  ];
+});
 
 void main() {
   final engine = engineFor(basicPackage());
@@ -221,17 +240,27 @@ void main() {
       );
     });
 
-    test('a counter moved both ways without limit ends at the cap', () {
-      // It falls in the loop and rises elsewhere, so no values can be merged.
+    test(
+      'a counter moved both ways without limit ends at the action limit',
+      () {
+        // It falls in the loop and rises elsewhere, so no values can be merged.
+        expectRefused(
+          codec.restore(start, counting(50, by: -1)),
+          SaveProblem.historyFull,
+        );
+      },
+    );
+
+    test('a count too long to fit in the history is refused', () {
       expectRefused(
-        codec.restore(start, counting(50, by: -1)),
-        SaveProblem.endingSearchTooLarge,
+        codec.restore(start, counting(maxHistorySteps)),
+        SaveProblem.historyFull,
       );
     });
 
     test('a search over the cap is refused', () {
       expectRefused(
-        codec.restore(start, counting(maxSearchStates * 2)),
+        codec.restore(start, counting(200, wide: true)),
         SaveProblem.endingSearchTooLarge,
       );
     });
@@ -267,6 +296,98 @@ void main() {
       expect(
         bodyOf(codec.encode(loaded.playthrough))['engine_version'],
         engineVersion,
+      );
+    });
+  });
+
+  group('the action limit', () {
+    // Rests on the code puzzle, then answers wrongly until the limit.
+    const toCode = <GameAction>[...toHub, ChooseOption('opt_code')];
+    // The shortest way from there to an ending.
+    const route = <GameAction>[
+      SubmitCode('42'),
+      ...solveOrder,
+      ...solveContra,
+      ...solveImage,
+      ChooseOption('opt_done'),
+      SubmitAccusation({'f_one': 'op_a', 'f_two': 'op_b'}),
+    ];
+    final newer = versioned('1.1.0');
+    late final long = () {
+      final game = advance(played(engine, toCode), const SubmitCode('41'));
+      final steps = game.journalJson()['steps']! as List<Object?>;
+      return [
+        ...steps,
+        for (var i = game.state.actionCount; i < maxHistorySteps; i++)
+          steps.last,
+      ];
+    }();
+    // The playthrough after [actions] accepted actions.
+    Playthrough at(int actions) => Playthrough.restore(
+      engine,
+      GameState.fromJson({
+        ...played(engine, toCode).state.toJson(),
+        'actions': actions,
+      }),
+      {'steps': long.sublist(0, actions + 1)},
+      replay: true,
+    );
+    final last = maxHistorySteps - route.length;
+
+    test('a route that ends on the last action or earlier is accepted', () {
+      for (final count in [last - 1, last]) {
+        final loaded = codec.restore(codec.encode(at(count)), newer);
+        expect(restored(loaded).actionCount, count);
+        // The player can in fact take it.
+        final end = route.fold((loaded as Restored).playthrough, advance);
+        expect(end.state.actionCount, count + route.length);
+        expect(end.state.nodeId, 'n_end_good');
+      }
+    });
+
+    test('a route that does not fit is refused', () {
+      expect(route.length, greaterThan(2));
+      for (final count in [last + 1, maxHistorySteps - 1, maxHistorySteps]) {
+        expectRefused(
+          codec.restore(codec.encode(at(count)), newer),
+          SaveProblem.historyFull,
+          '$count',
+        );
+      }
+    });
+
+    test('a refusal leaves the save and backup untouched', () async {
+      final temp = Directory.systemTemp.createTempSync('limit');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final old = SaveFiles(temp.path);
+      for (final count in [maxHistorySteps - 1, maxHistorySteps]) {
+        expect(await old.save(engine.scenario, at(count)), isA<SaveDone>());
+      }
+      Map<String, List<int>> snapshot() => {
+        for (final file in temp.listSync(recursive: true).whereType<File>())
+          file.path: file.readAsBytesSync(),
+      };
+      final before = snapshot();
+      expect(before, hasLength(2));
+
+      final store = SaveFiles(temp.path);
+      final load = await store.load(newer) as LoadRefused;
+      expect(load.main!.problem, SaveProblem.historyFull);
+      expect(load.backup!.problem, SaveProblem.historyFull);
+      final write = await store.save(newer, Playthrough.start(Engine(newer)));
+      expect((write as SaveRefused).problem, SaveProblem.historyFull);
+      expect(snapshot(), before);
+    });
+
+    test('at the limit the same version still loads, and refuses to go on', () {
+      final loaded = codec.restore(
+        codec.encode(at(maxHistorySteps)),
+        engine.scenario,
+      ) as Restored;
+      expect(loaded.playthrough.history, hasLength(maxHistorySteps + 1));
+      expect(
+        loaded.playthrough.apply(route.first).result.rejection,
+        Rejection.historyFull,
       );
     });
   });

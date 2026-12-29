@@ -7,7 +7,7 @@ library;
 export 'src/actions.dart';
 export 'src/engine.dart';
 export 'src/events.dart';
-export 'src/limits.dart' show maxSafeInteger, maxJsonDepth;
+export 'src/limits.dart' show maxSafeInteger, maxJsonDepth, maxHistorySteps;
 export 'src/loader.dart' show parseScenario, scenarioFromMap;
 export 'src/playthrough.dart';
 export 'src/save.dart' hide crc32;

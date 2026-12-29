@@ -10,12 +10,9 @@ import 'dart:convert';
 import 'actions.dart';
 import 'engine.dart';
 import 'events.dart';
+import 'limits.dart';
 import 'scenario.dart';
 import 'state.dart';
-
-/// Accepted actions one playthrough can hold. Many times what a case needs; it
-/// bounds the time a hostile save can take to load.
-const maxHistorySteps = 10000;
 
 /// One entry of the history: the opening, or an accepted action.
 class HistoryStep {
