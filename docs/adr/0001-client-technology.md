@@ -4,7 +4,7 @@
 - Date: 2026-12-29
 
 ## Decision
-Use **Flutter** for the app and **pure Dart** for the engine. Pin the exact stable Flutter version at the start of Phase 1. Minimum Android version: 7.0 (API 24).
+Use **Flutter** for the app and **pure Dart** for the engine. The first Phase 1 task records the exact Flutter, Dart, JDK, Gradle and Android SDK versions, and CI uses the same ones. Minimum Android version: 7.0 (API 24).
 
 ## Why
 The game is a text, list, image and audio interface, not a simulation. The deciding factors are Persian text quality, the two Iranian stores' billing, and a UI that looks the same on old phones.
@@ -32,9 +32,12 @@ The game is a text, list, image and audio interface, not a simulation. The decid
 - The Bazaar package is the weakest dependency. If it fails on the pinned Flutter version, write a thin adapter over Bazaar's native Poolakey SDK. Store code stays behind one interface, so the engine is unaffected.
 
 ## Proof required in the first Phase 1 task
-Stop and reopen this decision if any of these fails:
+Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release or profile build, model and OS build named in the report. Stop and reopen this decision if any of these fails:
 1. Release APK without media is 20 MB or less per ABI.
-2. A chat of 500 mixed Persian and Latin messages scrolls smoothly on a low-end API 24 to 26 phone with 2 GB of memory.
+2. Performance on that phone, with a chat of 500 mixed Persian and Latin messages:
+   - Scrolling for 30 seconds in profile mode: at most 5% of frames over 16.7 ms, at most 1% over 33 ms, none over 100 ms.
+   - Cold start to a usable home screen: median of 5 runs at most 3 seconds.
+   - Memory (total PSS) after the scroll: at most 250 MB.
 3. Both store packages compile on the pinned version, each in its own flavor, with no real purchase.
 4. Vazirmatn renders half-spaces, Persian digits, times and mixed-direction text correctly in golden tests.
 

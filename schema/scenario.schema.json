@@ -321,7 +321,8 @@
             "minItems": 1
           },
           "initially_unlocked": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "If false, an unlock_thread effect must run before any message or choice in this thread."
           }
         },
         "required": [
@@ -777,7 +778,8 @@
               "$ref": "#/$defs/id"
             },
             "next": {
-              "$ref": "#/$defs/id"
+              "$ref": "#/$defs/id",
+              "description": "Required except for accusation puzzles, whose outcomes route instead. Taken immediately if the puzzle is already solved."
             }
           },
           "required": [
@@ -821,7 +823,8 @@
                   "next"
                 ]
               },
-              "minItems": 1
+              "minItems": 1,
+              "description": "First matching case wins."
             },
             "else": {
               "$ref": "#/$defs/id"

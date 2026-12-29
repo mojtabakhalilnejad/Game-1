@@ -11,7 +11,7 @@
 ## Risks
 | Risk | Effect | Response |
 |---|---|---|
-| The repository is public | Free-case solution, story and code can be read or copied | Accepted by the Product Owner. Paid cases go to private storage, never here |
+| The repository is public | Free-case solution, story and code can be read or copied | Accepted by the Product Owner for case 1 ([ADR 0002](adr/0002-public-repository.md)). All later cases are private from the first commit |
 | Store terms, commission and age-rating duties not confirmed | Could change price, timing or content | The stores' own pages could not be read from the development environment. Confirm from the developer panels before Phase 3 |
 | Bazaar's Flutter package is ageing | Billing work grows | Proof in the first Phase 1 task; own adapter as fallback |
 | Paid content copied from a phone | Lost sales | Signed entitlements and packages; accept that no offline game is copy-proof |

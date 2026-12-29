@@ -5,7 +5,7 @@
 - No direct changes to `main`. One feature branch and one focused pull request per task.
 - The engine holds no story: no case ids, character names or player-visible text in engine or app code.
 - Player-visible case text lives in `scenarios/<case>/locales/`. Published ids are never renamed or reused.
-- This repository is public. Never commit secrets, signing keys, personal data or paid cases.
+- This repository is public. Never commit secrets, signing keys, personal data, or any case other than case 1 (ADR 0002).
 - No real payments, paid services or store publication without the Product Owner's approval.
 - Before a pull request: `python3 -m unittest discover -s tools/validator/tests` and validate every case.
 - Report planned work, local tests, CI and real-device checks separately. Dot reviews an exact commit; a new commit needs a new review.

@@ -34,4 +34,6 @@ The clickable version is a private design canvas the Product Owner can share. It
 - Not tried on a real phone, with a screen reader, or at 130% text size.
 - The notebook, evidence and puzzle screens leave empty space that the real layouts should use.
 - Buttons are at least 44 px; the app target is 48 dp.
-- One spelling convention for «ی / هٔ» must be chosen: the script uses «هٔ», the prototype «ه‌ی».
+- Spelling standard: «هٔ» after silent he, as in «خانهٔ قدیمی». The script follows it; the prototype still shows «ه‌ی» in places and is not being rebuilt.
+- The app must show clues and the player's own conclusions differently, so a suspicion never looks like a proven fact.
+- Phase 1 tests must cover mixed RTL numbers and times, a screen reader and 130% text.

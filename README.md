@@ -11,6 +11,7 @@ A Persian detective game platform: one scenario-driven engine, many original cas
 |---|---|
 | [Product brief](docs/product-brief.md) | Players, experience, business model, limits |
 | [ADR 0001](docs/adr/0001-client-technology.md) | Flutter, with a pure Dart engine |
+| [ADR 0002](docs/adr/0002-public-repository.md) | Public code, private future cases |
 | [Architecture](docs/architecture.md) | Layers, engine contract, saves, purchases, repository structure |
 | [Scenario authoring](docs/scenario-authoring.md) | How a case is written and checked |
 | [First case](docs/narrative/case-01-bible.md) | Story, clues, puzzles, endings (spoilers) |

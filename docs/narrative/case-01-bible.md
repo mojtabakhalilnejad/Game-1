@@ -27,7 +27,7 @@ reason the player can understand.
 | norouzi | آقای نوروزی | Stationery shop owner opposite, 58, talkative | His camera runs on a battery backup |
 
 ## Clock of the night (Thursday 26 Azar)
-- 21:40 power cut starts in zone 3 (museum on Chenar Alley AND Senobar Street, where Laleh lives)
+- 21:40 power cut starts in zone 3 (museum on Chenar Alley AND Senobar Street, where Laleh lives; her home has no backup power and goes fully dark, modem included)
 - 21:46 Sina leaves
 - 21:52 battery-powered lock opens with the shared staff code
 - 21:58 someone carrying a flat A3 portfolio case leaves (Norouzi's camera, face not visible)
@@ -43,16 +43,34 @@ reason the player can understand.
 5. `ev_laleh_voice` voice message 22:05
 6. `ev_photo_before` photo before restoration (5 Azar): small wormhole through the blue border, lower left
 7. `ev_photo_after` photo after restoration (17 Azar): the wormhole is *printed*: no shadow, no hole. Other differences are normal restoration
-8. `ev_kiumars_receipt` café receipt 21:35 to 22:30 for two people (clears the uncle)
+8. `ev_kiumars_receipt` café receipt 21:35 to 22:30 for two people, plus the café owner's forwarded message that he never left the table; the café is about 20 minutes on foot from Chenar Alley, each way
 9. `ev_courier_slip` print-shop slip: giclée print on cotton paper, 32×45 cm, 14 Azar, customer L. Tavakkoli
 10. `ev_backing_note` the painter's name on the old backing (motive), optional: only found if the player is respectful to Laleh
 
 ## Puzzles
 1. `pz_lock_code` (code): the lock log is protected by a code. Taraneh says the code is "the year the house was built"; the tile photo in the text says ۱۲۹۷. Solution 1297, Persian or Latin digits.
 2. `pz_timeline` (order): order five events of the night.
-3. `pz_alibi` (contradiction): Laleh's "watching TV at home" against the outage notice.
+3. `pz_alibi` (contradiction): Laleh's "watching TV at home" against the outage notice. Taraneh says beforehand
+   (`h_t5b`, on the mandatory path) that Laleh's home has no backup power. The result is only "her story does not
+   fit"; it does not show where she was or what she did.
 4. `pz_compare` (image_compare): the wormhole region.
 5. `pz_accusation` (accusation): who / what was taken on Thursday (original or copy) / which evidence proves the swap.
+
+## What each clue proves, and what it does not
+| Clue | Shows | Does not show |
+|---|---|---|
+| Empty frame | Opened and closed neatly, nothing cut | Who did it, or whether the page was original |
+| Outage notice + `h_t5b` | Laleh's TV story cannot be true as told | Where she was, or that she took anything |
+| Lock log | Entry with the shared staff code at 21:52, exit at 21:58 | Which code holder |
+| Camera still | A flat A3 case left at 21:58; Sina was outside then | Who carried it, what was in it, or whether Sina knew them |
+| Café receipt + owner's message | Kiumars stayed at the café 21:35 to 22:30 (rests on the owner's word) | Whether he shared the code |
+| Before/after photos | The page returned on 17 Azar is a print | Who made it, or where the original is |
+| Print slip | L. Tavakkoli received a same-size giclée on 14 Azar | What image was printed |
+| Backing note | A name under the old backing (motive) | Any act; the family link is Laleh's own account |
+| Laleh, chapter 5 (`a_03b`) | She admits the TV story was false | Where she was, or what she took |
+
+The case against Laleh rests on the photos, the print slip, the staff code she held and the days the page spent with her, taken together,
+never on the broken alibi alone.
 
 ## Endings
 - `end_truth` full: culprit, copy and proof all correct. The original comes home, and if the backing note was found the painter's name goes on the label.

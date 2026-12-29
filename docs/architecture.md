@@ -36,7 +36,11 @@ flowchart TB
 - Actions: choose option, continue, submit answer, request hint, open evidence.
 - Events tell the UI what to present (message, call, evidence found, chapter, ending). Typing delays and animation belong to the UI.
 - Conditions and effects are closed lists in the schema. A package cannot run code or read device data.
-- A node's effects apply on each entry. Everything except `add_to_flag` is idempotent. `on_solve` applies once.
+- A node's effects apply on each entry. Everything except `add_to_flag` is idempotent.
+- `on_solve` applies once, the first time a puzzle is solved. Entering a solved puzzle again goes straight to `next`.
+- An accusation is submitted once per playthrough. A route back into it is an authoring error.
+- In a `branch`, the first matching case wins.
+- Threads start locked unless `initially_unlocked` is true. Only an `unlock_thread` effect opens one; writing to a locked thread is an authoring error, not an automatic unlock.
 
 ## Saves and versions
 | Rule | Detail |
@@ -58,7 +62,7 @@ A package declares the engine range it supports. The app refuses a package outsi
 
 ## Delivery
 - The free case ships inside the APK. Paid cases download as signed archives with a hash check.
-- **This repository is public, so paid cases must never be committed here.** They need private storage from Phase 3.
+- **This repository is public.** Case 1 is public by decision ([ADR 0002](adr/0002-public-repository.md)). Every later case, free or paid, lives in private storage from its first commit.
 - Large media stays out of Git; choose storage when the first real media exists.
 
 ## New games from the same engine
@@ -70,7 +74,7 @@ app/                 Flutter app: screens, themes, flavors           (Phase 1)
 packages/engine/     Pure Dart engine and save migrations            (Phase 1)
 packages/billing/    Port, mock, Bazaar and Myket adapters           (mock in Phase 1)
 packages/analytics/  Port and no-op implementation                   (Phase 3)
-scenarios/<case>/    case.json, locales/, assets/
+scenarios/<case>/    case.json, locales/, assets/ (case 1 only; later cases are private)
 schema/              Scenario JSON Schema
 tools/validator/     Command-line validator and tests
 docs/                Decisions, authoring, design, testing

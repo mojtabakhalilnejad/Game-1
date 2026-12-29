@@ -250,6 +250,85 @@ class ValidatorTest(unittest.TestCase):
         self.case["case"]["engine"]["max_exclusive"] = "0.1.0"
         self.assertCode("ENGINE_RANGE")
 
+    def codes(self, **kwargs):
+        report, _ = self.run_it(**kwargs)
+        return [(f["code"], f["location"]) for f in report.findings]
+
+    def message(self, ident, target, **extra):
+        node = {"id": ident, "type": "message", "thread": "main", "from": "boss",
+                "text_key": "t.x", "next": target, **extra}
+        self.case["nodes"].append(node)
+        return node
+
+    def test_on_solve_applies_only_once(self):
+        self.puzzle()["on_solve"] = [{"add_to_flag": "asked", "by": 1}]
+        check = self.node("check")
+        check["cases"][0]["when"]["value"] = 3
+        check["else"] = "lock"
+        report, _ = self.run_it()
+        self.assertTrue(report.failed, report.findings)
+        self.assertIn(("SOFTLOCK", "nodes[check]"), self.codes())
+
+    def test_solved_puzzle_is_not_reopened(self):
+        # A second visit must go straight to next without applying on_solve.
+        self.puzzle()["on_solve"] = [{"set_flag": "asked", "value": 0}]
+        self.message("raise", "lock", effects=[{"set_flag": "asked", "value": 1}])
+        check = self.node("check")
+        check["else"] = "raise"
+        self.assertEqual(self.codes(), [])
+
+    def test_accusation_reentry(self):
+        self.puzzle(1)["outcomes"][1]["next"] = "retry"
+        self.message("retry", "blame")
+        self.assertIn(("ACCUSATION_REENTRY", "nodes[blame]"), self.codes())
+
+    def test_branch_case_shadowed(self):
+        cases = self.node("check")["cases"]
+        cases.append({"when": dict(cases[0]["when"]), "next": "shadow"})
+        self.message("shadow", "blame")
+        self.assertIn(("CASE_NEVER_SELECTED", "nodes[check].cases[1]"), self.codes())
+
+    def test_overlapping_case_that_is_sometimes_selected(self):
+        self.node("check")["cases"] = [
+            {"when": {"flag": "asked", "op": "gte", "value": 2}, "next": "blame"},
+            {"when": {"flag": "asked", "op": "gte", "value": 1}, "next": "blame"}]
+        self.options()[0]["once"] = False
+        self.assertEqual(self.codes(), [])
+
+    def test_node_never_reached(self):
+        self.message("never", "blame")
+        self.node("check")["else"] = "never"
+        codes = self.codes()
+        self.assertIn(("NODE_NEVER_REACHED", "nodes[never]"), codes)
+        self.assertNotIn(("NODE_UNREACHABLE", "nodes[never]"), codes)
+        self.assertNotIn("NODE_NEVER_REACHED", [c for c, _ in self.codes(cap=3)])
+
+    def test_unreachable_node_reported_once(self):
+        self.message("lost", "blame")
+        codes = self.codes()
+        self.assertEqual([c for c, where in codes if where == "nodes[lost]"],
+                         ["NODE_UNREACHABLE"])
+
+    def test_thread_locked(self):
+        self.case["threads"][0]["initially_unlocked"] = False
+        codes = self.codes()
+        self.assertIn(("THREAD_LOCKED", "nodes[intro]"), codes)
+        self.assertIn(("THREAD_LOCKED", "nodes[hub]"), codes)
+
+    def test_thread_unlocked_by_own_effects(self):
+        self.case["threads"][0]["initially_unlocked"] = False
+        self.node("intro")["effects"] = [{"unlock_thread": "main"}]
+        self.assertEqual(self.codes(), [])
+
+    def test_thread_unlocked_on_one_route_only(self):
+        self.case["threads"].append({"id": "side", "title_key": "t.x",
+                                     "characters": ["boss"], "initially_unlocked": False})
+        self.node("reply")["thread"] = "side"
+        self.options()[0]["effects"].append({"unlock_thread": "side"})
+        self.assertEqual(self.codes(), [])
+        del self.options()[0]["effects"][-1]
+        self.assertIn(("THREAD_LOCKED", "nodes[reply]"), self.codes())
+
     def test_exit_codes_and_json(self):
         self.write()
         out = io.StringIO()

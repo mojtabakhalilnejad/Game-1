@@ -6,8 +6,10 @@ Exit codes: 0 clean (warnings allowed), 1 errors, 2 usage or IO problem.
 
 Play semantics assumed by the exploration (the schema does not define them):
 entering a node marks it visited and applies its effects (on every entry);
-conditions are evaluated after that; solving a puzzle marks it solved, applies
-on_solve (also for every accusation outcome) and moves on.
+conditions are evaluated after that. Solving a puzzle the first time marks it
+solved, applies on_solve (also for every accusation outcome) and moves on; a
+later entry goes straight to 'next'. An accusation is submitted only once. The
+first matching branch case wins. A message or choice needs its thread unlocked.
 """
 import argparse
 import itertools
@@ -380,7 +382,7 @@ def explore(case, cap, report):
     nodes = {n["id"]: n for n in case["nodes"]}
     puzzles = {p["id"]: p for p in case["puzzles"]}
     leaves = [c for _, c in all_conditions(case)]
-    # Only state that a condition or a puzzle can observe is tracked.
+    # Only state that can change what happens or what is reported is tracked.
     seen_flags = sorted({c["flag"] for c in leaves if "flag" in c})
     needs = {p["id"]: p.get("evidence", []) if p["type"] == "image_compare"
              else [p["solution"]] if p["type"] == "contradiction" else []
@@ -389,7 +391,10 @@ def explore(case, cap, report):
         "evidence": {c["has_evidence"] for c in leaves if "has_evidence" in c}
         | {e for items in needs.values() for e in items},
         "visited": {c["visited"] for c in leaves if "visited" in c},
-        "solved": {c["puzzle_solved"] for c in leaves if "puzzle_solved" in c},
+        # Also needed where a second visit must not behave like the first.
+        "solved": {c["puzzle_solved"] for c in leaves if "puzzle_solved" in c}
+        | {p["id"] for p in case["puzzles"]
+           if p["type"] == "accusation" or p.get("on_solve")},
     }
     # A counter that only grows behaves the same everywhere above the largest
     # value it is compared with, so clamp it there to keep loops finite.
@@ -404,8 +409,11 @@ def explore(case, cap, report):
     def clamp(flag, value):
         return min(value, ceiling[flag]) if flag in ceiling else value
 
-    def apply(effects, flags, evidence):
+    def apply(effects, flags, evidence, unlocked):
         for e in effects:
+            if "unlock_thread" in e:
+                unlocked = unlocked | {e["unlock_thread"]}
+                continue
             if "add_evidence" in e:
                 if e["add_evidence"] in observed["evidence"]:
                     evidence = evidence | {e["add_evidence"]}
@@ -415,10 +423,10 @@ def explore(case, cap, report):
                 i = seen_flags.index(flag)
                 value = e["value"] if "set_flag" in e else flags[i] + e["by"]
                 flags = flags[:i] + (clamp(flag, value),) + flags[i + 1:]
-        return flags, evidence
+        return flags, evidence, unlocked
 
     def holds(c, state):
-        _, flags, evidence, visited, solved, _ = state
+        _, flags, evidence, visited, solved, _, _ = state
         if "all" in c:
             return all(holds(x, state) for x in c["all"])
         if "any" in c:
@@ -436,11 +444,15 @@ def explore(case, cap, report):
         return {"eq": value == target, "gte": value >= target,
                 "lte": value <= target}[c["op"]]
 
-    def enter(node_id, flags, evidence, visited, solved, used):
-        flags, evidence = apply(nodes[node_id].get("effects", []), flags, evidence)
+    def enter(node_id, flags, evidence, visited, solved, used, unlocked):
+        node = nodes[node_id]
+        flags, evidence, unlocked = apply(node.get("effects", []), flags, evidence, unlocked)
+        if node["type"] in ("message", "choice") and node["thread"] not in unlocked:
+            report.add("THREAD_LOCKED", f"nodes[{node_id}]",
+                       f"can be entered while thread '{node['thread']}' is locked")
         if node_id in observed["visited"]:
             visited = visited | {node_id}
-        return (node_id, flags, evidence, visited, solved, used)
+        return (node_id, flags, evidence, visited, solved, used, unlocked)
 
     def outcomes_of(puzzle):
         """Indexes of outcomes that some combination of answers can produce."""
@@ -458,6 +470,7 @@ def explore(case, cap, report):
     accusation_routes = {p["id"]: outcomes_of(p) for p in case["puzzles"]
                          if p["type"] == "accusation"}
     truth = {}  # condition path -> was it ever true
+    selected = set()  # (branch node id, case index) that ever won
 
     def test(cond, path, state):
         result = holds(cond, state)
@@ -465,11 +478,11 @@ def explore(case, cap, report):
         return result
 
     def successors(state):
-        node_id, flags, evidence, visited, solved, used = state
+        node_id, flags, evidence, visited, solved, used, unlocked = state
         node, where = nodes[node_id], f"nodes[{node_id}]"
         kind = node["type"]
         if kind in ("message", "call"):
-            yield enter(node["next"], flags, evidence, visited, solved, used)
+            yield enter(node["next"], flags, evidence, visited, solved, used, unlocked)
         elif kind == "choice":
             available = False
             for option in node["options"]:
@@ -479,25 +492,35 @@ def explore(case, cap, report):
                 if not open_ or key in used:
                     continue
                 available = True
-                f, e = apply(option.get("effects", []), flags, evidence)
+                f, e, u = apply(option.get("effects", []), flags, evidence, unlocked)
                 now_used = used | {key} if option.get("once") else used
-                yield enter(option["next"], f, e, visited, solved, now_used)
+                yield enter(option["next"], f, e, visited, solved, now_used, u)
             if not available:
                 report.add("DEAD_END", where, "a reachable state has no available option")
         elif kind == "branch":
             results = [test(c["when"], f"{where}.cases[{i}].when", state)
                        for i, c in enumerate(node["cases"])]
-            target = next((c["next"] for c, ok in zip(node["cases"], results) if ok),
-                          node["else"])
-            yield enter(target, flags, evidence, visited, solved, used)
+            winner = next((i for i, ok in enumerate(results) if ok), None)
+            if winner is not None:
+                selected.add((node_id, winner))
+            target = node["else"] if winner is None else node["cases"][winner]["next"]
+            yield enter(target, flags, evidence, visited, solved, used, unlocked)
         elif kind == "puzzle":
             puzzle = puzzles[node["puzzle"]]
+            if puzzle["id"] in solved:
+                if puzzle["type"] == "accusation":
+                    report.add("ACCUSATION_REENTRY", where,
+                               f"accusation '{puzzle['id']}' can be entered again "
+                               "after it was submitted")
+                else:
+                    yield enter(node["next"], flags, evidence, visited, solved, used, unlocked)
+                return
             for item in needs[puzzle["id"]]:
                 if item not in evidence:
                     report.add("PUZZLE_EVIDENCE_MISSING", where,
                                f"puzzle '{puzzle['id']}' can open before "
                                f"evidence '{item}' is collected")
-            f, e = apply(puzzle.get("on_solve", []), flags, evidence)
+            f, e, u = apply(puzzle.get("on_solve", []), flags, evidence, unlocked)
             done = solved | {puzzle["id"]} if puzzle["id"] in observed["solved"] else solved
             if puzzle["type"] == "accusation":
                 targets = [puzzle["outcomes"][i]["next"]
@@ -505,11 +528,12 @@ def explore(case, cap, report):
             else:
                 targets = [node["next"]]
             for target in targets:
-                yield enter(target, f, e, visited, done, used)
+                yield enter(target, f, e, visited, done, used, u)
 
     empty = frozenset()
     start = enter(case["case"]["start_node"],
-                  tuple(clamp(f, initial[f]) for f in seen_flags), empty, empty, empty, empty)
+                  tuple(clamp(f, initial[f]) for f in seen_flags), empty, empty, empty, empty,
+                  frozenset(t["id"] for t in case["threads"] if t["initially_unlocked"]))
     index, states, depth, parents = {start: 0}, [start], [1], [[]]
     queue, endings, shortest, complete = deque([0]), set(), None, True
     finals = []  # states where play stops: endings and dead ends
@@ -544,6 +568,22 @@ def explore(case, cap, report):
         for path, ever in truth.items():
             if not ever:
                 report.add("CONDITION_NEVER_TRUE", path, "false in every reachable state")
+        for node in case["nodes"]:
+            if node["type"] != "branch":
+                continue
+            for i in range(len(node["cases"])):
+                path = f"nodes[{node['id']}].cases[{i}]"
+                # A case that is never true is already reported above.
+                if truth.get(f"{path}.when") and (node["id"], i) not in selected:
+                    report.add("CASE_NEVER_SELECTED", path,
+                               "never selected: an earlier case always matches first")
+        entered = {s[0] for s in states}
+        unreachable = {f["location"] for f in report.findings
+                       if f["code"] == "NODE_UNREACHABLE"}
+        for node_id in nodes:
+            where = f"nodes[{node_id}]"
+            if node_id not in entered and where not in unreachable:
+                report.add("NODE_NEVER_REACHED", where, "no play route enters it")
         for ending in case["endings"]:
             if ending["id"] not in endings:
                 report.add("ENDING_NEVER_REACHED", f"endings[{ending['id']}]",

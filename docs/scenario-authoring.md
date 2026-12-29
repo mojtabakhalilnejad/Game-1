@@ -36,6 +36,13 @@ scenarios/<case>/
 Conditions: `all`, `any`, `not`, `flag` with `eq/gte/lte`, `has_evidence`, `puzzle_solved`, `visited`.
 Effects: `set_flag`, `add_to_flag`, `add_evidence`, `reveal_timeline`, `unlock_thread`, `enter_chapter`.
 
+## Rules the engine applies
+- Effects on a node run each time it is entered; `on_solve` runs once.
+- A solved puzzle is not asked again. An accusation can be submitted once.
+- The first matching `branch` case wins.
+- A thread must be unlocked before anyone writes in it.
+- Evidence text states facts. Conclusions belong to characters and to the player.
+
 ## Validator
 `python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.0]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
 

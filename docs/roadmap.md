@@ -28,8 +28,10 @@ Each phase ends with a pull request, Dot's review of the exact commit, and appro
 
 Tasks 3 to 5 run in sequence. Task 7 can run beside task 3. Task 10 can start any time.
 
+Before Phase 2: a private scenario repository, provided by the Product Owner (ADR 0002).
+
 Phase 2: second case with a different structure, validator improvements, authoring guide tested by writing case 2.
-Phase 3: three more cases, billing adapters, verification function, entitlements, private storage for paid cases, analytics, help and FAQ, release build.
+Phase 3: three more cases, billing adapters, verification function, entitlements, private delivery of paid cases, analytics, help and FAQ, release build.
 
 ## Cost
 Spent in money so far: nothing. All work ran on the existing subscription.
@@ -39,11 +41,13 @@ Spent in money so far: nothing. All work ran on the existing subscription.
 | Narrative agent | 132,607 |
 | QA agent | 86,266 |
 | UI agent | 170,347 |
-| **Sonnet 5.6 total** | **389,220** |
+| QA agent, review fixes | 43,139 |
+| Narrative agent, review fixes | 65,618 |
+| **Sonnet 5.6 total** | **497,977** |
 
 The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 
-Estimates, assuming the Phase 0 average of about 130,000 tokens per bounded task and 1.5 runs per task. They exclude the manager and could be off by half or double:
+Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
 | Phase | Tasks | Sonnet tokens |
 |---|---|---|
