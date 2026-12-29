@@ -1,0 +1,136 @@
+/// The engine and the validator play alike: case 1 and small random packages.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:detective_engine/detective_engine.dart';
+import 'package:test/test.dart';
+
+import 'parity_support.dart';
+import 'support.dart';
+
+/// Random packages with seeds from 0; to reproduce one, run
+/// `python3 tools/validator/parity.py scenarios <seed> <seed + 1>`.
+const seeds = 600;
+
+void main() {
+  test('case 1 has the same states and transitions in both', () {
+    const directory = 'scenarios/nilan-folio';
+    final json = File('$repositoryRoot/$directory/case.json')
+        .readAsStringSync();
+    final export = runParity(['graph', directory])! as Map<String, Object?>;
+    expect(export['codes'], isEmpty);
+    expect(export['narrow_codes'], isEmpty);
+    final scenario = parseScenario(json);
+    final compared = compareWith(() => Engine(scenario), scenario, export);
+    expect(compared.refusals, isEmpty);
+    expect(compared.deadEnds, 0);
+    expect(compared.softlocks, 0);
+    expect(compared.endings, scenario.endings.keys.toSet());
+    printOnFailure('$compared');
+    stdout.writeln(
+      'parity case 1: ${compared.states} states, '
+      '${compared.transitions} transitions, '
+      '${compared.endings.length} endings; validator: '
+      '${export['validator_states']} states tracking everything, '
+      '${export['narrow_states']} tracking what matters',
+    );
+  }, timeout: const Timeout.factor(4));
+
+  test('random packages play the same in both', () {
+    final generated =
+        (runParity(['scenarios', '0', '$seeds'])! as List<Object?>)
+            .cast<Map<String, Object?>>();
+    var states = 0, transitions = 0, compared = 0;
+    var stuck = 0, trapped = 0, finished = 0;
+    final reasons = <String, int>{};
+    for (final item in generated) {
+      if (item['skipped'] == true) continue;
+      final context = '(seed ${item['seed']})';
+      final export = item['graph']! as Map<String, Object?>;
+      final text = jsonEncode(item['case']);
+      final Scenario scenario;
+      try {
+        scenario = parseScenario(text);
+      } on ScenarioException catch (e) {
+        fail('the loader refuses a generated package $context: $e');
+      }
+      final result = compareWith(
+        () => Engine(scenario),
+        scenario,
+        export,
+        context: context,
+      );
+      compared++;
+      states += result.states;
+      transitions += result.transitions;
+      if (result.deadEnds > 0) stuck++;
+      if (result.softlocks > 0) trapped++;
+      if (result.endings.isNotEmpty) finished++;
+      for (final reason in result.refusals) {
+        reasons[reason] = (reasons[reason] ?? 0) + 1;
+      }
+
+      // What the validator reports agrees with what the engine did.
+      final codes = (item['validator']! as List<Object?>)
+          .cast<String>()
+          .toSet();
+      expect(
+        (item['narrow_codes']! as List<Object?>).toSet(),
+        (export['codes']! as List<Object?>).toSet(),
+        reason:
+            'the validator concludes more or less by tracking less $context',
+      );
+      final reported = {
+        for (final code in codes)
+          if (refusalCodes[code] case final rejection?) rejection.name,
+      };
+      expect(
+        reported.containsAll(result.refusals),
+        isTrue,
+        reason: 'engine refused ${result.refusals}, validator $codes $context',
+      );
+      // It also explores past refusals, so only the first is certain.
+      expect(
+        reported.isEmpty,
+        result.refusals.isEmpty,
+        reason: 'validator $codes $context',
+      );
+      if (result.refusals.isEmpty) {
+        expect(
+          codes.contains('DEAD_END'),
+          result.deadEnds > 0,
+          reason: context,
+        );
+        expect(
+          codes.contains('SOFTLOCK'),
+          result.softlocks > 0,
+          reason: context,
+        );
+        expect(
+          codes.contains('ENDING_NEVER_REACHED'),
+          result.endings.length < scenario.endings.length,
+          reason: context,
+        );
+      }
+    }
+    stdout.writeln(
+      'parity random: $compared of $seeds packages, $states states, '
+      '$transitions transitions; with endings $finished, dead ends $stuck, '
+      'softlocks $trapped; refusals $reasons',
+    );
+    // The generator must keep producing every kind of case.
+    expect(compared, greaterThan(seeds * 0.95));
+    for (final rejection in refusalCodes.values) {
+      expect(
+        reasons[rejection.name] ?? 0,
+        greaterThan(10),
+        reason: rejection.name,
+      );
+    }
+    expect(stuck, greaterThan(10));
+    expect(trapped, greaterThan(10));
+    expect(finished, greaterThan(100));
+  }, timeout: const Timeout.factor(4));
+}

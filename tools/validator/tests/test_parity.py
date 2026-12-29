@@ -1,0 +1,88 @@
+"""Agreement with the engine: the validator's side of the shared expectations."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import test_validate
+import parity  # noqa: E402, test_validate puts it on the path
+
+ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = ROOT / "packages/engine/test/fixtures"
+
+
+def read(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+class SharedPackagesTest(unittest.TestCase):
+    """The same packages as the engine's parity_packages_test.dart."""
+
+    def test_verdicts(self):
+        shared = read("packages.json")
+        base = read(shared["base"])
+        self.assertGreater(len(shared["cases"]), 20)
+        for case in shared["cases"]:
+            with self.subTest(case["name"]), tempfile.TemporaryDirectory() as tmp:
+                package = parity.apply(base, case["ops"])
+                self.assertEqual(parity.verdict(package, Path(tmp)), case["validator"])
+
+
+class AutomaticChainTest(test_validate.ValidatorTest):
+    """One action passes through at most 1000 nodes in the engine."""
+
+
+    def loop(self, rounds):
+        self.node("check")["cases"] = [
+            {"when": {"flag": "asked", "op": "gte", "value": rounds}, "next": "blame"}]
+        self.node("check")["else"] = "again"
+        self.node("check")["effects"] = [{"add_to_flag": "asked", "by": 1}]
+        # "lock" is solved by then, has no on_solve and no condition names it,
+        # so the engine passes through it on every round.
+        self.case["nodes"].append({"id": "again", "type": "branch", "else": "lock",
+                                   "cases": [{"when": {"visited": "intro"}, "next": "lock"}]})
+        self.node("lock")["next"] = "check"
+
+    def test_long_loop_through_a_solved_puzzle(self):
+        self.loop(600)
+        self.assertIn("AUTOMATIC_CHAIN_TOO_LONG", self.found())
+
+    def test_short_loop_through_a_solved_puzzle(self):
+        self.loop(20)
+        self.assertEqual(self.codes(), [])
+
+    def test_loop_that_never_ends(self):
+        self.node("check")["else"] = "spin"
+        self.node("check")["cases"][0]["when"]["value"] = 5
+        self.case["nodes"].append({"id": "spin", "type": "branch", "else": "check",
+                                   "cases": [{"when": {"visited": "spin"}, "next": "check"}]})
+        self.assertIn("AUTOMATIC_CHAIN_TOO_LONG", self.found())
+
+
+class ExportTest(unittest.TestCase):
+    def test_generator_is_deterministic(self):
+        self.assertEqual(parity.scenario(7), parity.scenario(7))
+        self.assertNotEqual(parity.scenario(7), parity.scenario(8))
+
+    def test_tracking_less_gives_the_same_findings(self):
+        for item in parity.scenarios(0, 100):
+            with self.subTest(seed=item["seed"]):
+                self.assertEqual(item["narrow_codes"], item["graph"]["codes"])
+
+    def test_case_1(self):
+        case = json.loads((ROOT / "scenarios/nilan-folio/case.json").read_text(encoding="utf-8"))
+        narrow = parity.graph(case, full=False)
+        self.assertEqual(narrow["validator_states"], 984)
+        self.assertEqual(narrow["codes"], [])
+        self.assertEqual(len(narrow["endings"]), 3)
+
+
+def load_tests(loader, tests, pattern):
+    """AutomaticChainTest borrows the helpers of ValidatorTest, not its tests."""
+    suite = unittest.TestSuite()
+    for case in (SharedPackagesTest, ExportTest):
+        suite.addTests(loader.loadTestsFromTestCase(case))
+    for name in vars(AutomaticChainTest):
+        if name.startswith("test_"):
+            suite.addTest(AutomaticChainTest(name))
+    return suite

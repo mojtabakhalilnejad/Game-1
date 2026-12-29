@@ -12,8 +12,10 @@ later entry goes straight to 'next'. An accusation is submitted only once. The
 first matching branch case wins. A message or choice needs its thread unlocked.
 An image comparison needs all its evidence, and a contradiction its solution,
 collected before it opens. add_to_flag may not leave the safe integer range.
+One action passes through fewer than 1000 branches and solved puzzles.
 """
 import argparse
+import functools
 import itertools
 import json
 import re
@@ -21,8 +23,8 @@ import sys
 from collections import Counter, deque
 from pathlib import Path, PurePosixPath
 
-from jsonschema import Draft202012Validator
-from jsonschema.exceptions import best_match
+from jsonschema import Draft202012Validator, validators
+from jsonschema.exceptions import ValidationError, best_match
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / "scenario.schema.json"
 DEFAULT_CAP = 200_000
@@ -31,6 +33,8 @@ ROUTE_BUDGET = 200_000
 # packages/engine/test/fixtures/strict_json.json.
 MAX_SAFE_INTEGER = 2**53 - 1
 MAX_JSON_DEPTH = 64
+# Nodes one action may pass through, maxAutomaticSteps in the engine.
+MAX_AUTOMATIC_STEPS = 1000
 BOUND_CODES = {"NUMBER_NOT_SAFE_INTEGER", "JSON_TOO_DEEP"}
 COLLECTIONS = ("characters", "assets", "flags", "evidence", "timeline",
                "chapters", "threads", "nodes", "puzzles", "endings")
@@ -183,9 +187,28 @@ def edges(node, puzzles):
 
 # ---------------------------------------------------------------- static checks
 
+def ecma_pattern(validator, pattern, instance, schema):
+    """'pattern' as JSON Schema and the engine read it: ECMA 262, not Python.
+
+    Python's `$` also matches before a final newline, and `\\d` matches the
+    digits of every script.
+    """
+    source = pattern[:-1] + r"\Z" if pattern.endswith("$") else pattern
+    if validator.is_type(instance, "string") and not re.search(source, instance, re.ASCII):
+        yield ValidationError(f"{instance!r} does not match {pattern!r}")
+
+
+SchemaValidator = validators.extend(Draft202012Validator, {"pattern": ecma_pattern})
+
+
+@functools.cache
+def load_schema():
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
 def check_schema(case, report):
-    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
-    validator = Draft202012Validator(schema)
+    schema = load_schema()
+    validator = SchemaValidator(schema)
     for error in validator.iter_errors(case):
         errors = [error]
         # For nodes and puzzles, report against the variant named by "type".
@@ -330,6 +353,10 @@ def check_assets(case, root, release, report):
     for asset in case["assets"]:
         where, raw = f"assets[{asset['id']}].path", asset["path"]
         parts = PurePosixPath(raw).parts
+        # JSON can escape half a surrogate pair; no file has such a name.
+        if any("\ud800" <= ch <= "\udfff" for ch in raw):
+            report.add("ASSET_PATH", where, f"{raw!a} is not valid Unicode")
+            continue
         if raw.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", raw):
             report.add("ASSET_PATH", where, f"'{raw}' is absolute")
             continue
@@ -399,6 +426,19 @@ def check_puzzles(case, report):
             report.add("PUZZLE_NO_NEXT", f"nodes[{node['id']}]", "puzzle node needs 'next'")
 
 
+def check_compared_pictures(case, report):
+    """An image comparison shows pictures, so everything it compares has one."""
+    kinds = {a["id"]: a["kind"] for a in case["assets"]}
+    assets = {e["id"]: e.get("asset") for e in case["evidence"]}
+    for p in case["puzzles"]:
+        if p["type"] != "image_compare":
+            continue
+        for ident in p["evidence"]:
+            if ident in assets and kinds.get(assets[ident]) != "image":
+                report.add("COMPARE_NO_IMAGE", f"puzzles[{p['id']}].evidence",
+                           f"evidence '{ident}' has no image asset")
+
+
 def check_flag_types(case, report):
     types = {f["id"]: type(f["initial"]) for f in case["flags"]}
 
@@ -421,7 +461,7 @@ def check_flag_types(case, report):
 
 
 def parse_version(text):
-    if not re.fullmatch(r"\d+\.\d+\.\d+", text):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", text, re.ASCII):
         raise IOProblem(f"invalid version '{text}'")
     return tuple(map(int, text.split(".")))
 
@@ -464,8 +504,13 @@ def closure(starts, graph):
 
 # ---------------------------------------------------------------- exploration
 
-def explore(case, cap, report):
-    """Breadth-first search over play states. Returns summary facts."""
+def explore(case, cap, report, trace=None, full=False):
+    """Breadth-first search over play states. Returns summary facts.
+
+    A dict given as `trace` receives the states and transitions (see
+    parity.py). `full` tracks every piece of evidence and every visited node,
+    not only what a condition reads.
+    """
     nodes = {n["id"]: n for n in case["nodes"]}
     puzzles = {p["id"]: p for p in case["puzzles"]}
     leaves = [c for _, c in all_conditions(case)]
@@ -490,11 +535,9 @@ def explore(case, cap, report):
         "evidence": {c["has_evidence"] for c in leaves if "has_evidence" in c}
         | {e for items in needs.values() for e in items},
         "visited": {c["visited"] for c in leaves if "visited" in c},
-        # Also needed where a second visit must not behave like the first.
-        "solved": {c["puzzle_solved"] for c in leaves if "puzzle_solved" in c}
-        | {p["id"] for p in case["puzzles"]
-           if p["type"] == "accusation" or p.get("on_solve")},
     }
+    if full:
+        observed = {"evidence": {e["id"] for e in case["evidence"]}, "visited": set(nodes)}
     # A counter that only grows behaves the same everywhere above the largest
     # value it is compared with, so clamp it there to keep loops finite.
     shrinking = {e["add_to_flag"] for _, e in all_effects(case)
@@ -507,6 +550,9 @@ def explore(case, cap, report):
 
     def clamp(flag, value):
         return min(value, ceiling[flag]) if flag in ceiling else value
+
+    # What the engine would refuse in the transition being built, in order.
+    problems = []
 
     def apply(effects, flags, evidence, unlocked):
         for e in effects:
@@ -522,6 +568,7 @@ def explore(case, cap, report):
                 i = seen_flags.index(flag)
                 value = e["value"] if "set_flag" in e else flags[i] + e["by"]
                 if abs(value) > MAX_SAFE_INTEGER:
+                    problems.append("flagOutOfRange")
                     report.add("FLAG_OUT_OF_RANGE", f"flags[{flag}]",
                                "add_to_flag can leave the safe integer range")
                     value = max(-MAX_SAFE_INTEGER, min(value, MAX_SAFE_INTEGER))
@@ -551,6 +598,7 @@ def explore(case, cap, report):
         node = nodes[node_id]
         flags, evidence, unlocked = apply(node.get("effects", []), flags, evidence, unlocked)
         if node["type"] in ("message", "choice") and node["thread"] not in unlocked:
+            problems.append("threadLocked")
             report.add("THREAD_LOCKED", f"nodes[{node_id}]",
                        f"can be entered while thread '{node['thread']}' is locked")
         if node_id in observed["visited"]:
@@ -580,12 +628,20 @@ def explore(case, cap, report):
         truth[path] = truth.get(path, False) or result
         return result
 
+    def taken():
+        found = tuple(problems)
+        problems.clear()
+        return found
+
     def successors(state):
+        """Yields (action, next state). An accusation's action is its outcome."""
+        problems.clear()
         node_id, flags, evidence, visited, solved, used, unlocked = state
         node, where = nodes[node_id], f"nodes[{node_id}]"
         kind = node["type"]
         if kind in ("message", "call"):
-            yield enter(node["next"], flags, evidence, visited, solved, used, unlocked)
+            yield ({"type": "continue"},
+                   enter(node["next"], flags, evidence, visited, solved, used, unlocked))
         elif kind == "choice":
             available = False
             for option in node["options"]:
@@ -597,7 +653,8 @@ def explore(case, cap, report):
                 available = True
                 f, e, u = apply(option.get("effects", []), flags, evidence, unlocked)
                 now_used = used | {key} if option.get("once") else used
-                yield enter(option["next"], f, e, visited, solved, now_used, u)
+                yield ({"type": "choose", "option": option["id"]},
+                       enter(option["next"], f, e, visited, solved, now_used, u))
             if not available:
                 report.add("DEAD_END", where, "a reachable state has no available option")
         elif kind == "branch":
@@ -607,7 +664,7 @@ def explore(case, cap, report):
             if winner is not None:
                 selected.add((node_id, winner))
             target = node["else"] if winner is None else node["cases"][winner]["next"]
-            yield enter(target, flags, evidence, visited, solved, used, unlocked)
+            yield None, enter(target, flags, evidence, visited, solved, used, unlocked)
         elif kind == "puzzle":
             puzzle = puzzles[node["puzzle"]]
             if puzzle["id"] in solved:
@@ -616,7 +673,8 @@ def explore(case, cap, report):
                                f"accusation '{puzzle['id']}' can be entered again "
                                "after it was submitted")
                 else:
-                    yield enter(node["next"], flags, evidence, visited, solved, used, unlocked)
+                    yield None, enter(node["next"], flags, evidence, visited, solved,
+                                      used, unlocked)
                 return
             for item in needs[puzzle["id"]]:
                 if item not in evidence:
@@ -624,20 +682,31 @@ def explore(case, cap, report):
                                f"puzzle '{puzzle['id']}' can open before "
                                f"evidence '{item}' is collected")
             f, e, u = apply(puzzle.get("on_solve", []), flags, evidence, unlocked)
-            done = solved | {puzzle["id"]} if puzzle["id"] in observed["solved"] else solved
+            # Always tracked: a solved puzzle is passed through without an action.
+            done = solved | {puzzle["id"]}
             if puzzle["type"] == "accusation":
-                targets = [puzzle["outcomes"][i]["next"]
+                targets = [(i, puzzle["outcomes"][i]["next"])
                            for i in accusation_routes[puzzle["id"]]]
             else:
-                targets = [node["next"]]
-            for target in targets:
-                yield enter(target, f, e, visited, done, used, u)
+                answer = {"code": lambda: {"type": "code", "text": puzzle["solutions"][0]},
+                          "order": lambda: {"type": "order", "items": puzzle["solution"]},
+                          "contradiction": lambda: {"type": "evidence",
+                                                    "evidence": puzzle["solution"]},
+                          "image_compare": lambda: {"type": "region",
+                                                    "region": puzzle["solution"]}}
+                targets = [(answer[puzzle["type"]](), node["next"])]
+            before = taken()
+            for action, target in targets:
+                problems.extend(before)
+                yield action, enter(target, f, e, visited, done, used, u)
 
     empty = frozenset()
     start = enter(case["case"]["start_node"],
                   tuple(clamp(f, initial[f]) for f in seen_flags), empty, empty, empty, empty,
                   frozenset(t["id"] for t in case["threads"] if t["initially_unlocked"]))
+    start_problems = taken()
     index, states, depth, parents = {start: 0}, [start], [1], [[]]
+    edges_out = {}
     queue, endings, shortest, complete = deque([0]), set(), None, True
     finals = []  # states where play stops: endings and dead ends
     while queue and complete:
@@ -648,10 +717,12 @@ def explore(case, cap, report):
             finals.append(current)
             shortest = shortest or depth[current]
             continue
-        following = list(successors(states[current]))
+        following = []
+        for action, state in successors(states[current]):
+            following.append((action, state, taken()))
         if not following:
             finals.append(current)
-        for state in following:
+        for action, state, refused in following:
             number = index.get(state)
             if number is None:
                 if len(states) >= cap:
@@ -663,11 +734,25 @@ def explore(case, cap, report):
                 parents.append([])
                 queue.append(number)
             parents[number].append(current)
+            edges_out.setdefault(current, []).append((action, number, refused))
+
+    def automatic(state):
+        """Whether the engine passes on from here without an action."""
+        node = nodes[state[0]]
+        return node["type"] == "branch" or (
+            node["type"] == "puzzle" and node["puzzle"] in state[4]
+            and puzzles[node["puzzle"]]["type"] != "accusation")
+
+    if trace is not None:
+        trace.update(states=states, edges=edges_out, start_problems=start_problems,
+                     flags=seen_flags, ceilings=ceiling, needs=needs,
+                     automatic=automatic, complete=complete)
 
     if not complete:
         report.add("EXPLORATION_INCOMPLETE", "exploration",
                    f"stopped at the cap of {cap} states; results are not conclusive")
     else:
+        check_chains(states, edges_out, automatic, report)
         for path, ever in truth.items():
             if not ever:
                 report.add("CONDITION_NEVER_TRUE", path, "false in every reachable state")
@@ -703,6 +788,29 @@ def explore(case, cap, report):
                        "a reachable state here can no longer reach any ending")
     return {"states_explored": len(states), "shortest_playthrough_nodes": shortest,
             "endings_reached": sorted(endings)}
+
+
+def check_chains(states, edges_out, automatic, report):
+    """The engine refuses an action that passes through too many nodes."""
+    auto = {i for i, s in enumerate(states) if automatic(s)}
+    following = {i: [t for _, t, _ in edges_out.get(i, []) if t in auto] for i in auto}
+    waiting = Counter(t for targets in following.values() for t in targets)
+    length = {i: 1 for i in auto}
+    ready = [i for i in auto if not waiting[i]]
+    while ready:
+        i = ready.pop()
+        for t in following[i]:
+            length[t] = max(length[t], length[i] + 1)
+            waiting[t] -= 1
+            if not waiting[t]:
+                ready.append(t)
+    # A state still waited for is on, or behind, a loop that never ends.
+    # The node the player then rests on is one more step.
+    for i in sorted(auto):
+        if waiting[i] or length[i] >= MAX_AUTOMATIC_STEPS:
+            report.add("AUTOMATIC_CHAIN_TOO_LONG", f"nodes[{states[i][0]}]",
+                       f"one action can pass through more than {MAX_AUTOMATIC_STEPS} "
+                       "branches and solved puzzles")
 
 
 def longest_route(case, graph):
@@ -753,6 +861,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     check_hint_leaks(case, locales, report)
     check_assets(case, package, release, report)
     check_puzzles(case, report)
+    check_compared_pictures(case, report)
     check_flag_types(case, report)
     check_engine(case, engine, report)
 
@@ -798,4 +907,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    # A message may quote package text that the console cannot encode.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

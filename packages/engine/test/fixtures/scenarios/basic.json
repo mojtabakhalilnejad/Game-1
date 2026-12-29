@@ -18,11 +18,11 @@
     {"id": "fx_player", "name_key": "t.p", "role_key": "t.r", "is_player": true},
     {"id": "fx_other", "name_key": "t.o", "role_key": "t.r"}
   ],
-  "assets": [],
+  "assets": [{"id": "as_one", "kind": "image", "path": "assets/one.png", "alt_key": "t.a", "status": "planned"}],
   "flags": [{"id": "fx_count", "initial": 0}, {"id": "fx_on", "initial": false}],
   "evidence": [
-    {"id": "ev_one", "kind": "document", "title_key": "t.e", "body_key": "t.e"},
-    {"id": "ev_two", "kind": "photo", "title_key": "t.e", "body_key": "t.e"},
+    {"id": "ev_one", "kind": "document", "title_key": "t.e", "body_key": "t.e", "asset": "as_one"},
+    {"id": "ev_two", "kind": "photo", "title_key": "t.e", "body_key": "t.e", "asset": "as_one"},
     {"id": "ev_three", "kind": "log", "title_key": "t.e", "body_key": "t.e"}
   ],
   "timeline": [{"id": "tl_one", "order": 1, "time_key": "t.time", "text_key": "t.tl"}],

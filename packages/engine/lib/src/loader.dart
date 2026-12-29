@@ -319,6 +319,7 @@ class _Loader {
       endings: endings,
     );
     _checkPuzzleNodes(scenario);
+    _checkComparedPictures(scenario);
     _checkFlagTypes(scenario);
     return scenario;
   }
@@ -408,8 +409,12 @@ class _Loader {
         path.startsWith('/') ||
         path.contains('\\') ||
         path.contains('\u0000') ||
+        // Half a surrogate pair cannot be part of a file name.
+        path.runes.any((c) => c >= 0xD800 && c <= 0xDFFF) ||
         RegExp(r'^[A-Za-z]:').hasMatch(path) ||
-        path.split('/').contains('..')) {
+        path.split('/').contains('..') ||
+        // Only '.' segments name the package directory itself.
+        path.split('/').every((part) => part.isEmpty || part == '.')) {
       _fail(
         ScenarioError.invalidValue,
         o.at('path'),
@@ -669,12 +674,14 @@ class _Loader {
         final regions = _labelledList(o, 'regions', 3);
         final solution = o.id('solution');
         offered(solution, regions.map((r) => r.id));
+        final compared = o.refList('evidence', 'evidence', min: 2);
+        _byId(compared, (e) => e, o.at('evidence'));
         return ImageComparePuzzle(
           id,
           prompt,
           hints,
           onSolve,
-          evidence: o.refList('evidence', 'evidence', min: 2),
+          evidence: compared,
           regions: regions,
           solution: solution,
         );
@@ -746,6 +753,21 @@ class _Loader {
               ? "an accusation node takes no 'next'"
               : "a puzzle node needs 'next'",
         );
+      }
+    }
+  }
+
+  /// An image comparison shows pictures, so everything it compares has one.
+  void _checkComparedPictures(Scenario s) {
+    for (final puzzle in s.puzzles.values.whereType<ImageComparePuzzle>()) {
+      for (final id in puzzle.evidence) {
+        if (s.assets[s.evidence[id]!.asset]?.kind != 'image') {
+          _fail(
+            ScenarioError.invalidPuzzle,
+            'puzzles[${puzzle.id}].evidence',
+            "'$id' has no image asset",
+          );
+        }
       }
     }
   }
