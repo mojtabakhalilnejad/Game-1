@@ -22,18 +22,17 @@ Refused by the validator, accepted by the app:
 | Input | Why it is safe, or why it is refused |
 |---|---|
 | One byte order mark | The app drops it and reads the same content |
-| Repeated key in a locale file | The app would keep the last value |
 | Missing text key, such as one with an invisible character | The app would show a placeholder |
-| Half a surrogate pair in a text | Flutter throws when it draws it |
 | Control characters in a text, other than tab and line ends | Never meant in player text |
 | Bidi overrides U+202D, U+202E in a text | They show letters and digits in another order than the file has them. Marks, embeddings, isolates and ZWNJ are normal and kept |
 | Asset with a `2x/`, `3.0x/`, ... variant | Flutter bundles it unasked and shows it on dense screens, and it is never checked |
 | Asset path spelled unlike the file, on a disk that ignores case or Unicode form | The app looks the path up exactly |
-| Asset symlink that leaves the package | Flutter would bundle the target |
+| Any symlink inside a package, wherever it points | Flutter would bundle the target. The package folder itself may be reached through one |
 
 Refused by both: UTF-16, invalid UTF-8, two byte order marks, raw control
-characters in JSON, ids and text keys outside ASCII, and asset paths that are
-absolute, have a backslash or a drive letter, or have an empty, `.` or `..`
+characters in JSON, a repeated key in `case.json` or a locale file, half a
+surrogate pair in a locale key or text, ids and text keys outside ASCII, and
+asset paths that are absolute, have a backslash or a drive letter, or have an empty, `.` or `..`
 part (the app's asset key would not match).
 
 Accepted by both, as written: percent signs, spaces, trailing dots and

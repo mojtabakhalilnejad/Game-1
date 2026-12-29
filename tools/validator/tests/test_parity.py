@@ -1,4 +1,6 @@
 """Agreement with the engine: the validator's side of the shared expectations."""
+import contextlib
+import io
 import json
 import tempfile
 import unittest
@@ -94,6 +96,15 @@ class AutomaticChainTest(test_validate.ValidatorTest):
 
 
 class ExportTest(unittest.TestCase):
+    def test_graph_refuses_a_symlinked_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "case.json").symlink_to(ROOT / "scenarios/nilan-folio/case.json")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+                parity.main(["graph", tmp])
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("symlink", err.getvalue())
+
     def test_generator_is_deterministic(self):
         self.assertEqual(parity.scenario(7), parity.scenario(7))
         self.assertNotEqual(parity.scenario(7), parity.scenario(8))

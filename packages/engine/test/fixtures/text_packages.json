@@ -21,8 +21,8 @@
     {"name": "case id with a byte that is not UTF-8", "file": "case", "at": "fx_", "put": "66ff5f", "validator": "unreadable", "app": "refused"},
     {"name": "raw NUL in a text", "file": "locale", "at": "\"x\"", "put": "220022", "validator": "unreadable", "app": "refused"},
     {"name": "raw control character in a text", "file": "locale", "at": "\"x\"", "put": "220122", "validator": "unreadable", "app": "refused"},
-    {"name": "escaped lone high surrogate", "file": "locale", "at": "\"x\"", "put": "22615c756438303022", "validator": "TEXT_CHARACTER", "app": "ok"},
-    {"name": "escaped lone low surrogate", "file": "locale", "at": "\"x\"", "put": "225c75646330306122", "validator": "TEXT_CHARACTER", "app": "ok"},
+    {"name": "escaped lone high surrogate", "file": "locale", "at": "\"x\"", "put": "22615c756438303022", "validator": "TEXT_CHARACTER", "app": "refused"},
+    {"name": "escaped lone low surrogate", "file": "locale", "at": "\"x\"", "put": "225c75646330306122", "validator": "TEXT_CHARACTER", "app": "refused"},
     {"name": "escaped surrogate pair", "file": "locale", "at": "\"x\"", "put": "225c75643833645c756465303022", "validator": "ok", "app": "ok", "title": "\ud83d\ude00"},
     {"name": "escaped NUL", "file": "locale", "at": "\"x\"", "put": "22615c75303030306222", "validator": "TEXT_CHARACTER", "app": "ok"},
     {"name": "escaped control character", "file": "locale", "at": "\"x\"", "put": "22615c75303030376222", "validator": "TEXT_CHARACTER", "app": "ok"},
@@ -36,6 +36,9 @@
     {"name": "decomposed text is not recomposed", "file": "locale", "at": "\"x\"", "put": "22d8a7d99422", "validator": "ok", "app": "ok", "title": "\u0627\u0654"},
     {"name": "Arabic yeh and kaf are not rewritten", "file": "locale", "at": "\"x\"", "put": "22d98ad98322", "validator": "ok", "app": "ok", "title": "\u064a\u0643"},
     {"name": "text key with a zero width non-joiner", "file": "locale", "at": "\"t.title\"", "put": "22742e7469e2808c746c6522", "validator": "TEXT_MISSING", "app": "ok"},
-    {"name": "text key repeated with an escape", "file": "locale", "at": "\"t.title\":\"x\"", "put": "22742e7469746c65223a2278222c22745c75303032657469746c65223a227922", "validator": "DUPLICATE_KEY", "app": "ok", "title": "y"}
+    {"name": "text key repeated with an escape", "file": "locale", "at": "\"t.title\":\"x\"", "put": "22742e7469746c65223a2278222c22745c75303032657469746c65223a227922", "validator": "DUPLICATE_KEY", "app": "refused"},
+    {"name": "key repeated as written", "file": "locale", "at": "\"t.title\":\"x\"", "put": "22742e7469746c65223a2278222c22742e7469746c65223a227822", "validator": "DUPLICATE_KEY", "app": "refused"},
+    {"name": "escaped surrogate pair in the wrong order", "file": "locale", "at": "\"x\"", "put": "225c75646530305c756438336422", "validator": "TEXT_CHARACTER", "app": "refused"},
+    {"name": "unused key with half a surrogate pair", "file": "locale", "at": "\"t.title\"", "put": "227a5c7564383030223a2279222c22742e7469746c6522", "validator": "TEXT_CHARACTER", "app": "refused"}
   ]
 }

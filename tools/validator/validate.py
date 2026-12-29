@@ -141,9 +141,41 @@ def spelled(root, relative):
     return True
 
 
+def symlink_in(root, relative):
+    """The first part of root/relative that is a symlink, or None.
+
+    A package may hold none; the way to its root may.
+    """
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if os.path.islink(path):
+            return path.relative_to(root).as_posix()
+    return None
+
+
+def check_symlinks(package, report):
+    """Also the links nothing refers to: Flutter bundles whole folders."""
+    def fail(error):
+        raise error
+
+    for folder, folders, files in os.walk(package, onerror=fail):
+        for name in sorted(folders + files):
+            path = Path(folder, name)
+            if path.is_symlink():
+                report.add("PACKAGE_SYMLINK", path.relative_to(package).as_posix(),
+                           "a package may not hold symlinks")
+
+
 def load_json(path, name, report):
+    """Read `name` of the package; path is the package root joined with it."""
     try:
-        if not spelled(path.parents[name.count("/")], name):
+        root = path.parents[name.count("/")]
+        if link := symlink_in(root, name):
+            raise IOProblem(f"cannot read {path}: '{link}' is a symlink")
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise IOProblem(f"cannot read {path}: it leaves the package")
+        if not spelled(root, name):
             raise FileNotFoundError(f"no file is spelled '{name}'")
         return parse_strict(path.read_text(encoding="utf-8"), name, report)
     except (OSError, ValueError, RecursionError) as exc:
@@ -333,6 +365,8 @@ def check_texts(case, locales, report):
         for key in sorted(table.keys() - used.keys()):
             report.warn("TEXT_UNUSED", name, f"key '{key}' is never used")
         for key, text in table.items():
+            if any("\ud800" <= ch <= "\udfff" for ch in key):
+                report.add("TEXT_CHARACTER", name, f"key {key!a} has half a surrogate pair")
             if found := BAD_TEXT.search(text):
                 report.add("TEXT_CHARACTER", name,
                            f"key {key!a} has the character U+{ord(found[0]):04X}")
@@ -500,8 +534,14 @@ def check_assets(case, root, release, report):
         if raw.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", raw):
             report.add("ASSET_PATH", where, f"'{raw}' is absolute")
             continue
-        if ".." in parts or "\\" in raw or "\0" in raw \
-                or not (root / raw).resolve().is_relative_to(root):
+        if ".." in parts or "\\" in raw or "\0" in raw:
+            report.add("ASSET_PATH", where, f"'{raw}' is unsafe or leaves the package")
+            continue
+        # Before resolve(), which follows links and may not survive a loop.
+        if link := symlink_in(root, raw):
+            report.add("ASSET_PATH", where, f"'{raw}' goes through the symlink '{link}'")
+            continue
+        if not (root / raw).resolve().is_relative_to(root):
             report.add("ASSET_PATH", where, f"'{raw}' is unsafe or leaves the package")
             continue
         # The app finds a file only under the path exactly as written.
@@ -995,6 +1035,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     package, report = Path(package), Report()
     parse_version(engine)
     case = load_json(package / "case.json", "case.json", report)
+    check_symlinks(package, report)
     if any(f["code"] in BOUND_CODES for f in report.findings):
         return report, None
     check_schema(case, report)
