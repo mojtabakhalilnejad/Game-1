@@ -53,13 +53,19 @@ void main() {
     }
   });
 
-  test('only save_files.dart does IO, and the core never imports it', () {
-    for (final MapEntry(key: path, value: source) in sources.entries) {
-      if (path.endsWith('save_files.dart')) continue;
-      expect(source, isNot(contains("save_files.dart';")), reason: path);
-    }
-    expect(sources.keys.where((p) => p.endsWith('save_files.dart')).length, 1);
-  });
+  test(
+    'only save_files.dart does IO and isolates, and the core never imports it',
+    () {
+      for (final MapEntry(key: path, value: source) in sources.entries) {
+        if (path.endsWith('save_files.dart')) continue;
+        expect(source, isNot(contains("save_files.dart';")), reason: path);
+      }
+      expect(
+        sources.keys.where((p) => p.endsWith('save_files.dart')).length,
+        1,
+      );
+    },
+  );
 
   test('lib uses no Flutter, clock or randomness, and no other IO', () {
     final import = RegExp('^(?:import|export) [\'"]([^\'"]+)', multiLine: true);
@@ -69,7 +75,12 @@ void main() {
         expect(
           target == 'dart:convert' ||
               !target.contains(':') ||
-              (target == 'dart:io' && path == 'lib/save_files.dart'),
+              (path == 'lib/save_files.dart' &&
+                  const {
+                    'dart:io',
+                    'dart:isolate',
+                    'dart:typed_data',
+                  }.contains(target)),
           isTrue,
           reason: '$target in $path',
         );

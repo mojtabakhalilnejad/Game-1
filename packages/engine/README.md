@@ -2,7 +2,7 @@
 
 Plays a data-only case package. Pure Dart: no Flutter, clock, randomness,
 network access, and no story in the code. The one exception to "no file access" is
-the save store, a separate library.
+the save store, a separate library, which also is the only one to use isolates.
 
 ## API
 ```dart
@@ -59,7 +59,7 @@ locale files or prove a case solvable; run `tools/validator` for that.
 
 ## Saves
 ```dart
-import 'package:detective_engine/save_files.dart'; // the only dart:io library
+import 'package:detective_engine/save_files.dart'; // only dart:io and isolates
 
 var game = Playthrough.start(engine);       // history holds the opening
 final turn = game.apply(const Continue());  // turn.result: state + live events
@@ -133,12 +133,32 @@ short enough route would load them.
 
 A file over 8 MiB
 (`maxSaveBytes`) is refused and not read in full. Each save rewrites the whole
-file. Measured in the Dart VM on a Linux development machine, not on a phone:
+file.
 
-| Playthrough | File | Per save |
-|---|---|---|
-| Case 1, longest of the shortest routes with a hint per puzzle, 126 actions | 23 KB | median 7 to 9 ms, about 12 ms near the end, worst 27 ms |
-| At the limit (wrong code answers) | 1.1 MB | 0.3 to 0.5 s; loading about 0.3 s |
+### Worker isolate
+Files are read and written on the calling isolate with asynchronous IO.
+`SaveCodec` encodes and verifies on a short-lived `Isolate.run`, so the app's UI
+isolate only copies the playthrough to it. Consequences:
+
+- a codec and its migration functions must be sendable and pure;
+- a loaded playthrough holds an equal copy of the `Scenario`, not the instance;
+- a failed worker is a refusal (`writeFailed` for the save being made,
+  `readFailed` for a file being checked), and nothing is written. If the newest
+  save could not be checked, `load` does not fall back to the older backup.
+
+Longest time the calling isolate could not run a 1 ms timer, AOT build on a
+Linux development machine with 4 cores. **Not measured on a phone**, which may
+be several times slower:
+
+| Playthrough | File | Save, before | Save | Load, before | Load | Save, total |
+|---|---|---|---|---|---|---|
+| Case 1, 126 actions | 23 KB | 6 ms | 1.5 ms | 4.5 ms | 1.2 ms | 10 ms |
+| 1000 actions | 128 KB | 32 ms | 3 ms | 22 ms | 3 ms | 38 ms |
+| 10000 actions (limit) | 1.2 MB | 280 ms | 14 ms | 230 ms | 16 ms | 0.3 to 0.4 s |
+
+The longer ones are wrong code answers added to case 1. The total is the time
+until the future completes, which the work still takes; on a slow phone at the
+limit that may be seconds.
 
 A new save format adds one function to `saveMigrations` and a fixture in
 `test/fixtures/saves/`; keep the older fixtures.
