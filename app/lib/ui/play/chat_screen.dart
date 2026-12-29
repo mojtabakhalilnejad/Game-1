@@ -124,7 +124,8 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
         ? Duration.zero
         : typingDelay(_nextLength(state.game));
     setState(() {
-      _timer = Timer(delay, _moveOn);
+      final step = state.step;
+      _timer = Timer(delay, () => _moveOn(step));
     });
   }
 
@@ -136,15 +137,16 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     });
   }
 
-  /// Also the tap that skips the wait.
-  void _moveOn() {
+  /// Also the tap that skips the wait. [step] is the one the timer or the
+  /// tapped widget was made for: once the story is past it, this does nothing.
+  void _moveOn(int step) {
+    if (!mounted) return;
+    final state = view.session.state;
+    if (state is! SessionPlaying || state.step != step) return;
     _timer?.cancel();
     _timer = null;
-    final state = view.session.state;
-    if (!mounted || !onScreen || !_readingOn || state is! SessionPlaying) {
-      return;
-    }
-    view.session.apply(const Continue(), step: state.step);
+    if (!onScreen || !_readingOn) return;
+    view.session.apply(const Continue(), step: step);
   }
 
   /// What `Continue` would show first. Changes nothing.
@@ -258,6 +260,8 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
         ? bundle.scenario.characters[thread!.characters.single]?.roleKey
         : null;
     final typist = _typist;
+    // For the taps on what is drawn now.
+    final step = view.session.state.game?.state.actionCount ?? -1;
 
     return Scaffold(
       appBar: GameAppBar(
@@ -274,7 +278,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
               Expanded(
                 child: Stack(
                   children: [
-                    Positioned.fill(child: _list(items, split)),
+                    Positioned.fill(child: _list(items, split, step)),
                     if (_unseenBelow)
                       Positioned(
                         bottom: Spacing.sm,
@@ -293,7 +297,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
               ),
               if (typist != null)
                 InkWell(
-                  onTap: _moveOn,
+                  onTap: () => _moveOn(step),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: Sizes.touch),
                     child: TypingIndicator(name: typist),
@@ -313,7 +317,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     );
   }
 
-  Widget _list(List<ChatItem> items, int split) {
+  Widget _list(List<ChatItem> items, int split, int step) {
     return NotificationListener<ScrollMetricsNotification>(
       // Replies or larger text changed the room: stay at the end.
       onNotification: (_) {
@@ -326,7 +330,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
           behavior: HitTestBehavior.translucent,
           excludeFromSemantics: true,
           onTap: () {
-            if (_timer != null) _moveOn();
+            if (_timer != null) _moveOn(step);
           },
           child: CustomScrollView(
             key: const Key('chat-lines'),
@@ -425,13 +429,12 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
         icon: unread ? Icons.mark_chat_unread_outlined : Icons.forum_outlined,
         message: unread ? Strings.newMessageIn(name) : Strings.continueIn(name),
         actions: [
-          NoticeAction(
-            Strings.open,
-            () => unawaited(
+          NoticeAction(Strings.open, () {
+            if (!isOnTop(context)) return;
+            unawaited(
               Navigator.of(context).pushReplacement(chatRoute(view, threadId)),
-            ),
-            primary: true,
-          ),
+            );
+          }, primary: true),
         ],
       ),
     );

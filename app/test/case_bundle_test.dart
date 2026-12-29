@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,26 @@ import 'package:game_app/ui/session/case_bundle.dart';
 import 'package:game_app/ui/strings.dart';
 
 import 'case_support.dart';
+
+/// An app's assets held in memory, with their manifest.
+class MapAssetBundle extends CachingAssetBundle {
+  MapAssetBundle(this.files);
+
+  final Map<String, String> files;
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (key == 'AssetManifest.bin') {
+      return const StandardMessageCodec().encodeMessage({
+        for (final file in files.keys)
+          file: [
+            {'asset': file},
+          ],
+      })!;
+    }
+    return ByteData.sublistView(utf8.encode(files[key]!));
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,6 +80,31 @@ void main() {
     expect(
       ready({'packages/p/${asset.path}'}).media(asset.id).assetKey,
       'packages/p/${asset.path}',
+    );
+  });
+
+  test('two cases with one id are refused', () async {
+    final locale = File('$caseDir/locales/fa.json').readAsStringSync();
+    final assets = MapAssetBundle({
+      for (final name in ['first', 'second']) ...{
+        'packages/$name/case.json': caseJson(),
+        'packages/$name/locales/fa.json': locale,
+      },
+    });
+    final id = caseBundle().scenario.info.id;
+    await expectLater(
+      CaseBundle.loadAll(assets),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains(id),
+            contains('packages/first/'),
+            contains('packages/second/'),
+          ),
+        ),
+      ),
     );
   });
 

@@ -89,6 +89,9 @@ class GameSession extends ChangeNotifier {
 
   /// Changes when the playthrough is replaced, to drop late save results.
   int _generation = 0;
+
+  /// Saves asked for; only the newest one's result is shown.
+  int _saveCount = 0;
   Future<void> _saving = Future.value();
   bool _disposed = false;
 
@@ -193,9 +196,12 @@ class GameSession extends ChangeNotifier {
 
   void _save(Playthrough game) {
     final generation = _generation;
+    final number = ++_saveCount;
     _saving = saves.save(bundle.scenario, game).then((result) {
       final latest = _state.game;
-      if (generation != _generation || latest == null) return;
+      if (generation != _generation || number != _saveCount || latest == null) {
+        return;
+      }
       final problem = result is SaveRefused ? result.problem : null;
       if (problem != _state.unsaved) _showGame(latest, unsaved: problem);
     });
