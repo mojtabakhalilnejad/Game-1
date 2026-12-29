@@ -38,6 +38,12 @@ if args[:1] == ["-s"]:
     serial, args = args[1], args[2:]
 device = config["devices"].get(serial, {})
 
+
+def log(pid, tag, message):
+    with (here / "logbuf").open("a") as buffer:
+        buffer.write(f"12-29 10:00:01.000 {pid:5} {pid:5} I {tag}: {message}\n")
+
+
 if args == ["devices"]:
     print("List of devices attached")
     for name, found in config["devices"].items():
@@ -83,14 +89,32 @@ elif args[:1] == ["shell"] and "FD-OK" in args[1]:
     print("4\t/data/app/ir.gameone.game_app-1\nFD-OK\nMAPS-OK\nEND")
 elif args[:1] == ["install"]:
     print("Success")
+elif args[:3] == ["shell", "am", "force-stop"]:
+    (here / "stopped").write_text("")
+elif args[:1] == ["shell"] and args[1].startswith("log -t "):
+    log(900, args[1].split()[2], args[1].split()[3])
+    print("2026-12-29_10:00:00")
 elif args[:3] == ["shell", "am", "start"]:
+    (here / "stopped").unlink(missing_ok=True)
+    package = args[args.index("-n") + 1].split("/")[0]
+    log(800, "ActivityManager", f"Start proc 100:{package}/u0a1 for activity x")
+    log(100, "flutter ", "STARTUP first-frame 7 ms")
+    log(100, "flutter ", "STARTUP library loaded 8 ms")
     print("Status: ok\nTotalTime: 400")
 elif args[:1] == ["shell"] and args[1].startswith("pidof "):
-    print("100\npidof-exit=0")
+    print("pidof-exit=1" if (here / "stopped").exists() else "100\npidof-exit=0")
 elif args[:2] == ["exec-out", "cat"]:
     print(config["ui"])
 elif args == ["logcat", "-v", "threadtime"]:
-    print(config["log"])
+    print(config["log"], flush=True)
+    # Follows the log until the script ends the stream, at most 30 s.
+    seen, end = 0, time.monotonic() + 30
+    while time.monotonic() < end and here.exists():
+        buffer = here / "logbuf"
+        text = buffer.read_text() if buffer.exists() else ""
+        print(text[seen:], end="", flush=True)
+        seen = len(text)
+        time.sleep(0.02)
 '''
 
 
@@ -146,10 +170,15 @@ class FakeAdbCase(unittest.TestCase):
             mock.patch.object(smoke, "_serial", None),
             # Only a device that is not there makes it wait this long.
             mock.patch.object(smoke, "DEVICE_WAIT", 0.5),
+            # One round of questions; test_verify_wait.py covers asking again.
+            mock.patch.object(smoke, "VERIFY_BOUND", 0),
         ):
             patch.start()
             self.addCleanup(patch.stop)
-        os.environ.pop("ANDROID_SERIAL", None)
+        # CI sets these; a refusal here must not touch the job.
+        for name in ("ANDROID_SERIAL", "GITHUB_ENV", "GITHUB_ACTIONS"):
+            os.environ.pop(name, None)
+        os.environ.pop(smoke.BOUND_VARIABLE, None)
         self.configure({})
 
     def configure(self, devices, wait_hangs=True):
@@ -313,6 +342,8 @@ class NoTargetTest(FakeAdbCase):
             lambda: smoke.command("logcat", "-c"),
             lambda: play.prepare("app.apk"),
             lambda: smoke.drive(out, "app.apk"),
+            out.force_stop,
+            lambda: measure.launch(out),
             lambda: out.tap((1, 1)),
             out.wait_for_boot,
             lambda: measure.ask(str, "id", "-u"),
@@ -320,6 +351,8 @@ class NoTargetTest(FakeAdbCase):
         ):
             with self.assertRaises(smoke.NotVerified):
                 action()
+        with contextlib.redirect_stderr(io.StringIO()):
+            smoke.collect_start_failure(out)
         self.assertEqual(self.calls(), [])
 
     def test_a_refusal_forgets_the_earlier_emulator(self):
