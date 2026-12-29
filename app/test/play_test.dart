@@ -1291,7 +1291,7 @@ void main() {
       final game = Game(
         files: old.files,
         bundle: caseBundle(
-          caseJson().replaceFirst('"version": "0.3.0"', '"version": "0.3.1"'),
+          caseJson().replaceFirst('"version": "0.3.1"', '"version": "0.3.2"'),
         ),
       );
       await game.openCase(tester);
