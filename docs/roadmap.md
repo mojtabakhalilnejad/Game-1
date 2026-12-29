@@ -69,7 +69,18 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | App session layer | 128,210 |
 | Chat and call screens | 199,264 |
 | Evidence, notebook and puzzles | 241,038 |
-| **Total** | **2,031,104** |
+| Chat review fixes | 67,702 |
+| Save worker | 82,770 |
+| Emulator diagnostics | 53,278 |
+| App tests with the save worker | 95,466 |
+| Case 1 text edit and media list | 147,752 |
+| APK size | 67,461 |
+| Case 1 pictures | 196,708 |
+| APK size measurements | 140,282 |
+| Emulator playthrough | 249,659 |
+| Chat scroll fix | 45,633 |
+| Case 1 proof | 82,940 |
+| **Total** | **3,260,755** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 

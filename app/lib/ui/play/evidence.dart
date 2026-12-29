@@ -182,21 +182,7 @@ class EvidencePicture extends StatelessWidget {
   Widget build(BuildContext context) {
     final key = media.assetKey;
     if (key == null) return _placeholder;
-    void open() {
-      if (!isOnTop(context)) return;
-      unawaited(
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => PictureScreen(
-              image: AssetImage(key),
-              description: media.alt,
-              title: title,
-            ),
-          ),
-        ),
-      );
-    }
-
+    void open() => openPicture(context, key, media.alt, title);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -208,12 +194,13 @@ class EvidencePicture extends StatelessWidget {
             excludeFromSemantics: true,
             child: SizedBox(
               height: 200,
-              child: Image(
-                image: AssetImage(key),
-                fit: BoxFit.contain,
-                excludeFromSemantics: true,
-                errorBuilder: (_, _, _) =>
-                    SingleChildScrollView(child: _placeholder),
+              child: Picture(
+                image: decodedFor(
+                  context,
+                  AssetImage(key),
+                  Size(MediaQuery.sizeOf(context).width, 200),
+                ),
+                fallback: SingleChildScrollView(child: _placeholder),
               ),
             ),
           ),
@@ -227,6 +214,34 @@ class EvidencePicture extends StatelessWidget {
     );
   }
 }
+
+/// The bundled picture [key] full screen.
+void openPicture(
+  BuildContext context,
+  String key,
+  String description,
+  String title,
+) {
+  if (!isOnTop(context)) return;
+  // The whole picture, so that zooming has every pixel; the cap only bounds
+  // the memory an oversized file would take.
+  final image = ResizeImage(
+    AssetImage(key),
+    width: _zoomPixels,
+    height: _zoomPixels,
+    policy: ResizeImagePolicy.fit,
+  );
+  unawaited(
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            PictureScreen(image: image, description: description, title: title),
+      ),
+    ),
+  );
+}
+
+const _zoomPixels = 1280;
 
 /// Pinch to zoom; buttons do the same for those who cannot.
 class PictureScreen extends StatefulWidget {
@@ -298,12 +313,11 @@ class _PictureScreenState extends State<PictureScreen> {
                 maxScale: _max,
                 child: SizedBox.fromSize(
                   size: _size,
-                  child: Image(
+                  child: Picture(
                     image: widget.image,
-                    fit: BoxFit.contain,
-                    excludeFromSemantics: true,
-                    errorBuilder: (_, _, _) =>
-                        const Center(child: Text(Strings.imageUnavailable)),
+                    fallback: const Center(
+                      child: Text(Strings.imageUnavailable),
+                    ),
                   ),
                 ),
               ),

@@ -283,9 +283,9 @@ void main() {
     await SaveFiles(root.path)
         .save(bundle.scenario, fillHistory(start(), maxHistorySteps));
     final newer = caseBundle(
-      caseJson().replaceFirst('"version": "0.1.0"', '"version": "0.1.1"'),
+      caseJson().replaceFirst('"version": "0.3.0"', '"version": "0.3.1"'),
     );
-    expect(newer.scenario.info.version, '0.1.1');
+    expect(newer.scenario.info.version, '0.3.1');
     final before = File(path('save.json')).readAsBytesSync();
     final session = GameSession(newer, SaveFiles(root.path));
     await session.open();

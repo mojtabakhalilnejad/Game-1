@@ -16,6 +16,11 @@ Motive: the folio is signed by the Farahmand ancestor, but Laleh found under the
 painter, Mahnesa, a woman from her own family line (جدّه). Taraneh's uncle brushed her off when she raised it. She did wrong for a
 reason the player can understand.
 
+How the print was made: Laleh restored the original first (stain, tear, gold) and, as her restoration report says,
+did not fill the wormhole. She then scanned the restored page and had it printed, so the unfilled hole came out in
+the print as a flat dark mark. The player learns the report's line after `pz_compare` (`r_13`) and how the print was
+made on every route to `end_truth` (`e_t2`).
+
 ## Characters
 | id | Name | Role | Secret |
 |---|---|---|---|
@@ -29,8 +34,8 @@ reason the player can understand.
 ## Clock of the night (Thursday 26 Azar)
 - 21:40 power cut starts in zone 3 (museum on Chenar Alley AND Senobar Street, where Laleh lives; her home has no backup power and goes fully dark, modem included)
 - 21:46 Sina leaves
-- 21:52 battery-powered lock opens with the shared staff code
-- 21:58 someone carrying a flat A3 portfolio case leaves (Norouzi's camera, face not visible)
+- 21:52 battery-powered lock opens with the shared staff code; someone with a large flat portfolio case (about A2; the page is 32×45 cm) enters (Norouzi's camera, face not visible)
+- 21:58 the same person leaves with the case
 - 22:05 Laleh sends Taraneh a voice message: "I'm at home watching the end of the series on TV, all good?"
 - 22:11 Sina returns
 - 22:20 power returns
@@ -39,13 +44,14 @@ reason the player can understand.
 1. `ev_empty_frame` photo: empty frame, clean cut-free backing, screws put back neatly (a professional's hand)
 2. `ev_outage_notice` SMS: zone 3 outage 21:40 to 22:20, streets listed include Chenar and Senobar
 3. `ev_lock_log` lock log, opened by a code puzzle
-4. `ev_camera_still` still from Norouzi's camera, 21:58, flat portfolio case
+4. `ev_camera_still` still from Norouzi's camera, 21:58, flat portfolio case (the text also lists 21:46, 21:52 and 22:11)
 5. `ev_laleh_voice` voice message 22:05
 6. `ev_photo_before` photo before restoration (5 Azar): small wormhole through the blue border, lower left
-7. `ev_photo_after` photo after restoration (17 Azar): the wormhole is *printed*: no shadow, no hole. Other differences are normal restoration
+7. `ev_photo_after` photo after restoration (17 Azar): the wormhole is *printed*: the same shape, flat, no shadow. Other differences are normal restoration. A flat dark mark alone could also be a filled hole; the restoration report (`r_13`, "the wormhole was not filled") rules that out. Both texts describe the same five places in the same order and draw no conclusion; the player compares them
 8. `ev_kiumars_receipt` café receipt 21:35 to 22:30 for two people, plus the café owner's forwarded message that he never left the table; the café is about 20 minutes on foot from Chenar Alley, each way
 9. `ev_courier_slip` print-shop slip: giclée print on cotton paper, 32×45 cm, 14 Azar, customer L. Tavakkoli
 10. `ev_backing_note` the painter's name on the old backing (motive), optional: only found if the player is respectful to Laleh
+11. `ev_tile` photo of the tile over the door, with the year the house was built (the code clue)
 
 ## Puzzles
 1. `pz_lock_code` (code): the lock log is protected by a code. Taraneh says the code is "the year the house was built"; the tile photo in the text says ۱۲۹۷. Solution 1297, Persian or Latin digits.
@@ -62,14 +68,15 @@ reason the player can understand.
 | Empty frame | Opened and closed neatly, nothing cut | Who did it, or whether the page was original |
 | Outage notice + `h_t5b` | Laleh's TV story cannot be true as told | Where she was, or that she took anything |
 | Lock log | Entry with the shared staff code at 21:52, exit at 21:58 | Which code holder |
-| Camera still | A flat A3 case left at 21:58; Sina was outside then | Who carried it, what was in it, or whether Sina knew them |
+| Camera still | A large flat case came in at 21:52 and left at 21:58; Sina was outside then | Who carried it, what was in it, or whether Sina knew them |
 | Café receipt + owner's message | Kiumars stayed at the café 21:35 to 22:30 (rests on the owner's word) | Whether he shared the code |
-| Before/after photos | The page returned on 17 Azar is a print | Who made it, or where the original is |
+| Before/after photos | The wormhole is flat on 17 Azar: a print, or a filled hole | Which of the two; who made it, or where the original is |
+| Restoration report line (`r_13`) | Laleh recorded that she did not fill the hole, so the flat mark is not her repair | That the report is complete or honest; who made a print |
 | Print slip | L. Tavakkoli received a same-size giclée on 14 Azar | What image was printed |
 | Backing note | A name under the old backing (motive) | Any act; the family link is Laleh's own account |
 | Laleh, chapter 5 (`a_03b`) | She admits the TV story was false | Where she was, or what she took |
 
-The case against Laleh rests on the photos, the print slip, the staff code she held and the days the page spent with her, taken together,
+The case against Laleh rests on the photos with her restoration report, the print slip, the staff code she held and the days the page spent with her, taken together,
 never on the broken alibi alone.
 
 ## Endings
@@ -83,6 +90,12 @@ never on the broken alibi alone.
 3. Pattern (4 min): outage notice, timeline, everyone has a hole in their story.
 4. Turn (4 min): Laleh's alibi breaks; then the photos show the stolen page was a copy.
 5. Resolution (3 min): talk to Laleh, accuse, ending.
+
+## Media
+Planned files, their contents and budgets: [case-01-media.md](case-01-media.md).
+
+## Spoiler rule for titles
+Chapter and ending titles are shown before or without the clue they refer to, so none names the shadow, the copy or the painter.
 
 ## Tone rules
 Natural spoken Tehran-style Persian in chat, written with half-spaces. No violence, no police procedure, no real

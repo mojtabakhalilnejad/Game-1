@@ -2,7 +2,7 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "engine": {
    "min": "0.1.0",
    "max_exclusive": "0.2.0"
@@ -66,21 +66,21 @@
    "kind": "image",
    "path": "assets/images/empty_frame.webp",
    "alt_key": "asset.img_empty_frame",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_tile",
    "kind": "image",
    "path": "assets/images/tile.webp",
    "alt_key": "asset.img_tile",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_camera_still",
    "kind": "image",
    "path": "assets/images/camera_still.webp",
    "alt_key": "asset.img_camera_still",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "aud_laleh_voice",
@@ -94,35 +94,35 @@
    "kind": "image",
    "path": "assets/images/receipt.webp",
    "alt_key": "asset.img_receipt",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_photo_before",
    "kind": "image",
    "path": "assets/images/photo_before.webp",
    "alt_key": "asset.img_photo_before",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_photo_after",
    "kind": "image",
    "path": "assets/images/photo_after.webp",
    "alt_key": "asset.img_photo_after",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_courier_slip",
    "kind": "image",
    "path": "assets/images/courier_slip.webp",
    "alt_key": "asset.img_courier_slip",
-   "status": "planned"
+   "status": "final"
   },
   {
    "id": "img_backing_note",
    "kind": "image",
    "path": "assets/images/backing_note.webp",
    "alt_key": "asset.img_backing_note",
-   "status": "planned"
+   "status": "final"
   }
  ],
  "flags": [
@@ -139,6 +139,13 @@
    "title_key": "ev.ev_empty_frame.title",
    "body_key": "ev.ev_empty_frame.body",
    "asset": "img_empty_frame"
+  },
+  {
+   "id": "ev_tile",
+   "kind": "photo",
+   "title_key": "ev.ev_tile.title",
+   "body_key": "ev.ev_tile.body",
+   "asset": "img_tile"
   },
   {
    "id": "ev_outage_notice",
@@ -891,6 +898,11 @@
    "from": "taraneh",
    "text_key": "node.h_d3",
    "asset": "img_tile",
+   "effects": [
+    {
+     "add_evidence": "ev_tile"
+    }
+   ],
    "next": "p_lock"
   },
   {
