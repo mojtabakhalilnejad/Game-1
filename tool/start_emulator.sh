@@ -20,6 +20,12 @@ esac
 emulator_zip=emulator-linux_x64-16970787.zip # Emulator 37.3.10
 emulator_sha1=5f7314368fc6c05c937f6991bb4106214dc389e7
 
+# System libraries the emulator links to and the runner image lacks.
+sudo apt-get update -q
+sudo apt-get install -yq --no-install-recommends libpulse0 libnss3 libxkbfile1 \
+  libxcomposite1 libxcursor1 libxdamage1 libxi6 libxtst6 libx11-xcb1 \
+  libasound2t64 libgl1
+
 sdk=${ANDROID_HOME:?}
 tools=$sdk/cmdline-tools/latest/bin
 image="system-images;android-$api;default;x86_64"
@@ -49,6 +55,13 @@ sed -i -E '/^(hw\.ramSize|hw\.lcd\.(width|height|density))[[:space:]]*=/d' "$con
 printf '%s\n' hw.ramSize=2048 hw.lcd.width=720 hw.lcd.height=1280 \
   hw.lcd.density=320 >>"$config"
 
+# Name every missing system library at once; the emulator stops at the first.
+missing=$(LD_LIBRARY_PATH="$sdk/emulator/lib64:$sdk/emulator/lib64/qt/lib" \
+  ldd "$sdk/emulator/qemu/linux-x86_64/qemu-system-x86_64" | grep 'not found' || true)
+if [ -n "$missing" ]; then
+  echo "Missing system libraries: $missing" >&2
+  exit 1
+fi
 "$sdk/emulator/emulator" -accel-check
 "$sdk/emulator/emulator" -version | head -n 1
 nohup "$sdk/emulator/emulator" -avd smoke -memory 2048 -accel on \
