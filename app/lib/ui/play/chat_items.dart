@@ -10,6 +10,7 @@ import '../session/case_bundle.dart';
 import '../session/projection.dart';
 import '../strings.dart';
 import '../theme/theme.dart';
+import 'evidence.dart';
 
 class ChatItemView extends StatelessWidget {
   const ChatItemView({
@@ -30,7 +31,7 @@ class ChatItemView extends StatelessWidget {
       final MessageItem message => MessageBubble(
         sender: bundle.characterName(message.senderId),
         outgoing: message.outgoing,
-        child: _content(message),
+        child: _content(context, message),
       ),
       final CallItem call => MessageBubble(
         sender: bundle.characterName(call.callerId),
@@ -45,14 +46,16 @@ class ChatItemView extends StatelessWidget {
     };
   }
 
-  Widget _content(MessageItem message) {
+  Widget _content(BuildContext context, MessageItem message) {
     final text = ContentText(bundle.text(message.textKey));
     final id = message.assetId;
     if (id == null) return text;
     final media = bundle.media(id);
     if (media.kind == 'image' && media.assetKey != null) {
+      final key = media.assetKey!;
       return ImageContent(
-        image: AssetImage(media.assetKey!),
+        image: AssetImage(key),
+        onOpen: () => openPicture(context, key, media.alt, Strings.kindPhoto),
         description: media.alt,
         caption: bundle.text(message.textKey),
       );

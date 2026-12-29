@@ -348,8 +348,35 @@ def leak(solution, text):
     return "possible" if long_enough and solution in text else None
 
 
+# All the finished media of one case, in bytes: the app has a size limit and
+# media barely shrinks inside it (docs/narrative/case-01-media.md).
+MEDIA_BUDGET = 600_000
+
+# The leading bytes each media suffix promises, as (offset, bytes) pairs.
+SIGNATURES = {
+    ".webp": ((0, b"RIFF"), (8, b"WEBP")),
+    ".png": ((0, b"\x89PNG\r\n\x1a\n"),),
+    ".jpg": ((0, b"\xff\xd8\xff"),),
+    ".jpeg": ((0, b"\xff\xd8\xff"),),
+    ".ogg": ((0, b"OggS"),),
+}
+IMAGE_SUFFIXES = (".webp", ".png", ".jpg", ".jpeg")
+
+
+def check_media_file(asset, file, where, report):
+    suffix = file.suffix.lower()
+    if asset["kind"] == "image" and suffix not in IMAGE_SUFFIXES:
+        report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a WebP, PNG or JPEG name")
+        return
+    with file.open("rb") as handle:
+        head = handle.read(16)
+    if not all(head[at:at + len(magic)] == magic for at, magic in SIGNATURES.get(suffix, ())):
+        report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a {suffix[1:]} file")
+
+
 def check_assets(case, root, release, report):
     root = root.resolve()
+    sizes = {}
     for asset in case["assets"]:
         where, raw = f"assets[{asset['id']}].path", asset["path"]
         parts = PurePosixPath(raw).parts
@@ -369,6 +396,13 @@ def check_assets(case, root, release, report):
             add("ASSET_PLANNED", where, f"'{raw}' is still planned")
         elif not (root / raw).is_file():
             report.add("ASSET_MISSING", where, f"'{raw}' is final but the file does not exist")
+        else:
+            check_media_file(asset, root / raw, where, report)
+            sizes[(root / raw).resolve()] = (root / raw).stat().st_size
+    total = sum(sizes.values())
+    if total > MEDIA_BUDGET:
+        report.add("ASSET_BUDGET", "assets",
+                   f"finished media are {total} bytes, over the {MEDIA_BUDGET} of one case")
 
 
 def check_puzzles(case, report):

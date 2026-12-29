@@ -38,9 +38,7 @@ Future<void> pumpSection(
       ),
     ),
   );
-  await tester.runAsync(
-    () => precacheImage(samplePicture, tester.element(find.byType(Scaffold))),
-  );
+  await loadPictures(tester);
   // A fixed moment, so the spinner shows an arc and not a dot.
   await tester.pump(const Duration(milliseconds: 500));
   final height = tester.getSize(find.byKey(const Key('gallery'))).height;

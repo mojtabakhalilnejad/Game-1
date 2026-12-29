@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/proof/benchmark_stats.dart';
 import 'package:game_app/proof/platform_info.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// The bundled fonts and the icon font; tests would otherwise draw boxes.
 Future<void> loadFonts() async {
@@ -37,6 +38,17 @@ void setScreen(
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+}
+
+/// Decodes the pictures on screen: a widget test's faked clock never would.
+Future<void> loadPictures(WidgetTester tester) async {
+  await tester.pump();
+  await tester.runAsync(() async {
+    for (final element in find.byType(Image).evaluate().toList()) {
+      await precacheImage((element.widget as Image).image, element);
+    }
+  });
+  await tester.pump();
 }
 
 const testSha = '0123456789abcdef0123456789abcdef01234567';
