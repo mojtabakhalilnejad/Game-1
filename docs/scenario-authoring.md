@@ -54,6 +54,9 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 - Effects on a node run each time it is entered; `on_solve` runs once.
 - A solved puzzle is not asked again. An accusation can be submitted once.
 - A puzzle opens only when its required evidence is collected: every compared item of an `image_compare`, the solution of a `contradiction`. Other candidates may be missing; the player is offered only the collected ones.
+- Every piece of evidence an `image_compare` lists is listed once and has an asset of kind `image` (planned is enough).
+- One action passes through fewer than 1000 branches and solved puzzles; the validator reports `AUTOMATIC_CHAIN_TOO_LONG`.
+- An asset path is relative, stays inside the package and names a file, not the package itself.
 - `add_to_flag` may not take a flag beyond +/-9007199254740991; the engine refuses the action and the validator reports `FLAG_OUT_OF_RANGE`.
 - JSON files repeat no key and nest at most 64 objects and arrays. Numbers are integers in that same range, written without a fraction or exponent. `packages/engine/test/fixtures/strict_json.json` holds the test cases for both implementations.
 - The first matching `branch` case wins.

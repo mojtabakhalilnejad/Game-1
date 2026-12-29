@@ -1,0 +1,32 @@
+{
+  "base": "scenarios/basic.json",
+  "analysis_only": ["ACCUSATION_REENTRY", "ASSET_MISSING", "ASSET_PLANNED", "AUTOMATIC_CHAIN_TOO_LONG", "CASE_NEVER_SELECTED", "CODE_DUPLICATE", "CONDITION_NEVER_TRUE", "DEAD_END", "ENDING_NEVER_REACHED", "EXPLORATION_INCOMPLETE", "FLAG_OUT_OF_RANGE", "HINT_STATES_ANSWER", "LOCALE_FORMAT", "NODE_NEVER_REACHED", "NODE_NO_ENDING", "NODE_UNREACHABLE", "OUTCOME_SHADOWED", "PUZZLE_EVIDENCE_MISSING", "SOFTLOCK", "TEXT_EMPTY", "TEXT_MISSING", "THREAD_LOCKED"],
+  "cases": [
+    {"name": "unchanged", "ops": [], "engine": "ok", "validator": []},
+    {"name": "case id ends with a newline", "ops": [["set", ["case", "id"], "fx_case\n"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "case version ends with a newline", "ops": [["set", ["case", "version"], "1.0.0\n"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "case version in Persian digits", "ops": [["set", ["case", "version"], "\u06f1.\u06f0.\u06f0"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "engine range in Persian digits", "ops": [["set", ["case", "engine", "min"], "\u06f0.\u06f1.\u06f0"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "theme id with a Persian digit", "ops": [["set", ["case", "theme"], "ab\u06f1"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "text key ends with a newline", "ops": [["set", ["case", "title_key"], "t.title\n"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "image comparison lists evidence twice", "ops": [["set", ["puzzles", 3, "evidence"], ["ev_one", "ev_one"]]], "engine": "duplicateId", "validator": ["SCHEMA"]},
+    {"name": "compared evidence has no asset", "ops": [["del", ["evidence", 0, "asset"]]], "engine": "invalidPuzzle", "validator": ["COMPARE_NO_IMAGE"]},
+    {"name": "compared evidence has audio", "ops": [["set", ["assets", 0, "kind"], "audio"]], "engine": "invalidPuzzle", "validator": ["COMPARE_NO_IMAGE"]},
+    {"name": "asset path is the package itself", "ops": [["set", ["assets", 0, "path"], "./."]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path is half a surrogate pair", "ops": [["set", ["assets", 0, "path"], "\ud800"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path leaves the package", "ops": [["set", ["assets", 0, "path"], "a/../../x"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "unknown field", "ops": [["set", ["nodes", 0, "delay"], 1]], "engine": "unknownField", "validator": ["SCHEMA"]},
+    {"name": "missing field", "ops": [["del", ["nodes", 0, "next"]]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "missing node", "ops": [["set", ["nodes", 0, "next"], "nope"]], "engine": "missingReference", "validator": ["BROKEN_REF"]},
+    {"name": "repeated node id", "ops": [["set", ["nodes", 1, "id"], "n_intro"]], "engine": "duplicateId", "validator": ["BROKEN_REF", "DUPLICATE_ID"]},
+    {"name": "default locale not listed", "ops": [["set", ["case", "default_locale"], "en"]], "engine": "missingReference", "validator": ["DEFAULT_LOCALE"]},
+    {"name": "order solution repeats an item", "ops": [["set", ["puzzles", 1, "solution"], ["it_a", "it_a", "it_b"]]], "engine": "invalidPuzzle", "validator": ["ORDER_NOT_PERMUTATION"]},
+    {"name": "flag of the wrong type", "ops": [["set", ["nodes", 0, "effects", 3], {"set_flag": "fx_on", "value": 1}]], "engine": "flagType", "validator": ["FLAG_TYPE"]},
+    {"name": "number beyond the safe range", "ops": [["set", ["timeline", 0, "order"], 9007199254740992]], "engine": "invalidValue", "validator": ["NUMBER_NOT_SAFE_INTEGER"]},
+    {"name": "engine range is empty", "ops": [["set", ["case", "engine", "max_exclusive"], "0.1.0"]], "engine": "unsupportedEngine", "validator": ["ENGINE_RANGE"]},
+    {"name": "start thread is locked", "ops": [["set", ["threads", 0, "initially_unlocked"], false]], "engine": "cannotStart", "validator": ["THREAD_LOCKED"]},
+    {"name": "two equal code solutions", "ops": [["set", ["puzzles", 0, "solutions"], ["42", "\u06f4\u06f2"]]], "engine": "ok", "validator": ["CODE_DUPLICATE"]},
+    {"name": "999 automatic nodes in one action", "ops": [["set", ["flags", 2], {"id": "fx_loop", "initial": 0}], ["set", ["nodes", 11], {"id": "n_loop", "type": "branch", "else": "n_back", "cases": [{"when": {"flag": "fx_loop", "op": "gte", "value": 499}, "next": "n_call"}]}], ["set", ["nodes", 12], {"id": "n_back", "type": "branch", "else": "n_loop", "effects": [{"add_to_flag": "fx_loop", "by": 1}], "cases": [{"when": {"visited": "n_back"}, "next": "n_loop"}]}], ["set", ["nodes", 0, "next"], "n_loop"]], "engine": "ok", "validator": [], "actions": [{"type": "continue"}], "rejection": null},
+    {"name": "1000 automatic nodes in one action", "ops": [["set", ["flags", 2], {"id": "fx_loop", "initial": 0}], ["set", ["nodes", 11], {"id": "n_loop", "type": "branch", "else": "n_back", "cases": [{"when": {"flag": "fx_loop", "op": "gte", "value": 499}, "next": "n_call"}]}], ["set", ["nodes", 12], {"id": "n_back", "type": "branch", "else": "n_loop", "effects": [{"add_to_flag": "fx_loop", "by": 1}], "cases": [{"when": {"visited": "n_back"}, "next": "n_loop"}]}], ["set", ["nodes", 13], {"id": "n_pre", "type": "branch", "else": "n_loop", "cases": [{"when": {"visited": "n_pre"}, "next": "n_loop"}]}], ["set", ["nodes", 0, "next"], "n_pre"]], "engine": "ok", "validator": ["AUTOMATIC_CHAIN_TOO_LONG"], "actions": [{"type": "continue"}], "rejection": "automaticChainTooLong"}
+  ]
+}

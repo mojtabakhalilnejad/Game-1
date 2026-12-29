@@ -23,10 +23,13 @@ Scenario update([void Function(Package)? edit]) => versioned('1.1.0', (p) {
   edit?.call(p);
 });
 
-void needImage(Package p) =>
-    (entry(p, 'puzzles', 'pz_image')['evidence']! as List<Object?>).add(
-      'ev_three',
-    );
+void needImage(Package p) {
+  // Whatever an image comparison shows must have a picture.
+  entry(p, 'evidence', 'ev_three')['asset'] = 'as_one';
+  (entry(p, 'puzzles', 'pz_image')['evidence']! as List<Object?>).add(
+    'ev_three',
+  );
+}
 
 void needContra(Package p) =>
     entry(p, 'puzzles', 'pz_contra')['solution'] = 'ev_three';
