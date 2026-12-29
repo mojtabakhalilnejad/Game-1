@@ -101,6 +101,12 @@ void main() {
       'flag out of range': {
         'flags': {...flags, 'fx_count': maxSafeInteger + 1},
       },
+      'hints of an unknown puzzle': {
+        'hints': {'pz_none': 1},
+      },
+      'more hints than the puzzle has': {
+        'hints': {'pz_code': 4},
+      },
       'resting on a branch': {'node': 'n_branch'},
       'negative action count': {'actions': -1},
     };
@@ -193,6 +199,20 @@ void main() {
         engine,
         state,
         const SubmitRegion('rg_c'),
+        Rejection.puzzleEvidenceMissing,
+      );
+    });
+
+    test('no hint on a puzzle that could not open', () {
+      final open = play(engine, toContra).state;
+      final state = GameState.fromJson({
+        ...open.toJson(),
+        'evidence': ['ev_one'],
+      });
+      expectRefused(
+        engine,
+        state,
+        const RequestHint(),
         Rejection.puzzleEvidenceMissing,
       );
     });

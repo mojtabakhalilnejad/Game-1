@@ -79,6 +79,14 @@ enum StateProblem {
     }
   }
 
+  for (final MapEntry(key: id, value: count) in state.hintsUsed.entries) {
+    final puzzle = scenario.puzzles[id];
+    if (puzzle == null) return unknown("puzzle '$id' in hints");
+    if (count < 1 || count > puzzle.hints.length) {
+      return invalid("$count hints used of puzzle '$id'");
+    }
+  }
+
   if (state.actionCount < 0 || !isSafeInteger(state.actionCount)) {
     return invalid('action count ${state.actionCount}');
   }

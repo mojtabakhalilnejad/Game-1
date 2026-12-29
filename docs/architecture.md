@@ -33,8 +33,10 @@ flowchart TB
 ## Engine contract
 - `reduce(state, action) -> (state, events)`. No clock, randomness, network or file access inside it.
 - The same scenario, version and action list always gives the same state. A recorded action list is therefore a regression test.
-- Actions: continue, choose option, and one submit action per puzzle type. Request hint comes with the hint task. Opening evidence changes nothing in play, so it is not an engine action.
+- Actions: continue, choose option, and one submit action per puzzle type. Request hint reveals the next of the current puzzle's hints. Opening evidence changes nothing in play, so it is not an engine action.
 - A refused action returns the unchanged state and a typed reason. A wrong puzzle answer is accepted and reported as an event.
+- Hints are counted per puzzle in the state. No condition can read the count, so they never change the story. The engine has no notion of paying for them.
+- Code answers are normalised by one rule, written in [scenario authoring](scenario-authoring.md#code-answers).
 - A state is used only if it fits the package: same case id and exact case version, only known ids, no repeats, correct flags, not on a branch. Otherwise `incompatibleState`. Carrying a state to another version is the save layer's job.
 - Evidence is submitted only if it is a candidate and collected. An image comparison needs all its evidence, and a contradiction its solution, before it opens; otherwise the action is refused (authoring error), as the validator reports.
 - Package numbers and integer flags stay within +/-(2^53-1); package JSON nests at most 64 deep and repeats no key. Loader and validator share these limits.

@@ -2,8 +2,8 @@ import 'dart:convert';
 
 /// Everything a playthrough has done. Immutable, comparable, plain JSON.
 ///
-/// This is not yet a save file: save version, engine version and hints come
-/// with the save task.
+/// This is not yet a save file: save version and engine version come with the
+/// save task.
 class GameState {
   GameState({
     required this.caseId,
@@ -17,6 +17,7 @@ class GameState {
     required Iterable<String> visited,
     required Iterable<String> usedOptions,
     required Iterable<String> solvedPuzzles,
+    required Map<String, int> hintsUsed,
     required this.actionCount,
   }) : flags = Map.unmodifiable({
          for (final key in flags.keys.toList()..sort()) key: flags[key]!,
@@ -26,7 +27,11 @@ class GameState {
        unlockedThreads = List.unmodifiable(unlockedThreads),
        visited = List.unmodifiable(visited),
        usedOptions = List.unmodifiable(usedOptions),
-       solvedPuzzles = List.unmodifiable(solvedPuzzles);
+       solvedPuzzles = List.unmodifiable(solvedPuzzles),
+       hintsUsed = Map.unmodifiable({
+         for (final key in hintsUsed.keys.toList()..sort())
+           key: hintsUsed[key]!,
+       });
 
   /// Reads [toJson] output. Throws [FormatException] on any other shape.
   factory GameState.fromJson(Object? json) {
@@ -56,6 +61,13 @@ class GameState {
       visited: strings('visited'),
       usedOptions: strings('used_options'),
       solvedPuzzles: strings('solved_puzzles'),
+      hintsUsed: {
+        for (final entry in read<Map<String, Object?>>(map['hints']).entries)
+          entry.key: switch (entry.value) {
+            final int count when count > 0 => count,
+            _ => throw const FormatException('hint count is not positive'),
+          },
+      },
       actionCount: read(map['actions']),
     );
     if (map.length != state.toJson().length) {
@@ -84,6 +96,10 @@ class GameState {
   final List<String> usedOptions;
   final List<String> solvedPuzzles;
 
+  /// Puzzle id to the number of hints revealed; puzzles with none are absent.
+  /// Sorted by id.
+  final Map<String, int> hintsUsed;
+
   /// Accepted actions so far.
   final int actionCount;
 
@@ -99,6 +115,7 @@ class GameState {
     'visited': visited,
     'used_options': usedOptions,
     'solved_puzzles': solvedPuzzles,
+    'hints': hintsUsed,
     'actions': actionCount,
   };
 

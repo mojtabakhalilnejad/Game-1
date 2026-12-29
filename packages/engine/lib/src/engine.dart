@@ -27,8 +27,12 @@ enum Rejection {
   /// Hidden by its condition, or a `once` option already used.
   optionNotAvailable,
 
-  /// The answer is not made of the things the puzzle offers.
+  /// The answer is not made of the things the puzzle offers, or a code is
+  /// longer than [maxCodeAnswerLength].
   invalidAnswer,
+
+  /// Every hint of this puzzle is already revealed.
+  noMoreHints,
 
   // The rest mean the package has an authoring error on this route.
   accusationAlreadySubmitted,
@@ -75,6 +79,7 @@ class Engine {
         visited: const [],
         usedOptions: const [],
         solvedPuzzles: const [],
+        hintsUsed: const {},
         actionCount: 0,
       ),
     );
@@ -118,6 +123,15 @@ class Engine {
     final node = scenario.nodes[state.nodeId];
     return _fits(state) && node is ChoiceNode
         ? List.unmodifiable(_Draft(scenario, state).available(node))
+        : const [];
+  }
+
+  /// The text keys of the hints revealed so far for [puzzleId], in order.
+  /// Empty for an unknown puzzle or a state that does not fit.
+  List<String> revealedHints(GameState state, String puzzleId) {
+    final puzzle = scenario.puzzles[puzzleId];
+    return puzzle != null && _fits(state)
+        ? List.unmodifiable(puzzle.hints.take(state.hintsUsed[puzzleId] ?? 0))
         : const [];
   }
 
@@ -172,13 +186,20 @@ class Engine {
 
   void _answer(_Draft draft, PuzzleNode node, GameAction action) {
     final puzzle = scenario.puzzles[node.puzzle]!;
-    if (!draft.solvedPuzzles.contains(puzzle.id)) draft.requireEvidence(puzzle);
     if (draft.solvedPuzzles.contains(puzzle.id)) {
       throw _Refused(
         puzzle is AccusationPuzzle
             ? Rejection.accusationAlreadySubmitted
             : Rejection.incompatibleState,
       );
+    }
+
+    // Before anything else, hints too: only a puzzle that could open counts.
+    draft.requireEvidence(puzzle);
+
+    if (action is RequestHint) {
+      _revealHint(draft, puzzle);
+      return;
     }
 
     void require(bool offered) {
@@ -188,6 +209,7 @@ class Engine {
     final String? next;
     switch ((puzzle, action)) {
       case (final CodePuzzle p, SubmitCode(:final text)):
+        require(text.runes.length <= maxCodeAnswerLength);
         String normal(String s) => normalizeCode(s, digits: p.normalizeDigits);
         next = p.solutions.map(normal).contains(normal(text))
             ? node.next
@@ -243,6 +265,16 @@ class Engine {
     puzzle.onSolve.forEach(draft.apply);
     draft.enter(next);
   }
+
+  /// Changes nothing that a condition can read.
+  void _revealHint(_Draft draft, Puzzle puzzle) {
+    final used = draft.hintsUsed[puzzle.id] ?? 0;
+    if (used >= puzzle.hints.length) {
+      throw const _Refused(Rejection.noMoreHints);
+    }
+    draft.hintsUsed[puzzle.id] = used + 1;
+    draft.events.add(HintRevealed(puzzle.id, used + 1, puzzle.hints[used]));
+  }
 }
 
 class _Refused implements Exception {
@@ -261,7 +293,8 @@ class _Draft {
       threads = from.unlockedThreads.toList(),
       visited = from.visited.toList(),
       usedOptions = from.usedOptions.toList(),
-      solvedPuzzles = from.solvedPuzzles.toList();
+      solvedPuzzles = from.solvedPuzzles.toList(),
+      hintsUsed = Map.of(from.hintsUsed);
 
   final Scenario scenario;
   final GameState from;
@@ -275,6 +308,7 @@ class _Draft {
   final List<String> visited;
   final List<String> usedOptions;
   final List<String> solvedPuzzles;
+  final Map<String, int> hintsUsed;
 
   GameState build(int actionCount) => GameState(
     caseId: from.caseId,
@@ -288,6 +322,7 @@ class _Draft {
     visited: visited,
     usedOptions: usedOptions,
     solvedPuzzles: solvedPuzzles,
+    hintsUsed: hintsUsed,
     actionCount: actionCount,
   );
 
