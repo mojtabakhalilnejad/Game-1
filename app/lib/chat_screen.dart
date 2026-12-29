@@ -1,0 +1,230 @@
+import 'dart:async';
+import 'dart:ui' show FramePhase;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'benchmark_stats.dart';
+import 'message_bubble.dart';
+import 'platform_info.dart';
+import 'report.dart';
+import 'report_screen.dart';
+import 'sample_messages.dart';
+import 'strings.dart';
+import 'theme.dart';
+
+const benchmarkDuration = Duration(microseconds: Limits.windowUs);
+
+/// Auto-scroll speed in logical pixels per second.
+const benchmarkSpeed = 2500.0;
+
+/// Release builds deliver frame timings about once a second.
+const timingsFlushDelay = Duration(milliseconds: 1500);
+
+String get _buildMode =>
+    kReleaseMode ? 'release' : (kProfileMode ? 'profile' : 'debug');
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({super.key, required this.platform});
+
+  final PlatformInfo platform;
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final _messages = generateMessages();
+  final _scroll = ScrollController();
+  late final Ticker _ticker = createTicker(_onTick);
+  final _timings = <FrameTiming>[];
+  bool _running = false;
+  bool _collecting = false;
+  Duration _lastTick = Duration.zero;
+  double _direction = 1;
+  final _begun = <int>{};
+  int? _windowStartUs;
+  int? _windowEndUs;
+  bool _interrupted = false;
+
+  /// Changes when a run is abandoned, so its pending steps stop.
+  int _run = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_running || state == AppLifecycleState.resumed) return;
+    _run++;
+    _ticker.stop();
+    _stopCollecting();
+    unawaited(widget.platform.stopRefreshRateWatch());
+    setState(() {
+      _running = false;
+      _interrupted = true;
+    });
+  }
+
+  void _start() {
+    setState(() {
+      _running = true;
+      _interrupted = false;
+    });
+    _scroll.jumpTo(0);
+    _timings.clear();
+    _direction = 1;
+    _lastTick = Duration.zero;
+    _begun.clear();
+    _windowStartUs = null;
+    _windowEndUs = null;
+    _collecting = true;
+    unawaited(widget.platform.startRefreshRateWatch());
+    SchedulerBinding.instance.addTimingsCallback(_onTimings);
+    _ticker.start();
+  }
+
+  void _onTimings(List<FrameTiming> timings) => _timings.addAll(timings);
+
+  void _onTick(Duration elapsed) {
+    final now =
+        SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
+    if (elapsed >= benchmarkDuration) {
+      _windowEndUs = now;
+      _finish();
+      return;
+    }
+    _windowStartUs ??= now;
+    // Read after the frame: during the tick the engine still reports the
+    // previous frame's number (dart:ui updates it after onBeginFrame).
+    SchedulerBinding.instance.addPostFrameCallback(
+      (_) => _begun.add(PlatformDispatcher.instance.frameData.frameNumber),
+    );
+    final seconds = (elapsed - _lastTick).inMicroseconds / 1e6;
+    _lastTick = elapsed;
+    final position = _scroll.position;
+    var target = position.pixels + _direction * benchmarkSpeed * seconds;
+    if (target >= position.maxScrollExtent) {
+      target = position.maxScrollExtent;
+      _direction = -1;
+    } else if (target <= 0) {
+      target = 0;
+      _direction = 1;
+    }
+    _scroll.jumpTo(target);
+  }
+
+  Future<void> _finish() async {
+    _ticker.stop();
+    final run = _run;
+    final platform = widget.platform;
+    final refreshRates = await platform.stopRefreshRateWatch();
+    // Memory next: it should reflect the end of the scroll.
+    final pssKb = await platform.totalPssKb();
+    await Future<void>.delayed(timingsFlushDelay);
+    if (!mounted || run != _run) return;
+    _stopCollecting();
+    final device = await platform.deviceInfo();
+    final store = await platform.storeName();
+    final coldStart = await platform.coldStart(gitSha);
+    if (!mounted || run != _run) return;
+
+    final report = buildReport(
+      run: BenchmarkRun(
+        delivered: [
+          for (final t in _timings)
+            FrameSample(
+              frameNumber: t.frameNumber,
+              vsyncStartUs: t.timestampInMicroseconds(FramePhase.vsyncStart),
+              buildUs: t.buildDuration.inMicroseconds,
+              rasterUs: t.rasterDuration.inMicroseconds,
+              totalUs: t.totalSpan.inMicroseconds,
+            ),
+        ],
+        begun: {..._begun},
+        windowStartUs: _windowStartUs,
+        windowEndUs: _windowEndUs,
+        refreshRates: refreshRates,
+      ),
+      device: device,
+      store: store,
+      buildMode: _buildMode,
+      commit: gitSha,
+      pssKb: pssKb,
+      coldStarts: coldStart?.recent ?? const [],
+    );
+    setState(() => _running = false);
+    logReport(report);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ReportScreen(report: report)),
+    );
+  }
+
+  void _stopCollecting() {
+    if (!_collecting) return;
+    _collecting = false;
+    SchedulerBinding.instance.removeTimingsCallback(_onTimings);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (_running) unawaited(widget.platform.stopRefreshRateWatch());
+    _stopCollecting();
+    _ticker.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text(Strings.chatTitle)),
+      body: AbsorbPointer(
+        absorbing: _running,
+        child: ListView.builder(
+          key: const Key('chat-list'),
+          controller: _scroll,
+          // Newest message at the bottom, as in a messenger.
+          reverse: true,
+          itemCount: _messages.length,
+          itemBuilder: (context, index) =>
+              MessageBubble(message: _messages[_messages.length - 1 - index]),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_interrupted)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    Strings.benchmarkInterrupted,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: inkAmber),
+                  ),
+                ),
+              FilledButton(
+                key: const Key('benchmark-button'),
+                onPressed: _running ? null : _start,
+                child: Text(
+                  _running ? Strings.benchmarkRunning : Strings.startBenchmark,
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
