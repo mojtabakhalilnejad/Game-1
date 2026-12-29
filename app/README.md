@@ -123,6 +123,11 @@ times and runs the benchmark (`tool/emulator_smoke.py`). The `emulator-api...`
 artifact holds the log, screenshots and report. It proves compatibility only,
 not performance.
 
+To run `tool/emulator_smoke.py` or `tool/emulator_play.py` yourself, name the
+emulator: `--serial emulator-5554` (see `adb devices`) or `ANDROID_SERIAL`. They
+change settings, install and, for the playthrough, uninstall the app with its
+saved game, so they stop on anything that is not a verified emulator.
+
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.
 

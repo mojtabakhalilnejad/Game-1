@@ -1,0 +1,341 @@
+"""The device scripts must change nothing unless a verified emulator was chosen.
+
+A fake `adb` on PATH records every call and answers as the configured devices
+would, so both scripts run through their real main().
+"""
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import emulator_play as play
+import emulator_smoke as smoke
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+EMULATOR = "emulator-5554"
+OTHER = "emulator-5556"
+USB = "R58M123ABCD"
+NETWORK = "192.168.1.20:5555"
+HANG = "<hang>"
+
+FAKE_ADB = r'''
+import json, os, pathlib, sys, time
+
+here = pathlib.Path(__file__).parent
+config = json.loads((here / "config.json").read_text())
+args = sys.argv[1:]
+with (here / "calls.jsonl").open("a") as calls:
+    calls.write(json.dumps(args) + "\n")
+serial = None
+if args[:1] == ["-s"]:
+    serial, args = args[1], args[2:]
+device = config["devices"].get(serial, {})
+
+if args == ["devices"]:
+    print("List of devices attached")
+    for name, found in config["devices"].items():
+        print(name + "\t" + found["state"])
+elif args == ["wait-for-device"]:
+    if device.get("state") != "device" and config["wait_hangs"]:
+        time.sleep(30)
+elif args[:2] == ["shell", "getprop"] and args[2].endswith(".qemu"):
+    answer = device.get(args[2], "")
+    if answer == "<hang>":
+        time.sleep(30)
+    print(answer)
+    sys.exit(device.get("exit", 0))
+elif args[:2] == ["shell", "getprop"]:
+    print("1" if args[2] == "sys.boot_completed" else "27")
+elif args[:1] == ["install"]:
+    print("Success")
+elif args[:3] == ["shell", "am", "start"]:
+    print("Status: ok")
+elif args[:1] == ["shell"] and args[1].startswith("pidof "):
+    print("100\npidof-exit=0")
+elif args[:2] == ["exec-out", "cat"]:
+    print(config["ui"])
+elif args == ["logcat", "-v", "threadtime"]:
+    print(config["log"])
+'''
+
+
+def emulator(**changes):
+    return {"state": "device", "ro.kernel.qemu": "1", **changes}
+
+
+def phone(**changes):
+    return {"state": "device", **changes}
+
+
+def ui():
+    labels = (
+        smoke.DEVELOPER_TOOLS,
+        smoke.OPEN_CHAT,
+        smoke.START_BENCHMARK,
+        smoke.COPY_REPORT,
+    )
+    nodes = "".join(f"<node text='{x}' bounds='[0,0][10,10]'/>" for x in labels)
+    return f"<hierarchy>{nodes}</hierarchy>"
+
+
+def benchmark_log():
+    lines = [
+        "Benchmark report (one run)",
+        f"Commit: {SHA}",
+        "Result of this run: NOT ELIGIBLE",
+        "END",
+    ]
+    return "\n".join(
+        f"12-29 10:00:00.000  100  100 I flutter : BENCH| {x}" for x in lines
+    )
+
+
+class Result:
+    def __init__(self, code, output, calls):
+        self.code, self.output, self.calls = code, output, calls
+
+
+class FakeAdbCase(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = pathlib.Path(folder.name)
+        adb = self.dir / "adb"
+        adb.write_text(f"#!{sys.executable} -IS\n{FAKE_ADB}")
+        adb.chmod(0o755)
+        for patch in (
+            mock.patch.dict(
+                os.environ, {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}"}
+            ),
+            mock.patch.object(smoke, "_serial", None),
+            # Only a device that is not there makes it wait this long.
+            mock.patch.object(smoke, "DEVICE_WAIT", 0.5),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        os.environ.pop("ANDROID_SERIAL", None)
+        self.configure({})
+
+    def configure(self, devices, wait_hangs=True):
+        config = {
+            "devices": devices,
+            "wait_hangs": wait_hangs,
+            "ui": ui(),
+            "log": benchmark_log(),
+        }
+        (self.dir / "config.json").write_text(json.dumps(config))
+        (self.dir / "calls.jsonl").write_text("")
+
+    def calls(self):
+        text = (self.dir / "calls.jsonl").read_text()
+        return [json.loads(line) for line in text.splitlines()]
+
+    def run_main(self, script, *options):
+        out = str(self.dir / "out")
+        if script is smoke:
+            argv = ["x", "--apk", "app.apk", "--sha", SHA, "--out", out]
+        else:
+            argv = ["x", "--apk", "app.apk", "--out", out]
+        text = io.StringIO()
+
+        def played(player):
+            player.launch()
+            player.key(4)
+            player.look()
+            player.done = player.required()
+
+        with (
+            mock.patch.object(sys, "argv", argv + list(options)),
+            mock.patch.object(play.Player, "play", played),
+            mock.patch.object(smoke.time, "sleep"),
+            contextlib.redirect_stdout(text),
+            contextlib.redirect_stderr(text),
+        ):
+            code = script.main()
+        return Result(code, text.getvalue(), self.calls())
+
+
+def only_reads(call, serial):
+    """One of the questions that verify a device, and nothing else."""
+    return call == ["devices"] or call in (
+        ["-s", serial, "wait-for-device"],
+        ["-s", serial, "shell", "getprop", "ro.kernel.qemu"],
+        ["-s", serial, "shell", "getprop", "ro.boot.qemu"],
+    )
+
+
+class RefusedTest(FakeAdbCase):
+    def refused(self, serial, devices, reason, wait_hangs=True):
+        """Both scripts stop, having run nothing but the questions."""
+        for script in (smoke, play):
+            for how in ("option", "environment"):
+                # The environment way once per case is enough for the slow ones.
+                if how == "environment" and script is play:
+                    continue
+                with self.subTest(script=script.__name__, how=how):
+                    self.configure(devices, wait_hangs)
+                    options = []
+                    os.environ.pop("ANDROID_SERIAL", None)
+                    if serial is not None and how == "option":
+                        options = ["--serial", serial]
+                    elif serial is not None:
+                        os.environ["ANDROID_SERIAL"] = serial
+                    result = self.run_main(script, *options)
+                    self.assertEqual(result.code, 1, result.output)
+                    self.assertIn("nothing was changed on the device", result.output)
+                    self.assertIn(reason, result.output)
+                    for call in result.calls:
+                        self.assertTrue(only_reads(call, serial), call)
+
+    def test_no_serial_even_with_only_an_emulator_attached(self):
+        self.refused(None, {EMULATOR: emulator()}, "no device was chosen")
+        self.assertEqual(self.calls(), [])
+
+    def test_empty_serial_option_does_not_fall_back(self):
+        os.environ["ANDROID_SERIAL"] = EMULATOR
+        self.configure({EMULATOR: emulator()})
+        for script in (smoke, play):
+            result = self.run_main(script, "--serial", "")
+            self.assertEqual((result.code, result.calls), (1, []))
+
+    def test_a_real_phone_by_its_usb_serial(self):
+        self.refused(USB, {USB: phone()}, "not an emulator's serial")
+        self.assertEqual(self.calls(), [])
+
+    def test_a_network_serial_even_if_it_claims_to_be_an_emulator(self):
+        self.refused(NETWORK, {NETWORK: emulator()}, "not an emulator's serial")
+        self.assertEqual(self.calls(), [])
+
+    def test_the_phone_chosen_although_an_emulator_is_attached(self):
+        both = {EMULATOR: emulator(), USB: phone()}
+        self.refused(USB, both, "not an emulator's serial")
+        self.assertEqual(self.calls(), [])
+
+    def test_the_wrong_one_of_two_devices_under_an_emulator_like_serial(self):
+        both = {EMULATOR: emulator(), OTHER: phone()}
+        self.refused(OTHER, both, "does not say it is an emulator")
+
+    def test_a_phone_under_an_emulator_like_serial(self):
+        for changes in ({}, {"ro.kernel.qemu": "0"}, {"ro.boot.qemu": "0"}):
+            self.refused(
+                EMULATOR, {EMULATOR: phone(**changes)}, "does not say it is an emulator"
+            )
+
+    def test_unclear_answers(self):
+        for changes in (
+            {"ro.kernel.qemu": "1", "ro.boot.qemu": "0"},
+            {"ro.kernel.qemu": "0", "ro.boot.qemu": "1"},
+            {"ro.kernel.qemu": "error: closed"},
+            {"ro.kernel.qemu": "1\nerror: closed"},
+            {"ro.boot.qemu": "11"},
+        ):
+            with self.subTest(changes=changes):
+                self.refused(
+                    EMULATOR,
+                    {EMULATOR: phone(**changes)},
+                    "does not say it is an emulator",
+                )
+
+    def test_a_failed_question_even_if_it_printed_1(self):
+        self.refused(EMULATOR, {EMULATOR: emulator(exit=1)}, "failed, exit 1")
+
+    def test_a_question_with_no_answer(self):
+        for name in smoke.QEMU_PROPERTIES:
+            devices = {EMULATOR: emulator(**{name: HANG})}
+            with mock.patch.object(smoke, "VERIFY_TIMEOUT", 0.5):
+                self.refused(EMULATOR, devices, "gave no answer")
+
+    def test_unknown_serial(self):
+        self.refused(OTHER, {EMULATOR: emulator()}, "not attached")
+
+    def test_offline_and_unauthorized(self):
+        # Whether or not wait-for-device returns for such a device.
+        for state in ("offline", "unauthorized"):
+            for wait_hangs in (True, False):
+                with self.subTest(state=state, wait_hangs=wait_hangs):
+                    devices = {EMULATOR: emulator(state=state)}
+                    self.refused(EMULATOR, devices, f"says: {state}", wait_hangs)
+
+
+class NoTargetTest(FakeAdbCase):
+    def test_nothing_runs_before_a_device_is_verified(self):
+        self.configure({USB: phone()})
+        os.environ["ANDROID_SERIAL"] = EMULATOR  # Chosen is not verified.
+        out = smoke.Phone(self.dir)
+        for action in (
+            lambda: smoke.adb("uninstall", smoke.PACKAGE, check=False),
+            lambda: smoke.adb("root"),
+            lambda: smoke.shell("settings", "put", "global", "x", "0"),
+            lambda: smoke.command("logcat", "-c"),
+            lambda: play.prepare("app.apk"),
+            lambda: smoke.drive(out, "app.apk"),
+            lambda: out.tap((1, 1)),
+            out.wait_for_boot,
+        ):
+            with self.assertRaises(smoke.NotVerified):
+                action()
+        self.assertEqual(self.calls(), [])
+
+    def test_a_refusal_forgets_the_earlier_emulator(self):
+        self.configure({EMULATOR: emulator()})
+        with contextlib.redirect_stdout(io.StringIO()):
+            smoke.use_emulator(EMULATOR)
+        with self.assertRaises(smoke.NotVerified):
+            smoke.use_emulator(USB)
+        with self.assertRaises(smoke.NotVerified):
+            smoke.adb("uninstall", smoke.PACKAGE)
+
+    def test_no_option_can_pick_another_device(self):
+        self.configure({EMULATOR: emulator(), USB: phone()})
+        with contextlib.redirect_stdout(io.StringIO()):
+            smoke.use_emulator(EMULATOR)
+        asked = len(self.calls())
+        for args in (("-s", USB, "uninstall", "x"), ("-d", "uninstall", "x")):
+            with self.assertRaises(smoke.NotVerified):
+                smoke.adb(*args)
+        self.assertEqual(len(self.calls()), asked)
+
+
+class VerifiedTest(FakeAdbCase):
+    def test_every_call_names_the_chosen_emulator(self):
+        self.configure({USB: phone(), EMULATOR: emulator(), OTHER: emulator()})
+        for script, how in ((smoke, "option"), (play, "environment")):
+            with self.subTest(script=script.__name__, how=how):
+                (self.dir / "calls.jsonl").write_text("")
+                if how == "option":
+                    result = self.run_main(script, "--serial", OTHER)
+                else:
+                    os.environ["ANDROID_SERIAL"] = OTHER
+                    result = self.run_main(script)
+                self.assertEqual(result.code, 0, result.output)
+                for call in result.calls:
+                    if call != ["devices"]:
+                        self.assertEqual(call[:2], ["-s", OTHER], call)
+                ran = [call[2:] for call in result.calls]
+                self.assertIn(["install", "-r", "app.apk"], ran)
+                self.assertIn(["logcat", "-c"], ran)
+                self.assertIn(["logcat", "-v", "threadtime"], ran)
+                if script is play:
+                    self.assertIn(["uninstall", smoke.PACKAGE], ran)
+
+    def test_either_property_is_enough(self):
+        for properties in (
+            {"ro.kernel.qemu": "1"},
+            {"ro.boot.qemu": "1"},
+            {"ro.kernel.qemu": "1", "ro.boot.qemu": "1"},
+        ):
+            with self.subTest(properties=properties):
+                self.configure({EMULATOR: phone(**properties)})
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(smoke.use_emulator(EMULATOR), EMULATOR)
+                self.assertEqual(os.environ["ANDROID_SERIAL"], EMULATOR)
+
+
+if __name__ == "__main__":
+    unittest.main()

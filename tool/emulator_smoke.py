@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Smoke test of the mock APK on a running (or booting) emulator.
 
-Usage: emulator_smoke.py --apk APK --sha COMMIT --out DIR
+Usage: emulator_smoke.py --apk APK --sha COMMIT --out DIR [--serial emulator-PORT]
+
+It changes the device (settings, install, input), so it only runs on an emulator
+named by --serial or ANDROID_SERIAL and verified by use_emulator().
 
 Installs the app, cold starts it five times, opens the developer tools, runs
 the benchmark and keeps the log, screenshots and report in DIR. It fails on a broken app, never on slow
@@ -10,6 +13,7 @@ it knows about the app's process to the job log.
 """
 
 import argparse
+import os
 import pathlib
 import re
 import subprocess
@@ -54,6 +58,96 @@ FLUTTER_ERRORS = (
 
 class SmokeFailure(Exception):
     pass
+
+
+class NotVerified(SmokeFailure):
+    """There is no verified emulator to run adb on."""
+
+    def __init__(self, reason):
+        super().__init__(f"STOPPED, nothing was changed on the device: {reason}")
+
+
+# How long use_emulator() waits for the chosen emulator to show up, and for each
+# of its questions.
+DEVICE_WAIT = 600
+VERIFY_TIMEOUT = 20
+# A real emulator says "1" in at least one of these. ro.kernel.qemu is the old
+# name, ro.boot.qemu the new one; the one an image does not know is empty.
+QEMU_PROPERTIES = ("ro.kernel.qemu", "ro.boot.qemu")
+
+# The verified emulator's serial. Only use_emulator() sets it.
+_serial = None
+
+
+def _ask(*args, timeout):
+    """For use_emulator() only, with read-only commands: stdout, or raises."""
+    name = f"adb {' '.join(args)}"
+    try:
+        done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise NotVerified(f"'{name}' gave no answer in {timeout} s")
+    except OSError as error:
+        raise NotVerified(f"adb cannot be run: {error}")
+    if done.returncode != 0:
+        errors = done.stderr.decode(errors="replace").strip()
+        raise NotVerified(f"'{name}' failed, exit {done.returncode}: {errors[:300]}")
+    return done.stdout.decode(errors="replace")
+
+
+def use_emulator(serial=None):
+    """Makes adb() and command() work, on this emulator only. Call it before
+    anything else touches a device.
+
+    serial, or else ANDROID_SERIAL, must look like emulator-PORT, be listed by
+    `adb devices` as "device", and the device must say it is an emulator. Any
+    other or unclear answer raises NotVerified. Returns the serial and also puts
+    it in ANDROID_SERIAL, for child processes.
+    """
+    global _serial
+    _serial = None
+    if serial is None:
+        serial = os.environ.get("ANDROID_SERIAL")
+    if not serial:
+        raise NotVerified(
+            "no device was chosen: give --serial emulator-PORT or set ANDROID_SERIAL"
+        )
+    if not re.fullmatch(r"emulator-[0-9]+", serial):
+        raise NotVerified(f"'{serial}' is not an emulator's serial (emulator-PORT)")
+    try:
+        _ask("-s", serial, "wait-for-device", timeout=DEVICE_WAIT)
+    except NotVerified:
+        pass  # The list below says what is wrong.
+    listing = _ask("devices", timeout=VERIFY_TIMEOUT).splitlines()
+    if "List of devices attached" not in listing:
+        raise NotVerified(f"'adb devices' answered {listing[:5]!r}")
+    rows = listing[listing.index("List of devices attached") + 1 :]
+    states = [r.split()[1:] for r in rows if r.split()[:1] == [serial]]
+    if states != [["device"]]:
+        found = ", ".join(" ".join(s) for s in states) or "not attached"
+        raise NotVerified(f"{serial} is not ready, 'adb devices' says: {found}")
+    answers = {
+        name: _ask(
+            "-s", serial, "shell", "getprop", name, timeout=VERIFY_TIMEOUT
+        ).strip()
+        for name in QEMU_PROPERTIES
+    }
+    said = ", ".join(f"{name}={value[:100]!r}" for name, value in answers.items())
+    if "1" not in answers.values() or not set(answers.values()) <= {"1", ""}:
+        raise NotVerified(f"{serial} does not say it is an emulator: {said}")
+    print(f"Verified emulator {serial}: {said}", flush=True)
+    os.environ["ANDROID_SERIAL"] = serial
+    _serial = serial
+    return serial
+
+
+def command(*args):
+    """The adb command line for the verified emulator, for Popen."""
+    if _serial is None:
+        raise NotVerified(f"no verified emulator for 'adb {' '.join(args)}'")
+    # An option such as -s or -d here would pick another device.
+    if not args or args[0].startswith("-"):
+        raise NotVerified(f"'adb {' '.join(args)}' does not start with a command")
+    return ["adb", "-s", _serial, *args]
 
 
 def find_center(xml, label):
@@ -143,9 +237,10 @@ def report_problems(report, sha):
 
 
 def adb(*args, timeout=60, check=True):
-    """Runs adb and returns its output as bytes."""
+    """Runs adb on the verified emulator and returns its output as bytes."""
+    line = command(*args)
     try:
-        done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
+        done = subprocess.run(line, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         if check:
             raise SmokeFailure(f"adb {' '.join(args)}: no answer in {timeout} s")
@@ -354,7 +449,13 @@ def main():
     parser.add_argument("--apk", required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--out", required=True, type=pathlib.Path)
+    parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
     args = parser.parse_args()
+    try:
+        use_emulator(args.serial)
+    except NotVerified as stopped:
+        print(f"FAILED: {stopped}", file=sys.stderr)
+        return 1
     args.out.mkdir(parents=True, exist_ok=True)
     phone = Phone(args.out)
     problems = []
@@ -368,7 +469,7 @@ def main():
         )
         adb("logcat", "-c", check=False)
         with phone.log.open("wb") as log:
-            logcat = subprocess.Popen(["adb", "logcat", "-v", "threadtime"], stdout=log)
+            logcat = subprocess.Popen(command("logcat", "-v", "threadtime"), stdout=log)
         drive(phone, args.apk)
     except SmokeFailure as failure:
         problems.append(str(failure))

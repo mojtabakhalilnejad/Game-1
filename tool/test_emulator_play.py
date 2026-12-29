@@ -335,6 +335,8 @@ class MainTest(unittest.TestCase):
             mock.patch.object(
                 play.sys, "argv", ["x", "--apk", "a", "--out", out]
             ),
+            mock.patch.object(smoke, "use_emulator"),
+            mock.patch.object(smoke, "_serial", "emulator-5554"),
             mock.patch.object(smoke.Phone, "wait_for_boot"),
             mock.patch.object(smoke, "adb", return_value=b""),
             mock.patch.object(play, "prepare"),

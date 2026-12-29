@@ -2,8 +2,12 @@
 """Plays a case in the mock release APK on a running emulator, to the full
 ending, by what is on the screen.
 
-Usage: emulator_play.py --apk APK --out DIR [--case DIR] [--timeout SECONDS]
+Usage: emulator_play.py --apk APK --out DIR [--serial emulator-PORT]
+                        [--case DIR] [--timeout SECONDS]
        emulator_play.py --dry-run [--case DIR]
+
+It changes device settings and uninstalls the app, saved game included, so it
+only runs on an emulator named by --serial or ANDROID_SERIAL and verified.
 
 The route (replies and puzzle answers) is worked out from the case package's
 case.json and locale file, so no case text is copied here. --dry-run prints it
@@ -931,6 +935,7 @@ def main():
     parser.add_argument("--case", type=pathlib.Path, default=DEFAULT_CASE)
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
     args = parser.parse_args()
     try:
         route = plan_route(*load_case(args.case))
@@ -942,6 +947,11 @@ def main():
         return 0
     if not args.apk or not args.out:
         parser.error("--apk and --out are needed without --dry-run")
+    try:
+        smoke.use_emulator(args.serial)
+    except smoke.NotVerified as stopped:
+        print(f"FAILED: {stopped}", file=sys.stderr)
+        return 1
 
     args.out.mkdir(parents=True, exist_ok=True)
     phone = smoke.Phone(args.out)
@@ -953,7 +963,7 @@ def main():
         phone.wait_for_boot()
         smoke.adb("logcat", "-c", check=False)
         with phone.log.open("wb") as log:
-            logcat = subprocess.Popen(["adb", "logcat", "-v", "threadtime"], stdout=log)
+            logcat = subprocess.Popen(smoke.command("logcat", "-v", "threadtime"), stdout=log)
         prepare(args.apk)
         started = time.monotonic()
         player.deadline = started + args.timeout
