@@ -506,7 +506,12 @@ def mutation_results(base):
 def main(argv):
     command, *args = argv
     if command == "graph":
-        case = json.loads((Path(args[0]) / "case.json").read_text(encoding="utf-8"))
+        try:
+            case = validate.load_json(Path(args[0]) / "case.json", "case.json",
+                                      validate.Report())
+        except validate.IOProblem as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            sys.exit(2)
         narrow = graph(case, full=False)
         result = {**graph(case), "narrow_states": narrow["validator_states"],
                   "narrow_codes": narrow["codes"]}

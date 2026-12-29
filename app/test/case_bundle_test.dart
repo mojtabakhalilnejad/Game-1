@@ -120,6 +120,17 @@ void main() {
       () => CaseBundle.parse(caseJson: caseJson(), localeJson: '{"a": 1}'),
       throwsFormatException,
     );
+    for (final locale in [
+      '{"a": "1", "a": "2"}',
+      r'{"a": "\ud800"}',
+      r'{"\udc00": "1"}',
+    ]) {
+      expect(
+        () => CaseBundle.parse(caseJson: caseJson(), localeJson: locale),
+        throwsFormatException,
+        reason: locale,
+      );
+    }
     expect(() => caseBundle('{}'), throwsA(isA<Exception>()));
   });
 }
