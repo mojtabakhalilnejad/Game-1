@@ -14,6 +14,7 @@ import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val billing: StoreBilling = StoreBillingImpl()
@@ -61,6 +62,9 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "storeName" -> result.success(billing.storeName())
+                    // Private and left out of Android's cloud backup and device
+                    // transfer. The Dart side creates it when it first saves.
+                    "saveDirectory" -> result.success(File(noBackupFilesDir, "saves").absolutePath)
                     "isSdkLinked" -> result.success(billing.isSdkLinked())
                     "coldStart" -> {
                         val commit = call.argument<String>("commit").orEmpty()

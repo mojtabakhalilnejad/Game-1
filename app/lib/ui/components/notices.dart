@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../content_text.dart';
 import '../strings.dart';
 import '../theme/theme.dart';
 
@@ -75,6 +76,84 @@ class NoticeDialog extends StatelessWidget {
                   child: Text(action.label),
                 ),
       ],
+    );
+  }
+}
+
+/// A notice in the page that does not stop the player.
+class InlineNotice extends StatelessWidget {
+  const InlineNotice({
+    super.key,
+    required this.icon,
+    required this.message,
+    this.title,
+    this.actions = const [],
+  });
+
+  final IconData icon;
+  final String? title;
+  final String message;
+  final List<NoticeAction> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Spacing.md,
+        vertical: Spacing.xs,
+      ),
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        child: Material(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(Radii.md),
+          child: Padding(
+            padding: const EdgeInsets.all(Spacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: Spacing.sm,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(icon, color: AppColors.amber),
+                    const SizedBox(width: Spacing.sm),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (title != null)
+                            ContentText(title!, style: TextStyles.label),
+                          ContentText(message, style: TextStyles.small),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (actions.isNotEmpty)
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: Spacing.sm,
+                    runSpacing: Spacing.xs,
+                    children: [
+                      for (final action in actions)
+                        action.primary
+                            ? FilledButton(
+                                onPressed: action.onPressed,
+                                child: Text(action.label),
+                              )
+                            : TextButton(
+                                onPressed: action.onPressed,
+                                child: Text(action.label),
+                              ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

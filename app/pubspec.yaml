@@ -12,6 +12,12 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: 1.14.0
+  detective_engine:
+    path: ../packages/engine
+  # The bundled cases: one data-only package per line. The app finds them in the
+  # asset manifest, so no code names a case.
+  case_nilan_folio:
+    path: ../scenarios/nilan-folio
 
 dev_dependencies:
   flutter_test:

@@ -5,6 +5,7 @@ import 'package:game_app/proof/gallery_screen.dart';
 import 'package:game_app/main.dart';
 import 'package:game_app/proof/proof_screen.dart';
 import 'package:game_app/ui/display_text.dart';
+import 'package:game_app/ui/session/game_session.dart';
 import 'package:game_app/proof/platform_info.dart';
 import 'package:game_app/proof/report_screen.dart';
 import 'package:game_app/proof/sample_messages.dart';
@@ -26,11 +27,16 @@ class CountingPlatform extends FakePlatform {
   }
 }
 
+/// These tests are about the developer tools, not the cases.
+Future<List<GameSession>> noCases() async => [];
+
 Future<void> openProof(
   WidgetTester tester, {
   PlatformInfo platform = const FakePlatform(),
 }) async {
-  await tester.pumpWidget(MainApp(platform: platform, developerTools: true));
+  await tester.pumpWidget(
+    MainApp(platform: platform, developerTools: true, load: noCases),
+  );
   await tester.pumpAndSettle();
   await tester.tap(find.text(Strings.developerTools));
   await tester.pumpAndSettle();
@@ -65,7 +71,11 @@ void main() {
 
   testWidgets('store builds show no developer tools', (tester) async {
     await tester.pumpWidget(
-      const MainApp(platform: FakePlatform(), developerTools: false),
+      MainApp(
+        platform: const FakePlatform(),
+        developerTools: false,
+        load: noCases,
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.text(Strings.noCasesTitle), findsOneWidget);
@@ -76,7 +86,9 @@ void main() {
 
   // Also true under `flutter test --flavor bazaar` and `--flavor myket`.
   testWidgets('only the mock flavor turns developer tools on', (tester) async {
-    await tester.pumpWidget(const MainApp(platform: FakePlatform()));
+    await tester.pumpWidget(
+      const MainApp(platform: FakePlatform(), load: noCases),
+    );
     await tester.pumpAndSettle();
     expect(
       find.text(Strings.developerTools),
@@ -89,7 +101,11 @@ void main() {
   ) async {
     setScreen(tester, 320, textScale: 2);
     await tester.pumpWidget(
-      const MainApp(platform: FakePlatform(), developerTools: true),
+      MainApp(
+        platform: const FakePlatform(),
+        developerTools: true,
+        load: noCases,
+      ),
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -107,7 +123,9 @@ void main() {
 
   testWidgets('the mock app records the cold start at launch', (tester) async {
     final platform = CountingPlatform();
-    await tester.pumpWidget(MainApp(platform: platform, developerTools: true));
+    await tester.pumpWidget(
+      MainApp(platform: platform, developerTools: true, load: noCases),
+    );
     await tester.pumpAndSettle();
     expect(platform.coldStarts, 1);
   });

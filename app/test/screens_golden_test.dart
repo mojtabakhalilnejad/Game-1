@@ -1,0 +1,96 @@
+import 'package:detective_engine/detective_engine.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:game_app/ui/session/projection.dart';
+import 'package:game_app/ui/strings.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'case_support.dart';
+import 'play_support.dart';
+import 'support.dart';
+
+/// The screens with case 1 text.
+void main() {
+  setUpAll(loadFonts);
+
+  Future<void> golden(String name) => expectLater(
+    find.byType(MaterialApp),
+    matchesGoldenFile('goldens/screens/$name.png'),
+  );
+
+  Future<Game> restored(
+    WidgetTester tester,
+    double width,
+    bool Function(Playthrough) done, {
+    double textScale = 1,
+  }) async {
+    setScreen(tester, width, textScale: textScale);
+    reduceMotion(tester);
+    final game = Game();
+    await game.save(playUntil(Playthrough.start(game.bundle.engine), done));
+    return game;
+  }
+
+  for (final width in [320.0, 480.0]) {
+    testWidgets('home and case at $width', (tester) async {
+      final game = await restored(tester, width, atPuzzle);
+      await game.start(tester);
+      await golden('home_${width.round()}');
+      await tester.tap(find.text(Strings.continueCase));
+      await tester.pumpAndSettle();
+      await golden('threads_${width.round()}');
+    });
+
+    testWidgets('a chat with replies at $width', (tester) async {
+      final game = await restored(
+        tester,
+        width,
+        (g) => g.history.length > 6 && interactionOf(g) is AwaitChoice,
+      );
+      await game.openCase(tester);
+      await game.openThread(tester, game.session.threads.first.id);
+      await golden('chat_${width.round()}');
+    });
+  }
+
+  testWidgets('a chat with a puzzle waiting, large text', (tester) async {
+    final game = await restored(tester, 320, atPuzzle, textScale: 1.3);
+    await game.openCase(tester);
+    await game.openThread(tester, game.session.threads.first.id);
+    await golden('chat_puzzle_320_130');
+  });
+
+  testWidgets('a new chat, typing', (tester) async {
+    setScreen(tester, 320);
+    final game = Game();
+    await game.openCase(tester);
+    await tester.tap(find.text(game.bundle.threadTitle('th_taraneh')));
+    for (var i = 0; i < 9; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await golden('chat_typing_320');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a call, ringing and answered', (tester) async {
+    final game = await restored(
+      tester,
+      320,
+      (g) => interactionOf(g) is AwaitCall,
+    );
+    await game.openCase(tester);
+    await golden('call_ringing_320');
+    await tester.tap(find.text(Strings.answerCall));
+    await tester.pumpAndSettle();
+    await golden('call_transcript_320');
+  });
+
+  testWidgets('an ending', (tester) async {
+    final game = await restored(
+      tester,
+      480,
+      (g) => interactionOf(g) is StoryOver,
+    );
+    await game.openCase(tester);
+    await golden('ending_480');
+  });
+}

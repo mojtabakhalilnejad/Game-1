@@ -1,0 +1,16 @@
+# Makes the case package bundlable: the app depends on this folder by path, so
+# nothing is copied. Data only; no Dart code. The case's own version is in
+# case.json, not here.
+name: case_nilan_folio
+description: Data of one case, as Flutter assets.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+flutter:
+  assets:
+    - case.json
+    - locales/
+    # Add each media folder (assets/images/, ...) once its first file exists;
+    # listing a missing folder breaks the build. A test checks this.

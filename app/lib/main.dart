@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'proof/developer_entry.dart';
 import 'proof/platform_info.dart';
+import 'ui/case_library.dart';
 import 'ui/game_app.dart';
 import 'ui/home_screen.dart';
 
@@ -35,15 +36,18 @@ class MainApp extends StatelessWidget {
     super.key,
     this.platform = const ChannelPlatformInfo(),
     this.developerTools = isMockBuild,
+    this.load = loadLibrary,
   });
 
   final PlatformInfo platform;
   final bool developerTools;
+  final LibraryLoader load;
 
   @override
   Widget build(BuildContext context) {
     return GameApp(
       home: HomeScreen(
+        load: load,
         footer: developerTools ? DeveloperEntry(platform: platform) : null,
       ),
     );
