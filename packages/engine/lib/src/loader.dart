@@ -7,11 +7,11 @@ library;
 import 'dart:convert';
 
 import 'code_normalisation.dart';
+import 'limits.dart';
 import 'scenario.dart';
 import 'scenario_exception.dart';
+import 'strict_json.dart';
 import 'version.dart';
-
-const _maxConditionDepth = 32;
 
 /// Parses the text of a `case.json`. Throws [ScenarioException].
 Scenario parseScenario(String caseJson, {String engine = engineVersion}) {
@@ -21,12 +21,42 @@ Scenario parseScenario(String caseJson, {String engine = engineVersion}) {
   } on FormatException catch (e) {
     throw ScenarioException(ScenarioError.invalidJson, '', e.message);
   }
+  if (findDuplicateKey(caseJson) case final key?) {
+    _fail(ScenarioError.duplicateKey, '', "object key '$key' appears twice");
+  }
   return scenarioFromMap(decoded, engine: engine);
 }
 
 /// Parses an already decoded `case.json`. Throws [ScenarioException].
-Scenario scenarioFromMap(Object? json, {String engine = engineVersion}) =>
-    _Loader(engine).load(json);
+Scenario scenarioFromMap(Object? json, {String engine = engineVersion}) {
+  _checkBounds(json, '', 1);
+  return _Loader(engine).load(json);
+}
+
+/// Applies the limits of `limits.dart` to every value, before anything reads it.
+void _checkBounds(Object? value, String path, int depth) {
+  if (value is num) {
+    if (value is! int || !isSafeInteger(value)) {
+      _fail(
+        ScenarioError.invalidValue,
+        path,
+        'a number must be an integer within +/-$maxSafeInteger',
+      );
+    }
+    return;
+  }
+  if (value is! Map && value is! List) return;
+  if (depth > maxJsonDepth) {
+    _fail(ScenarioError.invalidValue, path, 'nested too deeply');
+  }
+  if (value is Map) {
+    value.forEach((key, child) => _checkBounds(child, '$path.$key', depth + 1));
+  } else if (value is List) {
+    for (var i = 0; i < value.length; i++) {
+      _checkBounds(value[i], '$path[$i]', depth + 1);
+    }
+  }
+}
 
 typedef _Reference = ({String collection, String id, String path});
 
@@ -410,19 +440,15 @@ class _Loader {
     o.has('asset') ? o.ref('asset', 'assets') : null,
   );
 
-  Condition _condition(Object? json, String path, int depth) {
-    if (depth > _maxConditionDepth) {
-      _fail(ScenarioError.invalidValue, path, 'condition is nested too deeply');
-    }
+  Condition _condition(Object? json, String path) {
     final o = _Obj(json, path, refs);
-    Condition child(Object? item, String at) => _condition(item, at, depth + 1);
     final Condition result;
     if (o.has('all')) {
-      result = AllOf(o.list('all', child, min: 1));
+      result = AllOf(o.list('all', _condition, min: 1));
     } else if (o.has('any')) {
-      result = AnyOf(o.list('any', child, min: 1));
+      result = AnyOf(o.list('any', _condition, min: 1));
     } else if (o.has('not')) {
-      result = Not(child(o.take('not'), o.at('not')));
+      result = Not(_condition(o.take('not'), o.at('not')));
     } else if (o.has('flag')) {
       result = FlagIs(
         o.ref('flag', 'flags'),
@@ -501,7 +527,7 @@ class _Loader {
             effects: _effects(option, 'effects'),
             once: option.has('once') && option.value<bool>('once'),
             when: option.has('when')
-                ? _condition(option.take('when'), option.at('when'), 0)
+                ? _condition(option.take('when'), option.at('when'))
                 : null,
           ),
           min: 1,
@@ -527,7 +553,7 @@ class _Loader {
           cases: o.objects(
             'cases',
             (c) => BranchCase(
-              _condition(c.take('when'), c.at('when'), 0),
+              _condition(c.take('when'), c.at('when')),
               c.ref('next', 'nodes'),
             ),
             min: 1,

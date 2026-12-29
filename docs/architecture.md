@@ -35,6 +35,9 @@ flowchart TB
 - The same scenario, version and action list always gives the same state. A recorded action list is therefore a regression test.
 - Actions: continue, choose option, and one submit action per puzzle type. Request hint comes with the hint task. Opening evidence changes nothing in play, so it is not an engine action.
 - A refused action returns the unchanged state and a typed reason. A wrong puzzle answer is accepted and reported as an event.
+- A state is used only if it fits the package: same case id and exact case version, only known ids, no repeats, correct flags, not on a branch. Otherwise `incompatibleState`. Carrying a state to another version is the save layer's job.
+- Evidence is submitted only if it is a candidate and collected. An image comparison needs all its evidence, and a contradiction its solution, before it opens; otherwise the action is refused (authoring error), as the validator reports.
+- Package numbers and integer flags stay within +/-(2^53-1); package JSON nests at most 64 deep and repeats no key. Loader and validator share these limits.
 - There is one current node per playthrough; threads are places messages appear, not parallel story positions.
 - One action may pass through at most 1000 branches and solved puzzles, so a looping package cannot hang the engine.
 - Events tell the UI what to present (message, call, choice, puzzle, answer result, evidence, timeline, thread, chapter, ending). Typing delays and animation belong to the UI.

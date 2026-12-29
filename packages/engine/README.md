@@ -16,12 +16,26 @@ if (step.rejection != null) { /* refused; step.state is unchanged */ }
 | `parseScenario`, `scenarioFromMap` | Strict load of `case.json`; refuses anything outside the schema |
 | `Engine.start`, `Engine.reduce` | Play |
 | `Engine.availableOptions` | Options choosable on the current choice |
+| `Engine.availableEvidence` | Collected candidates of the open contradiction; show only these |
 | `GameAction` | `Continue`, `ChooseOption`, `SubmitCode`, `SubmitOrder`, `SubmitEvidence`, `SubmitRegion`, `SubmitAccusation` |
 | `GameEvent` | What to present |
 | `GameState` | Immutable and comparable; `toJson` / `fromJson` |
 | `Rejection`, `ScenarioError` | Why an action or a package was refused |
 
-Actions, events and state have a plain JSON form.
+Actions, events and state have a plain JSON form. Event lists cannot be changed.
+
+## Refusals worth knowing
+| Rejection | When |
+|---|---|
+| `incompatibleState` | The state has another case id or exact version, an unknown or repeated id, a wrong or out-of-range flag, rests on a branch or has a negative action count (`lib/src/integrity.dart`, meant for save restoring too) |
+| `evidenceNotCollected` | The evidence is a candidate but not collected |
+| `invalidAnswer` | The answer is not made of what the puzzle offers |
+| `puzzleEvidenceMissing` | Authoring error: a puzzle would open, or be answered, without its required evidence |
+| `flagOutOfRange` | Authoring error: `add_to_flag` would leave +/-(2^53-1) |
+
+`parseScenario` also refuses repeated JSON keys (`duplicateKey`), nesting over
+64 and numbers that are not integers in the safe range. `scenarioFromMap`
+applies all but the key check, which needs the text.
 
 The loader checks structure, ids, references and types. It does not read the
 locale files or prove a case solvable; run `tools/validator` for that.
