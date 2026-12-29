@@ -168,8 +168,9 @@ phone's processor:
     flutter symbolize -i trace.txt -d app.android-arm64.symbols
 
 (`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
-`x86_64`.) GitHub deletes the artifact after 90 days at most: before any store
-release, keep a permanent copy of its symbols.
+`x86_64`.) GitHub deletes the artifact after 90 days at most. Before any store
+release, keep a permanent copy of its symbols, labelled with the commit SHA,
+flavor and ABI (see the release conditions in `docs/roadmap.md`).
 
 R8 and resource shrinking are on (the Flutter default for release builds).
 
