@@ -339,5 +339,73 @@ class ValidatorTest(unittest.TestCase):
             self.assertEqual(validate.main([str(self.root / "missing")]), 2)
 
 
+    def test_contradiction_needs_its_solution_collected(self):
+        self.case["evidence"].append(dict(self.case["evidence"][0], id="late"))
+        self.case["puzzles"][0] = {
+            "id": "safe", "type": "contradiction", "prompt_key": "t.x",
+            "hints": ["h.a", "h.b", "h.c"], "statement_key": "t.x", "character": "boss",
+            "candidates": ["note", "late", "other"], "solution": "late"}
+        self.case["evidence"].append(dict(self.case["evidence"][0], id="other"))
+        self.assertIn("PUZZLE_EVIDENCE_MISSING", self.found())
+
+    def found(self):
+        return {code for code, _ in self.codes()}
+
+    def nest(self, count):
+        """Wraps the branch condition; its leaf is then at level 6 + count."""
+        case = self.node("check")["cases"][0]
+        for _ in range(count):
+            case["when"] = {"not": case["when"]}
+
+    def test_depth_limit(self):
+        self.nest(validate.MAX_JSON_DEPTH - 6)
+        self.assertNotIn("JSON_TOO_DEEP", self.found())  # and no recursion error
+
+    def test_past_depth_limit(self):
+        self.nest(validate.MAX_JSON_DEPTH - 5)
+        self.assertEqual({"JSON_TOO_DEEP"}, self.found())
+
+    def test_unsafe_number_stops_early(self):
+        for value in (validate.MAX_SAFE_INTEGER + 1, 1.0):
+            self.case["case"]["estimated_minutes"] = value
+            self.assertEqual({"NUMBER_NOT_SAFE_INTEGER"}, self.found())
+
+    def test_flag_overflow_on_an_unobserved_flag(self):
+        self.case["flags"].append({"id": "big", "initial": validate.MAX_SAFE_INTEGER})
+        self.node("intro")["effects"] = [{"add_to_flag": "big", "by": 1}]
+        self.assertIn("FLAG_OUT_OF_RANGE", self.found())
+
+    def test_flag_overflow_on_a_compared_flag(self):
+        self.case["flags"][0]["initial"] = validate.MAX_SAFE_INTEGER
+        self.assertIn("FLAG_OUT_OF_RANGE", self.found())
+
+    def test_large_flag_within_range(self):
+        self.case["flags"].append({"id": "big", "initial": validate.MAX_SAFE_INTEGER - 1})
+        self.node("intro")["effects"] = [{"add_to_flag": "big", "by": 1}]
+        self.assertNotIn("FLAG_OUT_OF_RANGE", self.found())
+
+
+class StrictJsonVectorTest(unittest.TestCase):
+    """The same vectors as the engine's strict_json_test.dart."""
+
+    def verdict(self, text):
+        report = validate.Report()
+        try:
+            validate.parse_strict(text, "v", report)
+        except ValueError:
+            return "invalid"
+        names = {"DUPLICATE_KEY": "duplicate_key", "NUMBER_NOT_SAFE_INTEGER": "number",
+                 "JSON_TOO_DEEP": "too_deep"}
+        found = {names[f["code"]] for f in report.findings}
+        return found.pop() if found else "ok"
+
+    def test_vectors(self):
+        path = Path(__file__).resolve().parents[3] / "packages/engine/test/fixtures/strict_json.json"
+        vectors = json.loads(path.read_text(encoding="utf-8"))
+        self.assertGreater(len(vectors), 20)
+        for vector in vectors:
+            with self.subTest(vector["name"]):
+                self.assertEqual(vector["verdict"], self.verdict(vector["text"]))
+
 if __name__ == "__main__":
     unittest.main()

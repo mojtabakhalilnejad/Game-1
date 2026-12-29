@@ -10,6 +10,8 @@ conditions are evaluated after that. Solving a puzzle the first time marks it
 solved, applies on_solve (also for every accusation outcome) and moves on; a
 later entry goes straight to 'next'. An accusation is submitted only once. The
 first matching branch case wins. A message or choice needs its thread unlocked.
+An image comparison needs all its evidence, and a contradiction its solution,
+collected before it opens. add_to_flag may not leave the safe integer range.
 """
 import argparse
 import itertools
@@ -25,6 +27,11 @@ from jsonschema.exceptions import best_match
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / "scenario.schema.json"
 DEFAULT_CAP = 200_000
 ROUTE_BUDGET = 200_000
+# Shared with the engine (lib/src/limits.dart); both are pinned by
+# packages/engine/test/fixtures/strict_json.json.
+MAX_SAFE_INTEGER = 2**53 - 1
+MAX_JSON_DEPTH = 64
+BOUND_CODES = {"NUMBER_NOT_SAFE_INTEGER", "JSON_TOO_DEEP"}
 COLLECTIONS = ("characters", "assets", "flags", "evidence", "timeline",
                "chapters", "threads", "nodes", "puzzles", "endings")
 EFFECT_REFS = {"set_flag": "flags", "add_to_flag": "flags", "add_evidence": "evidence",
@@ -58,15 +65,43 @@ class Report:
         return any(f["severity"] == "error" for f in self.findings)
 
 
-def load_json(path, name, report):
+def parse_strict(text, name, report):
+    """json.loads, reporting what the engine's loader also refuses."""
     def pairs(items):
         for key, n in Counter(k for k, _ in items).items():
             if n > 1:
                 report.add("DUPLICATE_KEY", name, f"object key '{key}' appears {n} times")
         return dict(items)
 
+    def constant(literal):  # NaN and Infinity are not JSON.
+        raise ValueError(f"'{literal}' is not a JSON value")
+
+    value = json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
+    check_bounds(value, name, report)
+    return value
+
+
+def check_bounds(value, name, report):
+    """Numbers are safe integers (so no fractions or exponents); depth is limited."""
+    stack = [(value, "", 1)]
+    while stack:
+        item, path, depth = stack.pop()
+        where = f"{name}:{path or '(root)'}"
+        if isinstance(item, (dict, list)):
+            if depth > MAX_JSON_DEPTH:
+                report.add("JSON_TOO_DEEP", name, f"nested over {MAX_JSON_DEPTH} levels")
+                continue
+            children = item.items() if isinstance(item, dict) else enumerate(item)
+            stack += [(child, f"{path}/{key}".lstrip("/"), depth + 1) for key, child in children]
+        elif isinstance(item, float) or (
+                isinstance(item, int) and abs(item) > MAX_SAFE_INTEGER):
+            report.add("NUMBER_NOT_SAFE_INTEGER", where,
+                       f"numbers must be integers within +/-{MAX_SAFE_INTEGER}")
+
+
+def load_json(path, name, report):
     try:
-        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=pairs)
+        return parse_strict(path.read_text(encoding="utf-8"), name, report)
     except (OSError, ValueError, RecursionError) as exc:
         raise IOProblem(f"cannot read {path}: {exc}") from exc
 
@@ -383,7 +418,19 @@ def explore(case, cap, report):
     puzzles = {p["id"]: p for p in case["puzzles"]}
     leaves = [c for _, c in all_conditions(case)]
     # Only state that can change what happens or what is reported is tracked.
-    seen_flags = sorted({c["flag"] for c in leaves if "flag" in c})
+    seen_flags = {c["flag"] for c in leaves if "flag" in c}
+    # Flags that add_to_flag could push out of the safe range within the state
+    # cap are followed exactly, so that the overflow is seen.
+    steps, largest = Counter(), Counter()
+    for _, e in all_effects(case):
+        if "add_to_flag" in e:
+            steps[e["add_to_flag"]] += abs(e["by"])
+        elif "set_flag" in e:
+            largest[e["set_flag"]] = max(largest[e["set_flag"]], abs(e["value"]))
+    risky = {f["id"] for f in case["flags"] if f["id"] in steps
+             and max(largest[f["id"]], abs(f["initial"])) + steps[f["id"]] * cap
+             > MAX_SAFE_INTEGER}
+    seen_flags = sorted(seen_flags | risky)
     needs = {p["id"]: p.get("evidence", []) if p["type"] == "image_compare"
              else [p["solution"]] if p["type"] == "contradiction" else []
              for p in case["puzzles"]}
@@ -402,7 +449,7 @@ def explore(case, cap, report):
                  if "add_to_flag" in e and e["by"] < 0}
     ceiling = {}
     for c in leaves:
-        if "flag" in c and type(c["value"]) is int and c["flag"] not in shrinking:
+        if "flag" in c and type(c["value"]) is int and c["flag"] not in shrinking | risky:
             ceiling[c["flag"]] = max(c["value"] + 1, ceiling.get(c["flag"], c["value"] + 1))
     initial = {f["id"]: f["initial"] for f in case["flags"]}
 
@@ -422,6 +469,10 @@ def explore(case, cap, report):
             if flag in seen_flags:
                 i = seen_flags.index(flag)
                 value = e["value"] if "set_flag" in e else flags[i] + e["by"]
+                if abs(value) > MAX_SAFE_INTEGER:
+                    report.add("FLAG_OUT_OF_RANGE", f"flags[{flag}]",
+                               "add_to_flag can leave the safe integer range")
+                    value = max(-MAX_SAFE_INTEGER, min(value, MAX_SAFE_INTEGER))
                 flags = flags[:i] + (clamp(flag, value),) + flags[i + 1:]
         return flags, evidence, unlocked
 
@@ -632,6 +683,8 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     package, report = Path(package), Report()
     parse_version(engine)
     case = load_json(package / "case.json", "case.json", report)
+    if any(f["code"] in BOUND_CODES for f in report.findings):
+        return report, None
     check_schema(case, report)
     if any(f["code"] == "SCHEMA" for f in report.findings):
         return report, None

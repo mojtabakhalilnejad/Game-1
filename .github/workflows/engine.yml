@@ -1,0 +1,42 @@
+name: engine
+on:
+  pull_request:
+    paths:
+      - "packages/engine/**"
+      - "scenarios/**"
+      - "schema/**"
+      - "tools/validator/**"
+      - ".github/workflows/engine.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/engine/**"
+      - "scenarios/**"
+      - "schema/**"
+      - "tools/validator/**"
+      - ".github/workflows/engine.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/engine
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+      # The tests compare reachable endings with the validator's.
+      - run: python3 -m pip install -r ../../tools/validator/requirements.txt
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: "3.14.4"
+      - run: dart pub get --enforce-lockfile
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test
