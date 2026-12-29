@@ -67,6 +67,12 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
   bool _atEnd = true;
   bool _unseenBelow = false;
 
+  /// Fingers on the list.
+  int _fingers = 0;
+
+  /// The height of the list and how far it goes, as last laid out.
+  (double, double)? _room;
+
   @override
   CaseView get view => widget.view;
 
@@ -175,14 +181,22 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
 
   // ------------------------------------------------------------------ scroll
 
-  void _jumpToEnd([int tries = 5]) {
+  /// A finger is on the list, or it is still moving. Then it is the player's.
+  bool get _inHand =>
+      _fingers > 0 ||
+      (_scroll.hasClients && _scroll.position.isScrollingNotifier.value);
+
+  /// [asked] for by the player: then a finger resting on the list is no reason
+  /// to stay.
+  void _jumpToEnd({bool asked = false, int tries = 5}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_atEnd || !_scroll.hasClients) return;
+      if (!asked && _inHand) return;
       final position = _scroll.position;
       if ((position.maxScrollExtent - position.pixels).abs() < 0.5) return;
       _scroll.jumpTo(position.maxScrollExtent);
       // The end of a lazy list is an estimate until it is built.
-      if (tries > 1) _jumpToEnd(tries - 1);
+      if (tries > 1) _jumpToEnd(asked: asked, tries: tries - 1);
     });
     // Or the jump would wait for some later frame, after the player moved.
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -193,13 +207,33 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
       return false;
     }
     // Our own jumps have no drag and must not count as leaving the end.
-    final atEnd = notification.metrics.extentAfter < Sizes.touch;
-    if (atEnd == _atEnd) return false;
+    // With a message waiting below, only the end itself shows it: all but the
+    // margin under the last line. The typing row that made way for the message
+    // can leave less than a touch target of it hidden.
+    final near = _unseenBelow ? Spacing.xs : Sizes.touch;
+    _setAtEnd(notification.metrics.extentAfter < near);
+    return false;
+  }
+
+  void _setAtEnd(bool atEnd) {
+    if (atEnd == _atEnd) return;
     _atEnd = atEnd;
     if (atEnd) {
       setState(() => _unseenBelow = false);
       scheduleCheck();
     }
+  }
+
+  /// Replies, the keyboard or larger text changed the room: stay at the end.
+  bool _onMetrics(ScrollMetricsNotification notification) {
+    final metrics = notification.metrics;
+    final room = (metrics.viewportDimension, metrics.maxScrollExtent);
+    // Also sent when only the position changed, which is not a reason to move.
+    if (notification.depth != 0 || room == _room) return false;
+    _room = room;
+    // Nothing is below, so nothing is unseen.
+    if (metrics.extentAfter < 0.5) _setAtEnd(true);
+    if (_atEnd) _jumpToEnd();
     return false;
   }
 
@@ -208,7 +242,9 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
       _atEnd = true;
       _unseenBelow = false;
     });
-    _jumpToEnd();
+    // Asked for: this ends a fling.
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.offset);
+    _jumpToEnd(asked: true);
     scheduleCheck();
   }
 
@@ -249,8 +285,13 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     // this screen is on its way out and keeps what it showed.
     final latest = _items;
     if (latest.length > _lines.length) {
-      if (!_atEnd) _unseenBelow = true;
-      if (_atEnd) _jumpToEnd();
+      // The list does not move in the player's hand: the message waits below.
+      if (_inHand) _atEnd = false;
+      if (_atEnd) {
+        _jumpToEnd();
+      } else {
+        _unseenBelow = true;
+      }
     }
     if (latest.length >= _lines.length) _lines = latest;
     final items = _lines;
@@ -319,36 +360,37 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
 
   Widget _list(List<ChatItem> items, int split, int step) {
     return NotificationListener<ScrollMetricsNotification>(
-      // Replies or larger text changed the room: stay at the end.
-      onNotification: (_) {
-        if (_atEnd) _jumpToEnd();
-        return false;
-      },
+      onNotification: _onMetrics,
       child: NotificationListener<ScrollNotification>(
         onNotification: _onScroll,
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          excludeFromSemantics: true,
-          onTap: () {
-            if (_timer != null) _moveOn(step);
-          },
-          child: CustomScrollView(
-            key: const Key('chat-lines'),
-            controller: _scroll,
-            center: _newLines,
-            anchor: split == 0 ? 0 : 1,
-            slivers: [
-              // Grows upwards from the centre.
-              SliverList.builder(
-                itemCount: split,
-                itemBuilder: (_, i) => _line(items, split - 1 - i),
-              ),
-              SliverList.builder(
-                key: _newLines,
-                itemCount: items.length - split,
-                itemBuilder: (_, i) => _line(items, split + i),
-              ),
-            ],
+        child: Listener(
+          onPointerDown: (_) => _fingers++,
+          onPointerUp: (_) => _fingers--,
+          onPointerCancel: (_) => _fingers--,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            excludeFromSemantics: true,
+            onTap: () {
+              if (_timer != null) _moveOn(step);
+            },
+            child: CustomScrollView(
+              key: const Key('chat-lines'),
+              controller: _scroll,
+              center: _newLines,
+              anchor: split == 0 ? 0 : 1,
+              slivers: [
+                // Grows upwards from the centre.
+                SliverList.builder(
+                  itemCount: split,
+                  itemBuilder: (_, i) => _line(items, split - 1 - i),
+                ),
+                SliverList.builder(
+                  key: _newLines,
+                  itemCount: items.length - split,
+                  itemBuilder: (_, i) => _line(items, split + i),
+                ),
+              ],
+            ),
           ),
         ),
       ),
