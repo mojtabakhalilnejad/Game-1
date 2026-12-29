@@ -950,7 +950,9 @@
               "items": {
                 "$ref": "#/$defs/id"
               },
-              "minItems": 2
+              "minItems": 2,
+              "uniqueItems": true,
+              "description": "Each must have an asset of kind image."
             },
             "regions": {
               "type": "array",

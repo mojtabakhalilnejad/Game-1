@@ -54,6 +54,9 @@ locale files or prove a case solvable; run `tools/validator` for that.
   it in `GameState.hintsUsed`; after the last it is refused (`noMoreHints`).
   Hints are free here and no condition can read the count.
 
+`test/parity_*_test.dart` compare the engine with the validator; see
+`docs/testing/parity.md`.
+
 ## Saves
 ```dart
 import 'package:detective_engine/save_files.dart'; // the only dart:io library

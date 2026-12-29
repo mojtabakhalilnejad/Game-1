@@ -4,6 +4,7 @@
 |---|---|---|---|
 | Scenario validation | Structure, solvability, dead ends, media | Every pull request | 0, running |
 | Validator tests | At least one failing example per check | Every pull request | 0, running |
+| Parity | Engine and validator agree on packages and play, see [parity](parity.md) | Every pull request | 1 |
 | Engine unit tests | Conditions, effects, puzzles, hints | Every pull request | 1 |
 | Playthrough replays | Every ending of every case from recorded actions | Every pull request | 1 |
 | Save tests | Kill after each action, damaged file, old versions | Every pull request | 1 |
