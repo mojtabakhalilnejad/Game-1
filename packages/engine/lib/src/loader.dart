@@ -165,7 +165,6 @@ class _Obj {
 
 final _idPattern = RegExp(r'^[a-z][a-z0-9_]{1,63}$');
 final _textKeyPattern = RegExp(r'^[a-z0-9_]+(\.[a-z0-9_]+)*$');
-final _versionPattern = RegExp(r'^\d+\.\d+\.\d+$');
 final _localePattern = RegExp(r'^[A-Za-z0-9_-]+$');
 
 String _match(Object? v, String path, RegExp pattern) {
@@ -183,16 +182,6 @@ Map<String, T> _byId<T>(List<T> items, String Function(T) id, String path) {
     map[id(item)] = item;
   }
   return Map.unmodifiable(map);
-}
-
-int _compareVersions(String a, String b) {
-  final left = a.split('.').map(BigInt.parse).toList();
-  final right = b.split('.').map(BigInt.parse).toList();
-  for (var i = 0; i < 3; i++) {
-    final result = left[i].compareTo(right[i]);
-    if (result != 0) return result;
-  }
-  return 0;
 }
 
 class _Loader {
@@ -336,13 +325,18 @@ class _Loader {
     }
   }
 
+  String _version(_Obj o, String key) {
+    final v = o.take(key);
+    if (v is String && isVersion(v)) return v;
+    _fail(ScenarioError.invalidValue, o.at(key), "'$v' is not a version");
+  }
+
   CaseInfo _info(_Obj o) {
     final range = o.object('engine');
-    final min = range.matching('min', _versionPattern);
-    final max = range.matching('max_exclusive', _versionPattern);
+    final min = _version(range, 'min');
+    final max = _version(range, 'max_exclusive');
     range.done();
-    if (_compareVersions(engine, min) < 0 ||
-        _compareVersions(engine, max) >= 0) {
+    if (compareVersions(engine, min) < 0 || compareVersions(engine, max) >= 0) {
       _fail(
         ScenarioError.unsupportedEngine,
         'case.engine',
@@ -377,7 +371,7 @@ class _Loader {
     }
     final info = CaseInfo(
       id: o.id('id'),
-      version: o.matching('version', _versionPattern),
+      version: _version(o, 'version'),
       engineMin: min,
       engineMaxExclusive: max,
       titleKey: o.textKey('title_key'),

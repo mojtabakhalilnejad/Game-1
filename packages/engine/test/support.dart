@@ -33,6 +33,51 @@ StepResult accept(Engine engine, GameState state, GameAction action) {
   return result;
 }
 
+/// Applies an action that must be accepted, keeping the history.
+Playthrough advance(Playthrough playthrough, GameAction action) {
+  final turn = playthrough.apply(action);
+  expect(turn.result.rejection, isNull, reason: '${action.toJson()}');
+  return turn.playthrough;
+}
+
+List<String> historyOf(Playthrough playthrough) => [
+  for (final step in playthrough.history) '$step',
+];
+
+/// The fixture with a detour from a repeatable option into the other thread:
+/// `th_locked` (hub) and `th_open` (aside) take turns.
+Map<String, Object?> interleavedPackage() {
+  final package = basicPackage();
+  final options = entry(package, 'nodes', 'n_hub')['options']! as List<Object?>;
+  options.add({'id': 'opt_aside', 'text_key': 't.aside', 'next': 'n_aside'});
+  (package['nodes']! as List<Object?>).add(<String, Object?>{
+    'id': 'n_aside',
+    'type': 'message',
+    'thread': 'th_open',
+    'from': 'fx_other',
+    'text_key': 't.m2',
+    'next': 'n_hub',
+  });
+  return package;
+}
+
+/// Repeated visits, both threads in turn, a hint and a wrong answer.
+const interleavedRoute = <GameAction>[
+  ...toHub,
+  ChooseOption('opt_aside'),
+  Continue(),
+  ChooseOption('opt_code'),
+  RequestHint(),
+  SubmitCode('41'),
+  SubmitCode('42'),
+  ChooseOption('opt_aside'),
+  Continue(),
+  ...solveImage,
+  ChooseOption('opt_image'),
+  ChooseOption('opt_aside'),
+  Continue(),
+];
+
 StepResult play(Engine engine, List<GameAction> actions) {
   var result = engine.start();
   for (final action in actions) {

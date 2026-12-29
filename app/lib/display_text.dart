@@ -1,0 +1,23 @@
+/// Display-only text fixes. Stored text is never changed.
+library;
+
+const _digit = '[0-9\u06F0-\u06F9]';
+final _hyphenated = RegExp('$_digit+(?:-$_digit+)+');
+final _strong = RegExp(r'[A-Za-z\u0621-\u064A\u066E-\u06D3]');
+
+/// Wraps digit runs joined by hyphens (2026-12-29, a phone number) in
+/// U+2066 ... U+2069 where the Unicode direction rules would reverse them:
+/// after Persian or Arabic letters. After Latin letters they already read
+/// correctly, and isolating them there would break the order.
+String isolateDigitRuns(String text) => text.replaceAllMapped(_hyphenated, (m) {
+  final before = text.substring(0, m.start);
+  // Count of isolates still open here.
+  var open = 0;
+  for (final unit in before.codeUnits) {
+    if (unit >= 0x2066 && unit <= 0x2068) open++;
+    if (unit == 0x2069 && open > 0) open--;
+  }
+  final last = before.lastIndexOf(_strong);
+  final afterPersian = last >= 0 && before.codeUnitAt(last) >= 0x0600;
+  return open == 0 && afterPersian ? '\u2066${m[0]}\u2069' : m[0]!;
+});

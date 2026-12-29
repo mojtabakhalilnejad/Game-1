@@ -21,7 +21,7 @@ Each phase ends with a pull request, Dot's review of the exact commit, and appro
 | 6 | Parity: engine and validator agree on case 1 | QA | Same reachable endings and no engine dead end |
 | 7 | Theme, typography and RTL components | UI | Golden tests at 320 and 480 dp and 130% text |
 | 8 | Chat, calls, voice messages | UI | Case 1 text renders from data only |
-| 9 | Evidence, notebook, puzzles, hints | UI | All case 1 puzzles playable |
+| 9 | Evidence, notebook, puzzles, hints | UI | All case 1 puzzles playable; reaching the 10,000-action limit shows an explicit message and never truncates or resets |
 | 10 | Case 1 edit after Persian readthrough, media list | Narrative | Edits merged, validator clean |
 | 11 | Case 1 media | Narrative | `--release` passes; any paid tool approved first |
 | 12 | Full playthrough tests and test APK | QA, Android | Three endings automated; APK hash in the pull request |
@@ -32,6 +32,11 @@ Before Phase 2: a private scenario repository, provided by the Product Owner (AD
 
 Phase 2: second case with a different structure, validator improvements, authoring guide tested by writing case 2.
 Phase 3: three more cases, billing adapters, verification function, entitlements, private delivery of paid cases, analytics, help and FAQ, release build.
+
+Phase 3, before first publication:
+- CI rule: a published case version is immutable, checked by a canonical fingerprint over `case.json`, the locales and the media manifest.
+- Text keys and media named by old histories stay available, or get a history migration.
+- Upgrade check: old saves are replayed on the new package.
 
 ## Cost
 Spent in money so far: nothing. All work ran on the existing subscription.
@@ -46,6 +51,18 @@ Spent in money so far: nothing. All work ran on the existing subscription.
 | **Sonnet 5.6 total** | **497,977** |
 
 The Opus 5.6 manager's own use is not reported to it, so it is not listed.
+
+| Phase 1 so far, measured per agent run | Sonnet tokens |
+|---|---|
+| Android technology proof | 92,912 |
+| Android benchmark fixes | 127,438 |
+| Engine core | 130,061 |
+| Android emulator test | 108,692 |
+| Hints | 112,331 |
+| Saves | 95,052 |
+| Engine review fixes | 130,409 |
+| Merge and history | 140,939 |
+| **Total** | **937,834** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
