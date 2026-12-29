@@ -1,0 +1,2011 @@
+{
+ "schema_version": "0.1.0",
+ "case": {
+  "id": "nilan_folio",
+  "version": "0.1.0",
+  "engine": {
+   "min": "0.1.0",
+   "max_exclusive": "0.2.0"
+  },
+  "title_key": "case.title",
+  "summary_key": "case.summary",
+  "theme": "night_ink",
+  "estimated_minutes": 17,
+  "default_locale": "fa",
+  "locales": [
+   "fa"
+  ],
+  "access": {
+   "type": "free"
+  },
+  "start_chapter": "ch_hook",
+  "start_node": "c1_01"
+ },
+ "characters": [
+  {
+   "id": "player",
+   "name_key": "char.player.name",
+   "role_key": "char.player.role",
+   "bio_key": "char.player.bio",
+   "is_player": true
+  },
+  {
+   "id": "taraneh",
+   "name_key": "char.taraneh.name",
+   "role_key": "char.taraneh.role",
+   "bio_key": "char.taraneh.bio"
+  },
+  {
+   "id": "kiumars",
+   "name_key": "char.kiumars.name",
+   "role_key": "char.kiumars.role",
+   "bio_key": "char.kiumars.bio"
+  },
+  {
+   "id": "sina",
+   "name_key": "char.sina.name",
+   "role_key": "char.sina.role",
+   "bio_key": "char.sina.bio"
+  },
+  {
+   "id": "laleh",
+   "name_key": "char.laleh.name",
+   "role_key": "char.laleh.role",
+   "bio_key": "char.laleh.bio"
+  },
+  {
+   "id": "norouzi",
+   "name_key": "char.norouzi.name",
+   "role_key": "char.norouzi.role",
+   "bio_key": "char.norouzi.bio"
+  }
+ ],
+ "assets": [
+  {
+   "id": "img_empty_frame",
+   "kind": "image",
+   "path": "assets/images/empty_frame.webp",
+   "alt_key": "asset.img_empty_frame",
+   "status": "planned"
+  },
+  {
+   "id": "img_tile",
+   "kind": "image",
+   "path": "assets/images/tile.webp",
+   "alt_key": "asset.img_tile",
+   "status": "planned"
+  },
+  {
+   "id": "img_camera_still",
+   "kind": "image",
+   "path": "assets/images/camera_still.webp",
+   "alt_key": "asset.img_camera_still",
+   "status": "planned"
+  },
+  {
+   "id": "aud_laleh_voice",
+   "kind": "audio",
+   "path": "assets/audio/laleh_voice.ogg",
+   "alt_key": "asset.aud_laleh_voice",
+   "status": "planned"
+  },
+  {
+   "id": "img_receipt",
+   "kind": "image",
+   "path": "assets/images/receipt.webp",
+   "alt_key": "asset.img_receipt",
+   "status": "planned"
+  },
+  {
+   "id": "img_photo_before",
+   "kind": "image",
+   "path": "assets/images/photo_before.webp",
+   "alt_key": "asset.img_photo_before",
+   "status": "planned"
+  },
+  {
+   "id": "img_photo_after",
+   "kind": "image",
+   "path": "assets/images/photo_after.webp",
+   "alt_key": "asset.img_photo_after",
+   "status": "planned"
+  },
+  {
+   "id": "img_courier_slip",
+   "kind": "image",
+   "path": "assets/images/courier_slip.webp",
+   "alt_key": "asset.img_courier_slip",
+   "status": "planned"
+  },
+  {
+   "id": "img_backing_note",
+   "kind": "image",
+   "path": "assets/images/backing_note.webp",
+   "alt_key": "asset.img_backing_note",
+   "status": "planned"
+  }
+ ],
+ "flags": [
+  {
+   "id": "trust_laleh",
+   "initial": 0,
+   "note": ">= 1 (more respectful than not) makes Laleh share ev_backing_note"
+  }
+ ],
+ "evidence": [
+  {
+   "id": "ev_empty_frame",
+   "kind": "photo",
+   "title_key": "ev.ev_empty_frame.title",
+   "body_key": "ev.ev_empty_frame.body",
+   "asset": "img_empty_frame"
+  },
+  {
+   "id": "ev_outage_notice",
+   "kind": "message",
+   "title_key": "ev.ev_outage_notice.title",
+   "body_key": "ev.ev_outage_notice.body"
+  },
+  {
+   "id": "ev_lock_log",
+   "kind": "log",
+   "title_key": "ev.ev_lock_log.title",
+   "body_key": "ev.ev_lock_log.body"
+  },
+  {
+   "id": "ev_camera_still",
+   "kind": "photo",
+   "title_key": "ev.ev_camera_still.title",
+   "body_key": "ev.ev_camera_still.body",
+   "asset": "img_camera_still"
+  },
+  {
+   "id": "ev_laleh_voice",
+   "kind": "recording",
+   "title_key": "ev.ev_laleh_voice.title",
+   "body_key": "ev.ev_laleh_voice.body",
+   "asset": "aud_laleh_voice"
+  },
+  {
+   "id": "ev_photo_before",
+   "kind": "photo",
+   "title_key": "ev.ev_photo_before.title",
+   "body_key": "ev.ev_photo_before.body",
+   "asset": "img_photo_before"
+  },
+  {
+   "id": "ev_photo_after",
+   "kind": "photo",
+   "title_key": "ev.ev_photo_after.title",
+   "body_key": "ev.ev_photo_after.body",
+   "asset": "img_photo_after"
+  },
+  {
+   "id": "ev_kiumars_receipt",
+   "kind": "document",
+   "title_key": "ev.ev_kiumars_receipt.title",
+   "body_key": "ev.ev_kiumars_receipt.body",
+   "asset": "img_receipt"
+  },
+  {
+   "id": "ev_courier_slip",
+   "kind": "document",
+   "title_key": "ev.ev_courier_slip.title",
+   "body_key": "ev.ev_courier_slip.body",
+   "asset": "img_courier_slip"
+  },
+  {
+   "id": "ev_backing_note",
+   "kind": "object",
+   "title_key": "ev.ev_backing_note.title",
+   "body_key": "ev.ev_backing_note.body",
+   "asset": "img_backing_note"
+  }
+ ],
+ "timeline": [
+  {
+   "id": "tl_outage",
+   "order": 1,
+   "time_key": "tl.tl_outage.time",
+   "text_key": "tl.tl_outage.text"
+  },
+  {
+   "id": "tl_sina_out",
+   "order": 2,
+   "time_key": "tl.tl_sina_out.time",
+   "text_key": "tl.tl_sina_out.text"
+  },
+  {
+   "id": "tl_lock",
+   "order": 3,
+   "time_key": "tl.tl_lock.time",
+   "text_key": "tl.tl_lock.text"
+  },
+  {
+   "id": "tl_case",
+   "order": 4,
+   "time_key": "tl.tl_case.time",
+   "text_key": "tl.tl_case.text"
+  },
+  {
+   "id": "tl_voice",
+   "order": 5,
+   "time_key": "tl.tl_voice.time",
+   "text_key": "tl.tl_voice.text"
+  },
+  {
+   "id": "tl_sina_back",
+   "order": 6,
+   "time_key": "tl.tl_sina_back.time",
+   "text_key": "tl.tl_sina_back.text"
+  },
+  {
+   "id": "tl_power",
+   "order": 7,
+   "time_key": "tl.tl_power.time",
+   "text_key": "tl.tl_power.text"
+  }
+ ],
+ "chapters": [
+  {
+   "id": "ch_hook",
+   "title_key": "chapter.ch_hook.title",
+   "goal_key": "chapter.ch_hook.goal"
+  },
+  {
+   "id": "ch_questions",
+   "title_key": "chapter.ch_questions.title",
+   "goal_key": "chapter.ch_questions.goal"
+  },
+  {
+   "id": "ch_pattern",
+   "title_key": "chapter.ch_pattern.title",
+   "goal_key": "chapter.ch_pattern.goal"
+  },
+  {
+   "id": "ch_turn",
+   "title_key": "chapter.ch_turn.title",
+   "goal_key": "chapter.ch_turn.goal"
+  },
+  {
+   "id": "ch_resolution",
+   "title_key": "chapter.ch_resolution.title",
+   "goal_key": "chapter.ch_resolution.goal"
+  }
+ ],
+ "threads": [
+  {
+   "id": "th_taraneh",
+   "title_key": "thread.th_taraneh",
+   "characters": [
+    "taraneh"
+   ],
+   "initially_unlocked": true
+  },
+  {
+   "id": "th_sina",
+   "title_key": "thread.th_sina",
+   "characters": [
+    "sina"
+   ],
+   "initially_unlocked": false
+  },
+  {
+   "id": "th_norouzi",
+   "title_key": "thread.th_norouzi",
+   "characters": [
+    "norouzi"
+   ],
+   "initially_unlocked": false
+  },
+  {
+   "id": "th_kiumars",
+   "title_key": "thread.th_kiumars",
+   "characters": [
+    "kiumars"
+   ],
+   "initially_unlocked": false
+  },
+  {
+   "id": "th_laleh",
+   "title_key": "thread.th_laleh",
+   "characters": [
+    "laleh"
+   ],
+   "initially_unlocked": false
+  }
+ ],
+ "nodes": [
+  {
+   "id": "c1_01",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_01",
+   "next": "c1_02"
+  },
+  {
+   "id": "c1_02",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_02",
+   "next": "c1_03"
+  },
+  {
+   "id": "c1_03",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_03",
+   "next": "c1_ch1"
+  },
+  {
+   "id": "c1_ch1",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_c1_calm",
+     "text_key": "opt.o_c1_calm",
+     "next": "c1_04a"
+    },
+    {
+     "id": "o_c1_direct",
+     "text_key": "opt.o_c1_direct",
+     "next": "c1_04b"
+    }
+   ]
+  },
+  {
+   "id": "c1_04a",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_04a",
+   "next": "c1_call"
+  },
+  {
+   "id": "c1_04b",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_04b",
+   "next": "c1_call"
+  },
+  {
+   "id": "c1_call",
+   "type": "call",
+   "from": "taraneh",
+   "transcript_key": "node.c1_call",
+   "next": "c1_05"
+  },
+  {
+   "id": "c1_05",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_05",
+   "asset": "img_empty_frame",
+   "effects": [
+    {
+     "add_evidence": "ev_empty_frame"
+    }
+   ],
+   "next": "c1_ch2"
+  },
+  {
+   "id": "c1_ch2",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_c1_screws",
+     "text_key": "opt.o_c1_screws",
+     "next": "c1_06a"
+    },
+    {
+     "id": "o_c1_glass",
+     "text_key": "opt.o_c1_glass",
+     "next": "c1_06b"
+    }
+   ]
+  },
+  {
+   "id": "c1_06a",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_06a",
+   "next": "c1_07"
+  },
+  {
+   "id": "c1_06b",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_06b",
+   "next": "c1_07"
+  },
+  {
+   "id": "c1_07",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_07",
+   "next": "c1_ch3"
+  },
+  {
+   "id": "c1_ch3",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_c1_yes",
+     "text_key": "opt.o_c1_yes",
+     "next": "c1_08"
+    },
+    {
+     "id": "o_c1_wait",
+     "text_key": "opt.o_c1_wait",
+     "next": "c1_08"
+    }
+   ]
+  },
+  {
+   "id": "c1_08",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_08",
+   "effects": [
+    {
+     "enter_chapter": "ch_questions"
+    },
+    {
+     "unlock_thread": "th_sina"
+    },
+    {
+     "unlock_thread": "th_norouzi"
+    },
+    {
+     "unlock_thread": "th_kiumars"
+    }
+   ],
+   "next": "hub"
+  },
+  {
+   "id": "hub",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_hub_taraneh",
+     "text_key": "opt.o_hub_taraneh",
+     "next": "h_t1",
+     "once": true
+    },
+    {
+     "id": "o_hub_sina",
+     "text_key": "opt.o_hub_sina",
+     "next": "h_s1",
+     "once": true
+    },
+    {
+     "id": "o_hub_norouzi",
+     "text_key": "opt.o_hub_norouzi",
+     "next": "h_n1",
+     "once": true
+    },
+    {
+     "id": "o_hub_kiumars",
+     "text_key": "opt.o_hub_kiumars",
+     "next": "h_k1",
+     "once": true
+    },
+    {
+     "id": "o_hub_folio",
+     "text_key": "opt.o_hub_folio",
+     "next": "h_f1",
+     "once": true
+    },
+    {
+     "id": "o_hub_done",
+     "text_key": "opt.o_hub_done",
+     "next": "h_done",
+     "when": {
+      "all": [
+       {
+        "visited": "h_t9"
+       },
+       {
+        "visited": "h_s7"
+       },
+       {
+        "visited": "h_n5"
+       },
+       {
+        "visited": "h_k6"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "h_t1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "player",
+   "text_key": "node.h_t1",
+   "next": "h_t2"
+  },
+  {
+   "id": "h_t2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t2",
+   "next": "h_t3"
+  },
+  {
+   "id": "h_t3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t3",
+   "next": "h_tch"
+  },
+  {
+   "id": "h_tch",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_t_laleh",
+     "text_key": "opt.o_t_laleh",
+     "next": "h_t4a"
+    },
+    {
+     "id": "o_t_news",
+     "text_key": "opt.o_t_news",
+     "next": "h_t4b"
+    }
+   ]
+  },
+  {
+   "id": "h_t4a",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t4a",
+   "next": "h_t5"
+  },
+  {
+   "id": "h_t4b",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t4b",
+   "next": "h_t5"
+  },
+  {
+   "id": "h_t5",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t5",
+   "next": "h_t6"
+  },
+  {
+   "id": "h_t6",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t6",
+   "next": "h_t7"
+  },
+  {
+   "id": "h_t7",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t7",
+   "asset": "aud_laleh_voice",
+   "effects": [
+    {
+     "add_evidence": "ev_laleh_voice"
+    }
+   ],
+   "next": "h_t8"
+  },
+  {
+   "id": "h_t8",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_t8",
+   "next": "h_t9"
+  },
+  {
+   "id": "h_t9",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "player",
+   "text_key": "node.h_t9",
+   "next": "hub"
+  },
+  {
+   "id": "h_s1",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "player",
+   "text_key": "node.h_s1",
+   "next": "h_s2"
+  },
+  {
+   "id": "h_s2",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s2",
+   "next": "h_s3"
+  },
+  {
+   "id": "h_s3",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s3",
+   "next": "h_sch"
+  },
+  {
+   "id": "h_sch",
+   "type": "choice",
+   "thread": "th_sina",
+   "options": [
+    {
+     "id": "o_s_whole",
+     "text_key": "opt.o_s_whole",
+     "next": "h_s4a"
+    },
+    {
+     "id": "o_s_heard",
+     "text_key": "opt.o_s_heard",
+     "next": "h_s4b"
+    }
+   ]
+  },
+  {
+   "id": "h_s4a",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s4a",
+   "next": "h_s5"
+  },
+  {
+   "id": "h_s4b",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s4b",
+   "next": "h_s5"
+  },
+  {
+   "id": "h_s5",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s5",
+   "next": "h_s6"
+  },
+  {
+   "id": "h_s6",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.h_s6",
+   "next": "h_s7"
+  },
+  {
+   "id": "h_s7",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "player",
+   "text_key": "node.h_s7",
+   "next": "hub"
+  },
+  {
+   "id": "h_n1",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "player",
+   "text_key": "node.h_n1",
+   "next": "h_n2"
+  },
+  {
+   "id": "h_n2",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "norouzi",
+   "text_key": "node.h_n2",
+   "next": "h_n3"
+  },
+  {
+   "id": "h_n3",
+   "type": "call",
+   "from": "norouzi",
+   "transcript_key": "node.h_n3",
+   "next": "h_n4"
+  },
+  {
+   "id": "h_n4",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "norouzi",
+   "text_key": "node.h_n4",
+   "next": "h_n5"
+  },
+  {
+   "id": "h_n5",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "player",
+   "text_key": "node.h_n5",
+   "next": "hub"
+  },
+  {
+   "id": "h_k1",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "player",
+   "text_key": "node.h_k1",
+   "next": "h_k2"
+  },
+  {
+   "id": "h_k2",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k2",
+   "next": "h_k3"
+  },
+  {
+   "id": "h_k3",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k3",
+   "next": "h_kch"
+  },
+  {
+   "id": "h_kch",
+   "type": "choice",
+   "thread": "th_kiumars",
+   "options": [
+    {
+     "id": "o_k_sell",
+     "text_key": "opt.o_k_sell",
+     "next": "h_k4a"
+    },
+    {
+     "id": "o_k_code",
+     "text_key": "opt.o_k_code",
+     "next": "h_k4b"
+    }
+   ]
+  },
+  {
+   "id": "h_k4a",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k4a",
+   "next": "h_k5"
+  },
+  {
+   "id": "h_k4b",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k4b",
+   "next": "h_k5"
+  },
+  {
+   "id": "h_k5",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k5",
+   "next": "h_k6"
+  },
+  {
+   "id": "h_k6",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.h_k6",
+   "next": "hub"
+  },
+  {
+   "id": "h_f1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "player",
+   "text_key": "node.h_f1",
+   "next": "h_f2"
+  },
+  {
+   "id": "h_f2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_f2",
+   "next": "h_f3"
+  },
+  {
+   "id": "h_f3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_f3",
+   "next": "h_f4"
+  },
+  {
+   "id": "h_f4",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_f4",
+   "next": "hub"
+  },
+  {
+   "id": "h_done",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_done",
+   "next": "h_d2"
+  },
+  {
+   "id": "h_d2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_d2",
+   "next": "h_d3"
+  },
+  {
+   "id": "h_d3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.h_d3",
+   "asset": "img_tile",
+   "next": "p_lock"
+  },
+  {
+   "id": "p_lock",
+   "type": "puzzle",
+   "puzzle": "pz_lock_code",
+   "next": "l_01"
+  },
+  {
+   "id": "l_01",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.l_01",
+   "effects": [
+    {
+     "add_evidence": "ev_lock_log"
+    }
+   ],
+   "next": "l_02"
+  },
+  {
+   "id": "l_02",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.l_02",
+   "effects": [
+    {
+     "enter_chapter": "ch_pattern"
+    }
+   ],
+   "next": "p_01"
+  },
+  {
+   "id": "p_01",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_01",
+   "effects": [
+    {
+     "add_evidence": "ev_outage_notice"
+    }
+   ],
+   "next": "p_02"
+  },
+  {
+   "id": "p_02",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "norouzi",
+   "text_key": "node.p_02",
+   "asset": "img_camera_still",
+   "effects": [
+    {
+     "add_evidence": "ev_camera_still"
+    }
+   ],
+   "next": "p_03"
+  },
+  {
+   "id": "p_03",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "norouzi",
+   "text_key": "node.p_03",
+   "next": "p_04"
+  },
+  {
+   "id": "p_04",
+   "type": "message",
+   "thread": "th_norouzi",
+   "from": "norouzi",
+   "text_key": "node.p_04",
+   "next": "p_ch1"
+  },
+  {
+   "id": "p_ch1",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_p_line",
+     "text_key": "opt.o_p_line",
+     "next": "p_05"
+    },
+    {
+     "id": "o_p_who",
+     "text_key": "opt.o_p_who",
+     "next": "p_05"
+    }
+   ]
+  },
+  {
+   "id": "p_05",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_05",
+   "next": "p_time"
+  },
+  {
+   "id": "p_time",
+   "type": "puzzle",
+   "puzzle": "pz_timeline",
+   "next": "p_06"
+  },
+  {
+   "id": "p_06",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_06",
+   "effects": [
+    {
+     "reveal_timeline": "tl_outage"
+    },
+    {
+     "reveal_timeline": "tl_sina_out"
+    },
+    {
+     "reveal_timeline": "tl_lock"
+    },
+    {
+     "reveal_timeline": "tl_case"
+    },
+    {
+     "reveal_timeline": "tl_sina_back"
+    }
+   ],
+   "next": "p_07"
+  },
+  {
+   "id": "p_07",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "player",
+   "text_key": "node.p_07",
+   "next": "p_08"
+  },
+  {
+   "id": "p_08",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_08",
+   "next": "p_ch2"
+  },
+  {
+   "id": "p_ch2",
+   "type": "choice",
+   "thread": "th_sina",
+   "options": [
+    {
+     "id": "o_p_soft",
+     "text_key": "opt.o_p_soft",
+     "next": "p_09a"
+    },
+    {
+     "id": "o_p_hard",
+     "text_key": "opt.o_p_hard",
+     "next": "p_09b"
+    }
+   ]
+  },
+  {
+   "id": "p_09a",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_09a",
+   "next": "p_10"
+  },
+  {
+   "id": "p_09b",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_09b",
+   "next": "p_10"
+  },
+  {
+   "id": "p_10",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_10",
+   "next": "p_11"
+  },
+  {
+   "id": "p_11",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_11",
+   "next": "p_12"
+  },
+  {
+   "id": "p_12",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "player",
+   "text_key": "node.p_12",
+   "next": "p_13"
+  },
+  {
+   "id": "p_13",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "player",
+   "text_key": "node.p_13",
+   "next": "p_14"
+  },
+  {
+   "id": "p_14",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.p_14",
+   "next": "p_ch3"
+  },
+  {
+   "id": "p_ch3",
+   "type": "choice",
+   "thread": "th_kiumars",
+   "options": [
+    {
+     "id": "o_p_k_soft",
+     "text_key": "opt.o_p_k_soft",
+     "next": "p_15"
+    },
+    {
+     "id": "o_p_k_hard",
+     "text_key": "opt.o_p_k_hard",
+     "next": "p_15"
+    }
+   ]
+  },
+  {
+   "id": "p_15",
+   "type": "call",
+   "from": "kiumars",
+   "transcript_key": "node.p_15",
+   "next": "p_16"
+  },
+  {
+   "id": "p_16",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.p_16",
+   "asset": "img_receipt",
+   "effects": [
+    {
+     "add_evidence": "ev_kiumars_receipt"
+    }
+   ],
+   "next": "p_17"
+  },
+  {
+   "id": "p_17",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_17",
+   "next": "p_ch4"
+  },
+  {
+   "id": "p_ch4",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_p_tell",
+     "text_key": "opt.o_p_tell",
+     "next": "p_18"
+    },
+    {
+     "id": "o_p_careful",
+     "text_key": "opt.o_p_careful",
+     "next": "p_18"
+    }
+   ]
+  },
+  {
+   "id": "p_18",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_18",
+   "next": "p_19"
+  },
+  {
+   "id": "p_19",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.p_19",
+   "effects": [
+    {
+     "enter_chapter": "ch_turn"
+    }
+   ],
+   "next": "r_01"
+  },
+  {
+   "id": "r_01",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "player",
+   "text_key": "node.r_01",
+   "next": "r_ch1"
+  },
+  {
+   "id": "r_ch1",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_r_voice",
+     "text_key": "opt.o_r_voice",
+     "next": "r_02"
+    },
+    {
+     "id": "o_r_all",
+     "text_key": "opt.o_r_all",
+     "next": "r_02"
+    }
+   ]
+  },
+  {
+   "id": "r_02",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_02",
+   "next": "r_alibi"
+  },
+  {
+   "id": "r_alibi",
+   "type": "puzzle",
+   "puzzle": "pz_alibi",
+   "next": "r_03"
+  },
+  {
+   "id": "r_03",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_03",
+   "effects": [
+    {
+     "reveal_timeline": "tl_voice"
+    },
+    {
+     "reveal_timeline": "tl_power"
+    }
+   ],
+   "next": "r_04"
+  },
+  {
+   "id": "r_04",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_04",
+   "next": "r_ch2"
+  },
+  {
+   "id": "r_ch2",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_r_maybe",
+     "text_key": "opt.o_r_maybe",
+     "next": "r_05"
+    },
+    {
+     "id": "o_r_who",
+     "text_key": "opt.o_r_who",
+     "next": "r_05"
+    }
+   ]
+  },
+  {
+   "id": "r_05",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_05",
+   "next": "r_06"
+  },
+  {
+   "id": "r_06",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_06",
+   "next": "r_07"
+  },
+  {
+   "id": "r_07",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_07",
+   "next": "r_ch3"
+  },
+  {
+   "id": "r_ch3",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_r_back",
+     "text_key": "opt.o_r_back",
+     "next": "r_08"
+    },
+    {
+     "id": "o_r_photos",
+     "text_key": "opt.o_r_photos",
+     "next": "r_08"
+    }
+   ]
+  },
+  {
+   "id": "r_08",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_08",
+   "next": "r_09"
+  },
+  {
+   "id": "r_09",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_09",
+   "asset": "img_photo_before",
+   "effects": [
+    {
+     "add_evidence": "ev_photo_before"
+    }
+   ],
+   "next": "r_10"
+  },
+  {
+   "id": "r_10",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_10",
+   "asset": "img_photo_after",
+   "effects": [
+    {
+     "add_evidence": "ev_photo_after"
+    }
+   ],
+   "next": "r_11"
+  },
+  {
+   "id": "r_11",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_11",
+   "next": "r_compare"
+  },
+  {
+   "id": "r_compare",
+   "type": "puzzle",
+   "puzzle": "pz_compare",
+   "next": "r_12"
+  },
+  {
+   "id": "r_12",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "player",
+   "text_key": "node.r_12",
+   "next": "r_13"
+  },
+  {
+   "id": "r_13",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_13",
+   "next": "r_14"
+  },
+  {
+   "id": "r_14",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_14",
+   "next": "r_15"
+  },
+  {
+   "id": "r_15",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_15",
+   "asset": "img_courier_slip",
+   "effects": [
+    {
+     "add_evidence": "ev_courier_slip"
+    }
+   ],
+   "next": "r_16"
+  },
+  {
+   "id": "r_16",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_16",
+   "next": "r_17"
+  },
+  {
+   "id": "r_17",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_17",
+   "effects": [
+    {
+     "enter_chapter": "ch_resolution"
+    },
+    {
+     "unlock_thread": "th_laleh"
+    }
+   ],
+   "next": "r_18"
+  },
+  {
+   "id": "r_18",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.r_18",
+   "next": "a_ch1"
+  },
+  {
+   "id": "a_ch1",
+   "type": "choice",
+   "thread": "th_laleh",
+   "options": [
+    {
+     "id": "o_a_kind",
+     "text_key": "opt.o_a_kind",
+     "next": "a_01a",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": 1
+      }
+     ]
+    },
+    {
+     "id": "o_a_hard",
+     "text_key": "opt.o_a_hard",
+     "next": "a_01b",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": -1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a_01a",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_01a",
+   "next": "a_02"
+  },
+  {
+   "id": "a_01b",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_01b",
+   "next": "a_02"
+  },
+  {
+   "id": "a_02",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "player",
+   "text_key": "node.a_02",
+   "next": "a_03"
+  },
+  {
+   "id": "a_03",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_03",
+   "next": "a_ch2"
+  },
+  {
+   "id": "a_ch2",
+   "type": "choice",
+   "thread": "th_laleh",
+   "options": [
+    {
+     "id": "o_a_work",
+     "text_key": "opt.o_a_work",
+     "next": "a_04a",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": 1
+      }
+     ]
+    },
+    {
+     "id": "o_a_thief",
+     "text_key": "opt.o_a_thief",
+     "next": "a_04b",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": -1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a_04a",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_04a",
+   "next": "a_05"
+  },
+  {
+   "id": "a_04b",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_04b",
+   "next": "a_05"
+  },
+  {
+   "id": "a_05",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_05",
+   "next": "a_06"
+  },
+  {
+   "id": "a_06",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_06",
+   "next": "a_ch3"
+  },
+  {
+   "id": "a_ch3",
+   "type": "choice",
+   "thread": "th_laleh",
+   "options": [
+    {
+     "id": "o_a_listen",
+     "text_key": "opt.o_a_listen",
+     "next": "a_07",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": 1
+      }
+     ]
+    },
+    {
+     "id": "o_a_dry",
+     "text_key": "opt.o_a_dry",
+     "next": "a_07",
+     "effects": [
+      {
+       "add_to_flag": "trust_laleh",
+       "by": -1
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "a_07",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_07",
+   "next": "a_trust"
+  },
+  {
+   "id": "a_trust",
+   "type": "branch",
+   "cases": [
+    {
+     "when": {
+      "flag": "trust_laleh",
+      "op": "gte",
+      "value": 1
+     },
+     "next": "a_note1"
+    }
+   ],
+   "else": "a_closed"
+  },
+  {
+   "id": "a_note1",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_note1",
+   "asset": "img_backing_note",
+   "effects": [
+    {
+     "add_evidence": "ev_backing_note"
+    }
+   ],
+   "next": "a_note2"
+  },
+  {
+   "id": "a_note2",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_note2",
+   "next": "a_note3"
+  },
+  {
+   "id": "a_note3",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_note3",
+   "next": "g_01"
+  },
+  {
+   "id": "a_closed",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.a_closed",
+   "next": "g_01"
+  },
+  {
+   "id": "g_01",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.g_01",
+   "next": "g_02"
+  },
+  {
+   "id": "g_02",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.g_02",
+   "next": "g_acc"
+  },
+  {
+   "id": "g_acc",
+   "type": "puzzle",
+   "puzzle": "pz_accusation"
+  },
+  {
+   "id": "e_t1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_t1",
+   "next": "e_t2"
+  },
+  {
+   "id": "e_t2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_t2",
+   "next": "e_tbr"
+  },
+  {
+   "id": "e_tbr",
+   "type": "branch",
+   "cases": [
+    {
+     "when": {
+      "has_evidence": "ev_backing_note"
+     },
+     "next": "e_tn1"
+    }
+   ],
+   "else": "e_tp1"
+  },
+  {
+   "id": "e_tn1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_tn1",
+   "next": "e_tn2"
+  },
+  {
+   "id": "e_tn2",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_tn2",
+   "next": "e_tend"
+  },
+  {
+   "id": "e_tp1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_tp1",
+   "next": "e_tend"
+  },
+  {
+   "id": "e_tend",
+   "type": "ending",
+   "ending": "end_truth"
+  },
+  {
+   "id": "e_p1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_p1",
+   "next": "e_p2"
+  },
+  {
+   "id": "e_p2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_p2",
+   "next": "e_p3"
+  },
+  {
+   "id": "e_p3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_p3",
+   "next": "e_pend"
+  },
+  {
+   "id": "e_pend",
+   "type": "ending",
+   "ending": "end_partial"
+  },
+  {
+   "id": "e_w1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_w1",
+   "next": "e_w2"
+  },
+  {
+   "id": "e_w2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_w2",
+   "next": "e_w3"
+  },
+  {
+   "id": "e_w3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.e_w3",
+   "next": "e_w4"
+  },
+  {
+   "id": "e_w4",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_w4",
+   "next": "e_wend"
+  },
+  {
+   "id": "e_wend",
+   "type": "ending",
+   "ending": "end_wrong"
+  }
+ ],
+ "puzzles": [
+  {
+   "id": "pz_lock_code",
+   "type": "code",
+   "prompt_key": "pz.pz_lock_code.prompt",
+   "hints": [
+    "pz.pz_lock_code.hint1",
+    "pz.pz_lock_code.hint2",
+    "pz.pz_lock_code.hint3"
+   ],
+   "solutions": [
+    "1297"
+   ],
+   "normalize_digits": true
+  },
+  {
+   "id": "pz_timeline",
+   "type": "order",
+   "prompt_key": "pz.pz_timeline.prompt",
+   "hints": [
+    "pz.pz_timeline.hint1",
+    "pz.pz_timeline.hint2",
+    "pz.pz_timeline.hint3"
+   ],
+   "items": [
+    {
+     "id": "it_case",
+     "label_key": "pz.tline.it_case"
+    },
+    {
+     "id": "it_sina_back",
+     "label_key": "pz.tline.it_sina_back"
+    },
+    {
+     "id": "it_outage",
+     "label_key": "pz.tline.it_outage"
+    },
+    {
+     "id": "it_lock",
+     "label_key": "pz.tline.it_lock"
+    },
+    {
+     "id": "it_sina_out",
+     "label_key": "pz.tline.it_sina_out"
+    }
+   ],
+   "solution": [
+    "it_outage",
+    "it_sina_out",
+    "it_lock",
+    "it_case",
+    "it_sina_back"
+   ]
+  },
+  {
+   "id": "pz_alibi",
+   "type": "contradiction",
+   "prompt_key": "pz.pz_alibi.prompt",
+   "hints": [
+    "pz.pz_alibi.hint1",
+    "pz.pz_alibi.hint2",
+    "pz.pz_alibi.hint3"
+   ],
+   "statement_key": "pz.pz_alibi.statement",
+   "character": "laleh",
+   "candidates": [
+    "ev_empty_frame",
+    "ev_lock_log",
+    "ev_outage_notice",
+    "ev_camera_still"
+   ],
+   "solution": "ev_outage_notice"
+  },
+  {
+   "id": "pz_compare",
+   "type": "image_compare",
+   "prompt_key": "pz.pz_compare.prompt",
+   "hints": [
+    "pz.pz_compare.hint1",
+    "pz.pz_compare.hint2",
+    "pz.pz_compare.hint3"
+   ],
+   "evidence": [
+    "ev_photo_before",
+    "ev_photo_after"
+   ],
+   "regions": [
+    {
+     "id": "rg_stain",
+     "label_key": "pz.compare.rg_stain"
+    },
+    {
+     "id": "rg_tear",
+     "label_key": "pz.compare.rg_tear"
+    },
+    {
+     "id": "rg_gold",
+     "label_key": "pz.compare.rg_gold"
+    },
+    {
+     "id": "rg_border",
+     "label_key": "pz.compare.rg_border"
+    },
+    {
+     "id": "rg_sign",
+     "label_key": "pz.compare.rg_sign"
+    }
+   ],
+   "solution": "rg_border"
+  },
+  {
+   "id": "pz_accusation",
+   "type": "accusation",
+   "prompt_key": "pz.pz_accusation.prompt",
+   "hints": [
+    "pz.pz_accusation.hint1",
+    "pz.pz_accusation.hint2",
+    "pz.pz_accusation.hint3"
+   ],
+   "fields": [
+    {
+     "id": "f_who",
+     "prompt_key": "acc.f_who",
+     "options": [
+      {
+       "id": "acc_kiumars",
+       "label_key": "pz.acc.acc_kiumars"
+      },
+      {
+       "id": "acc_laleh",
+       "label_key": "pz.acc.acc_laleh"
+      },
+      {
+       "id": "acc_sina",
+       "label_key": "pz.acc.acc_sina"
+      }
+     ],
+     "solution": "acc_laleh"
+    },
+    {
+     "id": "f_what",
+     "prompt_key": "acc.f_what",
+     "options": [
+      {
+       "id": "acc_original",
+       "label_key": "pz.acc.acc_original"
+      },
+      {
+       "id": "acc_copy",
+       "label_key": "pz.acc.acc_copy"
+      }
+     ],
+     "solution": "acc_copy"
+    },
+    {
+     "id": "f_proof",
+     "prompt_key": "acc.f_proof",
+     "options": [
+      {
+       "id": "acc_camera",
+       "label_key": "pz.acc.acc_camera"
+      },
+      {
+       "id": "acc_frame",
+       "label_key": "pz.acc.acc_frame"
+      },
+      {
+       "id": "acc_after",
+       "label_key": "pz.acc.acc_after"
+      },
+      {
+       "id": "acc_voice",
+       "label_key": "pz.acc.acc_voice"
+      }
+     ],
+     "solution": "acc_after"
+    }
+   ],
+   "outcomes": [
+    {
+     "requires_correct": [
+      "f_who",
+      "f_what",
+      "f_proof"
+     ],
+     "next": "e_t1"
+    },
+    {
+     "requires_correct": [
+      "f_who"
+     ],
+     "next": "e_p1"
+    },
+    {
+     "requires_correct": [],
+     "next": "e_w1"
+    }
+   ]
+  }
+ ],
+ "endings": [
+  {
+   "id": "end_truth",
+   "kind": "full",
+   "title_key": "end.end_truth.title",
+   "text_key": "end.end_truth.text"
+  },
+  {
+   "id": "end_partial",
+   "kind": "partial",
+   "title_key": "end.end_partial.title",
+   "text_key": "end.end_partial.text"
+  },
+  {
+   "id": "end_wrong",
+   "kind": "wrong",
+   "title_key": "end.end_wrong.title",
+   "text_key": "end.end_wrong.text"
+  }
+ ]
+}

@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""Draft scenario package validator (Phase 0). See schema/scenario.schema.json.
+
+Usage: validate.py scenarios/<case> [--engine 0.1.0] [--release] [--json]
+Exit codes: 0 clean (warnings allowed), 1 errors, 2 usage or IO problem.
+
+Play semantics assumed by the exploration (the schema does not define them):
+entering a node marks it visited and applies its effects (on every entry);
+conditions are evaluated after that; solving a puzzle marks it solved, applies
+on_solve (also for every accusation outcome) and moves on.
+"""
+import argparse
+import itertools
+import json
+import re
+import sys
+from collections import Counter, deque
+from pathlib import Path, PurePosixPath
+
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import best_match
+
+SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / "scenario.schema.json"
+DEFAULT_CAP = 200_000
+ROUTE_BUDGET = 200_000
+COLLECTIONS = ("characters", "assets", "flags", "evidence", "timeline",
+               "chapters", "threads", "nodes", "puzzles", "endings")
+EFFECT_REFS = {"set_flag": "flags", "add_to_flag": "flags", "add_evidence": "evidence",
+               "reveal_timeline": "timeline", "unlock_thread": "threads",
+               "enter_chapter": "chapters"}
+CONDITION_REFS = {"flag": "flags", "has_evidence": "evidence",
+                  "puzzle_solved": "puzzles", "visited": "nodes"}
+DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "0123456789" * 2)
+
+
+class IOProblem(Exception):
+    pass
+
+
+class Report:
+    def __init__(self):
+        self.findings = []
+        self._seen = set()
+
+    def add(self, code, location, message, severity="error"):
+        if (code, location, message) not in self._seen:
+            self._seen.add((code, location, message))
+            self.findings.append({"code": code, "severity": severity,
+                                  "location": location, "message": message})
+
+    def warn(self, code, location, message):
+        self.add(code, location, message, "warning")
+
+    @property
+    def failed(self):
+        return any(f["severity"] == "error" for f in self.findings)
+
+
+def load_json(path, name, report):
+    def pairs(items):
+        for key, n in Counter(k for k, _ in items).items():
+            if n > 1:
+                report.add("DUPLICATE_KEY", name, f"object key '{key}' appears {n} times")
+        return dict(items)
+
+    try:
+        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=pairs)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise IOProblem(f"cannot read {path}: {exc}") from exc
+
+
+# ---------------------------------------------------------------- walking
+
+def walk(value, path=""):
+    """Yield (path, key, value) for every object member, at any depth."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            child_path = f"{path}.{key}" if path else key
+            yield child_path, key, child
+            yield from walk(child, child_path)
+    elif isinstance(value, list):
+        for i, child in enumerate(value):
+            label = child.get("id", i) if isinstance(child, dict) else i
+            yield from walk(child, f"{path}[{label}]")
+
+
+def conditions(cond, path):
+    """Yield (path, leaf) for every leaf of a condition tree."""
+    if "all" in cond or "any" in cond:
+        op = "all" if "all" in cond else "any"
+        for i, child in enumerate(cond[op]):
+            yield from conditions(child, f"{path}.{op}[{i}]")
+    elif "not" in cond:
+        yield from conditions(cond["not"], f"{path}.not")
+    else:
+        yield path, cond
+
+
+def all_conditions(case):
+    for path, key, value in walk(case):
+        if key == "when":
+            yield from conditions(value, path)
+
+
+def all_effects(case):
+    for path, key, value in walk(case):
+        if key in ("effects", "on_solve"):
+            for i, effect in enumerate(value):
+                yield f"{path}[{i}]", effect
+
+
+def edges(node, puzzles):
+    """Static successors of a node, with where each one is declared."""
+    where = f"nodes[{node['id']}]"
+    if node["type"] == "choice":
+        return [(o["next"], f"{where}.options[{o['id']}].next") for o in node["options"]]
+    if node["type"] == "branch":
+        out = [(c["next"], f"{where}.cases[{i}].next") for i, c in enumerate(node["cases"])]
+        return out + [(node["else"], f"{where}.else")]
+    out = [(node["next"], f"{where}.next")] if "next" in node else []
+    if node["type"] == "puzzle":
+        puzzle = puzzles.get(node["puzzle"], {})
+        out += [(o["next"], f"puzzles[{node['puzzle']}].outcomes[{i}].next")
+                for i, o in enumerate(puzzle.get("outcomes", []))]
+    return out
+
+
+# ---------------------------------------------------------------- static checks
+
+def check_schema(case, report):
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema)
+    for error in validator.iter_errors(case):
+        errors = [error]
+        # For nodes and puzzles, report against the variant named by "type".
+        if error.validator == "oneOf" and isinstance(error.instance, dict):
+            kind = error.instance.get("type")
+            for branch in error.validator_value:
+                if branch.get("properties", {}).get("type", {}).get("const") == kind:
+                    sub = validator.evolve(schema={**branch, "$defs": schema["$defs"]})
+                    errors = list(sub.iter_errors(error.instance)) or errors
+        for e in errors:
+            path = list(error.absolute_path) if e is not error else []
+            e = best_match([e])
+            path += e.absolute_path
+            location = "/".join(map(str, path)) or "(root)"
+            report.add("SCHEMA", f"case.json:{location}", e.message[:300])
+
+
+def check_duplicate_ids(case, report):
+    def unique(items, where):
+        for ident, n in Counter(items).items():
+            if n > 1:
+                report.add("DUPLICATE_ID", where, f"id '{ident}' is used {n} times")
+
+    for name in COLLECTIONS:
+        unique([x["id"] for x in case[name]], name)
+    for node in case["nodes"]:
+        unique([o["id"] for o in node.get("options", [])], f"nodes[{node['id']}].options")
+    for puzzle in case["puzzles"]:
+        where = f"puzzles[{puzzle['id']}]"
+        for name in ("regions", "items", "fields"):
+            unique([x["id"] for x in puzzle.get(name, [])], f"{where}.{name}")
+        unique(puzzle.get("candidates", []), f"{where}.candidates")
+        for field in puzzle.get("fields", []):
+            unique([o["id"] for o in field["options"]], f"{where}.fields[{field['id']}].options")
+
+
+def check_references(case, report):
+    ids = {name: {x["id"] for x in case[name]} for name in COLLECTIONS}
+
+    def ref(target, collection, where):
+        if target not in ids[collection]:
+            report.add("BROKEN_REF", where, f"'{target}' is not an id in {collection}")
+
+    ref(case["case"]["start_chapter"], "chapters", "case.start_chapter")
+    ref(case["case"]["start_node"], "nodes", "case.start_node")
+    for c in case["characters"]:
+        if "avatar" in c:
+            ref(c["avatar"], "assets", f"characters[{c['id']}].avatar")
+    for e in case["evidence"]:
+        if "asset" in e:
+            ref(e["asset"], "assets", f"evidence[{e['id']}].asset")
+    for t in case["threads"]:
+        for c in t["characters"]:
+            ref(c, "characters", f"threads[{t['id']}].characters")
+    puzzles = {p["id"]: p for p in case["puzzles"]}
+    for node in case["nodes"]:
+        where = f"nodes[{node['id']}]"
+        for field, collection in (("thread", "threads"), ("from", "characters"),
+                                  ("asset", "assets"), ("puzzle", "puzzles"),
+                                  ("ending", "endings")):
+            if field in node:
+                ref(node[field], collection, f"{where}.{field}")
+        for target, location in edges(node, puzzles):
+            ref(target, "nodes", location)
+    for p in case["puzzles"]:
+        where = f"puzzles[{p['id']}]"
+        # Outcomes of a puzzle no node uses are not covered by the edge loop.
+        for i, outcome in enumerate(p.get("outcomes", [])):
+            ref(outcome["next"], "nodes", f"{where}.outcomes[{i}].next")
+        for e in p.get("evidence", []) + p.get("candidates", []):
+            ref(e, "evidence", where)
+        if "character" in p:
+            ref(p["character"], "characters", f"{where}.character")
+    for where, leaf in all_conditions(case):
+        for key, collection in CONDITION_REFS.items():
+            if key in leaf:
+                ref(leaf[key], collection, where)
+    for where, effect in all_effects(case):
+        for key, collection in EFFECT_REFS.items():
+            if key in effect:
+                ref(effect[key], collection, where)
+
+
+def check_texts(case, locales, report):
+    used = {}
+    for path, key, value in walk(case):
+        if key.endswith("_key"):
+            used.setdefault(value, path)
+        elif key == "hints":
+            for i, hint in enumerate(value):
+                used.setdefault(hint, f"{path}[{i}]")
+    if case["case"]["default_locale"] not in case["case"]["locales"]:
+        report.add("DEFAULT_LOCALE", "case.default_locale", "not listed in case.locales")
+    for locale, table in locales.items():
+        name = f"locales/{locale}.json"
+        if not isinstance(table, dict) or not all(isinstance(v, str) for v in table.values()):
+            report.add("LOCALE_FORMAT", name, "must be a flat object of key to string")
+            continue
+        for key in sorted(used.keys() - table.keys()):
+            report.add("TEXT_MISSING", f"{name} ({used[key]})", f"missing text key '{key}'")
+        for key in sorted(table.keys() - used.keys()):
+            report.warn("TEXT_UNUSED", name, f"key '{key}' is never used")
+        for key, text in table.items():
+            if not text.strip():
+                report.add("TEXT_EMPTY", name, f"key '{key}' is empty")
+
+
+def check_assets(case, root, release, report):
+    root = root.resolve()
+    for asset in case["assets"]:
+        where, raw = f"assets[{asset['id']}].path", asset["path"]
+        parts = PurePosixPath(raw).parts
+        if raw.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", raw):
+            report.add("ASSET_PATH", where, f"'{raw}' is absolute")
+            continue
+        if not parts or ".." in parts or "\\" in raw or "\0" in raw \
+                or not (root / raw).resolve().is_relative_to(root):
+            report.add("ASSET_PATH", where, f"'{raw}' is empty, unsafe or leaves the package")
+            continue
+        if asset["status"] == "planned":
+            add = report.add if release else report.warn
+            add("ASSET_PLANNED", where, f"'{raw}' is still planned")
+        elif not (root / raw).is_file():
+            report.add("ASSET_MISSING", where, f"'{raw}' is final but the file does not exist")
+
+
+def check_puzzles(case, report):
+    puzzles = {p["id"]: p for p in case["puzzles"]}
+    for p in case["puzzles"]:
+        where, kind = f"puzzles[{p['id']}]", p["type"]
+        if kind in ("image_compare", "contradiction"):
+            pool = ([r["id"] for r in p["regions"]] if kind == "image_compare"
+                    else p["candidates"])
+            if p["solution"] not in pool:
+                report.add("SOLUTION_UNKNOWN", where, f"solution '{p['solution']}' is not offered")
+        elif kind == "order":
+            if Counter(p["solution"]) != Counter(i["id"] for i in p["items"]):
+                report.add("ORDER_NOT_PERMUTATION", where, "solution must list every item once")
+        elif kind == "code":
+            seen = set()
+            for raw in p["solutions"]:
+                value = raw.strip()
+                if p.get("normalize_digits", True):
+                    value = value.translate(DIGITS)
+                if not value:
+                    report.add("CODE_EMPTY", where, "a code solution is empty")
+                elif value in seen:
+                    report.add("CODE_DUPLICATE", where, f"solution '{raw}' is a duplicate")
+                seen.add(value)
+        else:
+            names = {f["id"] for f in p["fields"]}
+            for f in p["fields"]:
+                if f["solution"] not in {o["id"] for o in f["options"]}:
+                    report.add("SOLUTION_UNKNOWN", f"{where}.fields[{f['id']}]",
+                               f"solution '{f['solution']}' is not an option")
+            earlier = []
+            for i, outcome in enumerate(p["outcomes"]):
+                need = set(outcome["requires_correct"])
+                for name in sorted(need - names):
+                    report.add("OUTCOME_UNKNOWN_FIELD", f"{where}.outcomes[{i}]",
+                               f"'{name}' is not a field")
+                shadow = next((j for j, s in enumerate(earlier) if s <= need), None)
+                if shadow is not None:
+                    report.add("OUTCOME_SHADOWED", f"{where}.outcomes[{i}]",
+                               f"never chosen: outcome {shadow} matches first")
+                earlier.append(need)
+            if p["outcomes"][-1]["requires_correct"]:
+                report.add("OUTCOME_NO_FALLBACK", f"{where}.outcomes",
+                           "last outcome must have an empty requires_correct")
+    for node in case["nodes"]:
+        if node["type"] != "puzzle" or node["puzzle"] not in puzzles:
+            continue
+        accusation = puzzles[node["puzzle"]]["type"] == "accusation"
+        if accusation and "next" in node:
+            report.add("ACCUSATION_HAS_NEXT", f"nodes[{node['id']}]",
+                       "accusation nodes route through outcomes and take no 'next'")
+        elif not accusation and "next" not in node:
+            report.add("PUZZLE_NO_NEXT", f"nodes[{node['id']}]", "puzzle node needs 'next'")
+
+
+def check_flag_types(case, report):
+    types = {f["id"]: type(f["initial"]) for f in case["flags"]}
+
+    def mismatch(where, flag, what):
+        report.add("FLAG_TYPE", where,
+                   f"flag '{flag}' is {types[flag].__name__}; {what}")
+
+    for where, e in all_effects(case):
+        flag = e.get("set_flag")
+        if flag in types and type(e["value"]) is not types[flag]:
+            mismatch(where, flag, f"set_flag uses {e['value']!r}")
+        flag = e.get("add_to_flag")
+        if flag in types and (types[flag] is not int or type(e["by"]) is not int):
+            mismatch(where, flag, "add_to_flag needs an integer flag and step")
+    for where, c in all_conditions(case):
+        flag = c.get("flag")
+        if flag in types and (type(c["value"]) is not types[flag]
+                              or (c["op"] != "eq" and types[flag] is not int)):
+            mismatch(where, flag, f"compared with {c['op']} {c['value']!r}")
+
+
+def parse_version(text):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", text):
+        raise IOProblem(f"invalid version '{text}'")
+    return tuple(map(int, text.split(".")))
+
+
+def check_engine(case, engine, report):
+    low = parse_version(case["case"]["engine"]["min"])
+    high = parse_version(case["case"]["engine"]["max_exclusive"])
+    if low >= high:
+        report.add("ENGINE_RANGE", "case.engine", "min must be lower than max_exclusive")
+    elif not low <= parse_version(engine) < high:
+        report.add("ENGINE_UNSUPPORTED", "case.engine", f"engine {engine} is outside the range")
+
+
+def check_graph(case, report):
+    puzzles = {p["id"]: p for p in case["puzzles"]}
+    graph = {n["id"]: [t for t, _ in edges(n, puzzles)] for n in case["nodes"]}
+    reverse = {n: [] for n in graph}
+    for source, targets in graph.items():
+        for target in targets:
+            reverse[target].append(source)
+    reachable = closure([case["case"]["start_node"]], graph)
+    finishing = closure([n["id"] for n in case["nodes"] if n["type"] == "ending"], reverse)
+    for node in graph:
+        if node not in reachable:
+            report.add("NODE_UNREACHABLE", f"nodes[{node}]", "no path from start_node")
+        if node not in finishing:
+            report.add("NODE_NO_ENDING", f"nodes[{node}]", "no path to any ending")
+    return graph
+
+
+def closure(starts, graph):
+    seen, stack = set(starts), list(starts)
+    while stack:
+        for target in graph[stack.pop()]:
+            if target not in seen:
+                seen.add(target)
+                stack.append(target)
+    return seen
+
+
+# ---------------------------------------------------------------- exploration
+
+def explore(case, cap, report):
+    """Breadth-first search over play states. Returns summary facts."""
+    nodes = {n["id"]: n for n in case["nodes"]}
+    puzzles = {p["id"]: p for p in case["puzzles"]}
+    leaves = [c for _, c in all_conditions(case)]
+    # Only state that a condition or a puzzle can observe is tracked.
+    seen_flags = sorted({c["flag"] for c in leaves if "flag" in c})
+    needs = {p["id"]: p.get("evidence", []) if p["type"] == "image_compare"
+             else [p["solution"]] if p["type"] == "contradiction" else []
+             for p in case["puzzles"]}
+    observed = {
+        "evidence": {c["has_evidence"] for c in leaves if "has_evidence" in c}
+        | {e for items in needs.values() for e in items},
+        "visited": {c["visited"] for c in leaves if "visited" in c},
+        "solved": {c["puzzle_solved"] for c in leaves if "puzzle_solved" in c},
+    }
+    # A counter that only grows behaves the same everywhere above the largest
+    # value it is compared with, so clamp it there to keep loops finite.
+    shrinking = {e["add_to_flag"] for _, e in all_effects(case)
+                 if "add_to_flag" in e and e["by"] < 0}
+    ceiling = {}
+    for c in leaves:
+        if "flag" in c and type(c["value"]) is int and c["flag"] not in shrinking:
+            ceiling[c["flag"]] = max(c["value"] + 1, ceiling.get(c["flag"], c["value"] + 1))
+    initial = {f["id"]: f["initial"] for f in case["flags"]}
+
+    def clamp(flag, value):
+        return min(value, ceiling[flag]) if flag in ceiling else value
+
+    def apply(effects, flags, evidence):
+        for e in effects:
+            if "add_evidence" in e:
+                if e["add_evidence"] in observed["evidence"]:
+                    evidence = evidence | {e["add_evidence"]}
+                continue
+            flag = e.get("set_flag", e.get("add_to_flag"))
+            if flag in seen_flags:
+                i = seen_flags.index(flag)
+                value = e["value"] if "set_flag" in e else flags[i] + e["by"]
+                flags = flags[:i] + (clamp(flag, value),) + flags[i + 1:]
+        return flags, evidence
+
+    def holds(c, state):
+        _, flags, evidence, visited, solved, _ = state
+        if "all" in c:
+            return all(holds(x, state) for x in c["all"])
+        if "any" in c:
+            return any(holds(x, state) for x in c["any"])
+        if "not" in c:
+            return not holds(c["not"], state)
+        if "has_evidence" in c:
+            return c["has_evidence"] in evidence
+        if "visited" in c:
+            return c["visited"] in visited
+        if "puzzle_solved" in c:
+            return c["puzzle_solved"] in solved
+        value = flags[seen_flags.index(c["flag"])]
+        target = c["value"]
+        return {"eq": value == target, "gte": value >= target,
+                "lte": value <= target}[c["op"]]
+
+    def enter(node_id, flags, evidence, visited, solved, used):
+        flags, evidence = apply(nodes[node_id].get("effects", []), flags, evidence)
+        if node_id in observed["visited"]:
+            visited = visited | {node_id}
+        return (node_id, flags, evidence, visited, solved, used)
+
+    def outcomes_of(puzzle):
+        """Indexes of outcomes that some combination of answers can produce."""
+        results = [[ok for ok, possible in (
+            (True, any(o["id"] == f["solution"] for o in f["options"])),
+            (False, any(o["id"] != f["solution"] for o in f["options"]))) if possible]
+            for f in puzzle["fields"]]
+        found = set()
+        for combo in itertools.product(*results):
+            right = {f["id"] for f, ok in zip(puzzle["fields"], combo) if ok}
+            found.add(next((i for i, o in enumerate(puzzle["outcomes"])
+                            if set(o["requires_correct"]) <= right), None))
+        return sorted(found - {None})
+
+    accusation_routes = {p["id"]: outcomes_of(p) for p in case["puzzles"]
+                         if p["type"] == "accusation"}
+    truth = {}  # condition path -> was it ever true
+
+    def test(cond, path, state):
+        result = holds(cond, state)
+        truth[path] = truth.get(path, False) or result
+        return result
+
+    def successors(state):
+        node_id, flags, evidence, visited, solved, used = state
+        node, where = nodes[node_id], f"nodes[{node_id}]"
+        kind = node["type"]
+        if kind in ("message", "call"):
+            yield enter(node["next"], flags, evidence, visited, solved, used)
+        elif kind == "choice":
+            available = False
+            for option in node["options"]:
+                key = (node_id, option["id"])
+                open_ = "when" not in option or test(
+                    option["when"], f"{where}.options[{option['id']}].when", state)
+                if not open_ or key in used:
+                    continue
+                available = True
+                f, e = apply(option.get("effects", []), flags, evidence)
+                now_used = used | {key} if option.get("once") else used
+                yield enter(option["next"], f, e, visited, solved, now_used)
+            if not available:
+                report.add("DEAD_END", where, "a reachable state has no available option")
+        elif kind == "branch":
+            results = [test(c["when"], f"{where}.cases[{i}].when", state)
+                       for i, c in enumerate(node["cases"])]
+            target = next((c["next"] for c, ok in zip(node["cases"], results) if ok),
+                          node["else"])
+            yield enter(target, flags, evidence, visited, solved, used)
+        elif kind == "puzzle":
+            puzzle = puzzles[node["puzzle"]]
+            for item in needs[puzzle["id"]]:
+                if item not in evidence:
+                    report.add("PUZZLE_EVIDENCE_MISSING", where,
+                               f"puzzle '{puzzle['id']}' can open before "
+                               f"evidence '{item}' is collected")
+            f, e = apply(puzzle.get("on_solve", []), flags, evidence)
+            done = solved | {puzzle["id"]} if puzzle["id"] in observed["solved"] else solved
+            if puzzle["type"] == "accusation":
+                targets = [puzzle["outcomes"][i]["next"]
+                           for i in accusation_routes[puzzle["id"]]]
+            else:
+                targets = [node["next"]]
+            for target in targets:
+                yield enter(target, f, e, visited, done, used)
+
+    empty = frozenset()
+    start = enter(case["case"]["start_node"],
+                  tuple(clamp(f, initial[f]) for f in seen_flags), empty, empty, empty, empty)
+    index, states, depth, parents = {start: 0}, [start], [1], [[]]
+    queue, endings, shortest, complete = deque([0]), set(), None, True
+    finals = []  # states where play stops: endings and dead ends
+    while queue and complete:
+        current = queue.popleft()
+        node = nodes[states[current][0]]
+        if node["type"] == "ending":
+            endings.add(node["ending"])
+            finals.append(current)
+            shortest = shortest or depth[current]
+            continue
+        following = list(successors(states[current]))
+        if not following:
+            finals.append(current)
+        for state in following:
+            number = index.get(state)
+            if number is None:
+                if len(states) >= cap:
+                    complete = False
+                    break
+                number = index[state] = len(states)
+                states.append(state)
+                depth.append(depth[current] + 1)
+                parents.append([])
+                queue.append(number)
+            parents[number].append(current)
+
+    if not complete:
+        report.add("EXPLORATION_INCOMPLETE", "exploration",
+                   f"stopped at the cap of {cap} states; results are not conclusive")
+    else:
+        for path, ever in truth.items():
+            if not ever:
+                report.add("CONDITION_NEVER_TRUE", path, "false in every reachable state")
+        for ending in case["endings"]:
+            if ending["id"] not in endings:
+                report.add("ENDING_NEVER_REACHED", f"endings[{ending['id']}]",
+                           "no play route reaches it")
+        alive, stack = set(finals), list(finals)
+        while stack:
+            for p in parents[stack.pop()]:
+                if p not in alive:
+                    alive.add(p)
+                    stack.append(p)
+        # Dead ends are reported above; this finds loops that trap the player.
+        for node_id in sorted({s[0] for i, s in enumerate(states) if i not in alive}):
+            report.add("SOFTLOCK", f"nodes[{node_id}]",
+                       "a reachable state here can no longer reach any ending")
+    return {"states_explored": len(states), "shortest_playthrough_nodes": shortest,
+            "endings_reached": sorted(endings)}
+
+
+def longest_route(case, graph):
+    """Longest simple path to an ending, ignoring conditions; None if too costly."""
+    finals = {n["id"] for n in case["nodes"] if n["type"] == "ending"}
+    start = case["case"]["start_node"]
+    path, best, steps = {start}, 0, 0
+    stack = [(start, iter(graph[start]))]
+    while stack:
+        node, pending = stack[-1]
+        if node in finals:
+            best = max(best, len(stack))
+        target = next(pending, None)
+        if target is None:
+            stack.pop()
+            path.discard(node)
+        elif target not in path:
+            steps += 1
+            if steps > ROUTE_BUDGET:
+                return None
+            path.add(target)
+            stack.append((target, iter(graph[target])))
+    return best or None
+
+
+# ---------------------------------------------------------------- entry points
+
+def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
+    """Return (Report, summary or None). Raises IOProblem."""
+    package, report = Path(package), Report()
+    parse_version(engine)
+    case = load_json(package / "case.json", "case.json", report)
+    check_schema(case, report)
+    if any(f["code"] == "SCHEMA" for f in report.findings):
+        return report, None
+    locales = {}
+    for name in case["case"]["locales"]:
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise IOProblem(f"invalid locale name '{name}'")
+        locales[name] = load_json(package / "locales" / f"{name}.json",
+                                  f"locales/{name}.json", report)
+
+    check_duplicate_ids(case, report)
+    check_references(case, report)
+    check_texts(case, locales, report)
+    check_assets(case, package, release, report)
+    check_puzzles(case, report)
+    check_flag_types(case, report)
+    check_engine(case, engine, report)
+
+    broken = {"DUPLICATE_ID", "BROKEN_REF", "FLAG_TYPE", "DUPLICATE_KEY",
+              "PUZZLE_NO_NEXT"}
+    if any(f["code"] in broken for f in report.findings):
+        report.warn("ANALYSIS_SKIPPED", "exploration",
+                    "graph and state checks skipped until structural errors are fixed")
+        return report, None
+    graph = check_graph(case, report)
+    facts = explore(case, cap, report)
+    if report.failed:
+        return report, None
+    summary = {"counts": {name: len(case[name]) for name in COLLECTIONS},
+               **facts, "longest_simple_path_nodes": longest_route(case, graph)}
+    return report, summary
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Validate a scenario package.")
+    parser.add_argument("package")
+    parser.add_argument("--engine", default="0.1.0")
+    parser.add_argument("--release", action="store_true")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--max-states", type=int, default=DEFAULT_CAP)
+    args = parser.parse_args(argv)
+    try:
+        report, summary = validate(args.package, args.engine, args.release, args.max_states)
+    except (IOProblem, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps({"ok": not report.failed, "findings": report.findings,
+                          "summary": summary}, ensure_ascii=False, indent=2))
+    else:
+        for f in report.findings:
+            print(f"{f['severity'].upper()} {f['code']} {f['location']}: {f['message']}")
+        errors = sum(f["severity"] == "error" for f in report.findings)
+        print(f"{errors} error(s), {len(report.findings) - errors} warning(s)")
+        for key, value in (summary or {}).items():
+            print(f"{key}: {'not computed' if value is None else value}")
+    return 1 if report.failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

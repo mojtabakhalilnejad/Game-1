@@ -1,0 +1,8 @@
+{"v":3,"createdOnFiles":{"v":1,"at":"2026-12-29T12:00:00Z"},"title":"آخرین بازدید — نمونه‌ی اولیه","launch":{"view":"focused","file":"Main.dc.html"},"pages":[],
+"boards":{
+"Main.dc.html":{"x":0,"y":0,"w":390,"h":844,"title":"۱ · خانه","is_interactive":true},
+"Chat.dc.html":{"x":470,"y":0,"w":390,"h":844,"title":"۲ · گفت‌وگو","is_interactive":true},
+"Evidence.dc.html":{"x":940,"y":0,"w":390,"h":844,"title":"۳ · مدارک","is_interactive":true},
+"Board.dc.html":{"x":1410,"y":0,"w":390,"h":844,"title":"۴ · دفترچه","is_interactive":true},
+"Puzzle.dc.html":{"x":1880,"y":0,"w":390,"h":844,"title":"۵ · تناقض","is_interactive":true}},
+"order":["Main.dc.html","Chat.dc.html","Evidence.dc.html","Board.dc.html","Puzzle.dc.html"],"notes":{},"designSystems":[]}

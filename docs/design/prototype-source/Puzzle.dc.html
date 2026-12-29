@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>تناقض</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Vazirmatn:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#F2B65C;text-decoration:none}a:hover{color:#FFD08A}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0;text-align:right}
+a:focus-visible,button:focus-visible{outline:2px solid #7FD0C4;outline-offset:2px}
+.t{font-family:Lalezar,Vazirmatn,sans-serif;font-weight:400}
+.in{animation:in .35s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.in{animation:none}*{transition:none!important}}
+</style>
+</helmet>
+<div lang="fa" dir="rtl" style="width:390px;height:844px;overflow:hidden;position:relative;display:flex;flex-direction:column;background:radial-gradient(120% 55% at 92% -6%, rgba(242,182,92,.20), rgba(242,182,92,.05) 45%, rgba(11,23,28,0) 70%), #0B171C;color:#ECE4D0;font-family:Vazirmatn,sans-serif;font-size:15px;line-height:1.8">
+
+<header style="display:flex;align-items:center;gap:8px;padding:10px 10px 0"><a href="Board.dc.html" aria-label="برگشت به دفترچه" style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:22px;color:#ECE4D0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><h1 class="t" style="margin:0;font-size:28px;flex:1;line-height:1.5">تناقض</h1><a href="Main.dc.html" style="min-width:48px;justify-content:center;min-height:44px;display:flex;align-items:center;padding:0 10px;font-size:13px;font-weight:700">خانه</a></header>
+<figure style="margin:6px 20px 0;padding:14px 18px;border-radius:18px;background:#172A31;border:1px solid #2C4750">
+<figcaption style="font-size:12px;color:#7FD0C4">لاله توکلی · خیابان صنوبر · پنج‌شنبه <bdi dir="ltr">۲۲:۰۵</bdi></figcaption>
+<blockquote class="t" style="margin:4px 0 0;font-size:24px;line-height:1.75;color:#F6EBD2">«خونه‌م، دارم قسمت آخر سریال رو از تلویزیون می‌بینم.»</blockquote></figure>
+<p style="margin:10px 20px 6px;font-size:14px">کدوم مدرک با این حرف جور درنمی‌آد؟</p>
+<div style="margin:0 20px;display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="3">
+<button type="button" onClick="{{ c.pick }}" aria-pressed="{{ c.on }}" style="{{ c.style }}"><span style="display:block;font-weight:700;font-size:14px">{{ c.name }}</span><span style="display:block;font-size:12.5px;color:#4E4230">{{ c.text }}</span></button>
+</sc-for></div>
+<div aria-live="polite" style="margin:10px 20px 0;flex:1;min-height:0;overflow-y:auto">
+<sc-if value="{{ hasNudge }}" hint-placeholder-val="{{ false }}"><p class="in" style="margin:0 0 8px;font-size:13.5px;padding:8px 14px;border-radius:12px;border:1px solid #B9896A">{{ nudge }}</p></sc-if>
+<sc-for list="{{ hints }}" as="h" hint-placeholder-count="0"><p class="in" style="margin:0 0 6px;font-size:13.5px;display:flex;gap:8px"><span style="color:#7FD0C4;font-weight:700;flex:none">{{ h.n }}</span><span>{{ h.t }}</span></p></sc-for>
+</div>
+<div style="padding:8px 20px 16px"><button type="button" onClick="{{ hint }}" disabled="{{ noMore }}" style="width:100%;min-height:48px;border-radius:14px;border:1px solid #7FD0C4;color:#7FD0C4;text-align:center;font-weight:700">{{ hintLabel }}</button></div>
+<sc-if value="{{ won }}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="تناقض پیدا شد" style="position:absolute;inset:0;background:rgba(6,13,16,.9);display:flex;flex-direction:column;justify-content:center;padding:24px">
+<div class="in" style="background:#E4D5B2;color:#241C10;border-radius:18px;padding:24px 22px;display:flex;flex-direction:column;gap:12px;text-align:center">
+<svg viewBox="0 0 96 96" width="88" height="88" style="align-self:center" aria-hidden="true"><circle cx="48" cy="48" r="42" fill="none" stroke="#2F4E8C" stroke-width="3"/><circle cx="48" cy="48" r="34" fill="none" stroke="#2F4E8C" stroke-width="1" stroke-dasharray="3 4"/><path d="M30 49l12 12 24-26" fill="none" stroke="#2F4E8C" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<h2 class="t" style="margin:0;font-size:32px;line-height:1.6">تناقض رو پیدا کردی</h2>
+<p style="margin:0">خیابان صنوبر از <bdi dir="ltr">۲۱:۴۰</bdi> تا <bdi dir="ltr">۲۲:۲۰</bdi> برق نداشت. ساعت <bdi dir="ltr">۲۲:۰۵</bdi> تلویزیون خونه‌ی لاله نمی‌تونست روشن باشه.</p>
+<p style="margin:0;font-size:13px;color:#554733">این هنوز ثابت نمی‌کنه برگ رو برده؛ فقط معلومه یه چیزی رو نگفته.</p>
+<a href="Board.dc.html" style="min-height:50px;border-radius:14px;background:#2F4E8C;color:#F6EBD2;font-weight:700;display:flex;align-items:center;justify-content:center">ثبت توی دفترچه</a>
+<button type="button" onClick="{{ again }}" style="min-height:44px;text-align:center;color:#2F4E8C;font-weight:700">دوباره امتحان کنم</button>
+</div></div></sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+state={pick:null,hints:0,won:false};
+renderVals(){const s=this.state;
+const C=[['cam','تصویر دوربین · ۲۱:۵۸','یه نفر با کیف تخت از موزه بیرون می‌ره.','این تصویر صورتی نشون نمی‌ده و نمی‌گه لاله کجا بوده. توی خودِ حرفش دنبال چیزی بگرد که بشه امتحانش کرد.'],
+['sms','اطلاعیه‌ی قطع برق','ناحیه‌ی ۳ · ۲۱:۴۰ تا ۲۲:۲۰ · کوچه‌ی چنار، خیابان صنوبر و اطراف',''],
+['cafe','رسید کافه · ۲۱:۳۵ تا ۲۲:۳۰','سفارش دو نفر، از جیب کیومرث.','این رسید درباره‌ی کیومرثه، نه لاله. دنبال مدرکی باش که به خونه‌ی لاله مربوط بشه.']];
+const cards=C.map(c=>{const on=s.pick===c[0];return {name:c[1],text:c[2],on,pick:()=>this.setState({pick:c[0],won:c[0]==='sms'}),style:'min-height:60px;border-radius:12px;background:#E4D5B2;color:#241C10;padding:7px 14px;line-height:1.75;border:3px solid '+(on?(c[0]==='sms'?'#2F4E8C':'#B5583C'):'transparent')};});
+const H=['به کارهایی که لاله می‌گه داره می‌کنه دقت کن. کدومش به چیزی بیرون از خودش وابسته‌ست؟','تلویزیون برق می‌خواد. اون ساعت کجاهای شهر برق نداشت؟','اطلاعیه‌ی قطع برق رو با نشونی لاله، خیابان صنوبر، مقایسه کن.'];
+const F=['۱','۲','۳'];
+const cur=C.find(c=>c[0]===s.pick);const nudge=cur?cur[3]:'';
+return {cards,won:s.won,hasNudge:!!nudge,nudge,hints:H.slice(0,s.hints).map((t,i)=>({n:F[i],t})),noMore:s.hints>=3,
+hintLabel:s.hints>=3?'همه‌ی راهنمایی‌ها رو دیدی':(s.hints===0?'راهنمایی (رایگان)':'راهنمایی بعدی (رایگان)'),
+hint:()=>this.setState({hints:Math.min(3,this.state.hints+1)}),again:()=>this.setState({won:false,pick:null,hints:0})};}
+}
+</script>
+</body>
+</html>

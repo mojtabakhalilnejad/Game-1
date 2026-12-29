@@ -1,0 +1,21 @@
+# Privacy and risks
+
+## Privacy model
+- The app asks for no access to messages, contacts, files, location, camera, microphone or phone calls. All of these are simulated.
+- Expected Android permissions: internet, and the store's billing permission. Nothing else without a recorded decision.
+- No account. A random install id, resettable in settings, is the only identifier.
+- Analytics events: first launch, onboarding done, case start and end, chapter reached, hint used, offer seen, purchase result, crash. No free text and no device identifiers.
+- Analytics is queued offline, can be switched off, and is off in development. The provider is chosen in Phase 3; it must be reachable from Iran.
+- Purchase tokens go only to the verification function and are never logged.
+
+## Risks
+| Risk | Effect | Response |
+|---|---|---|
+| The repository is public | Free-case solution, story and code can be read or copied | Accepted by the Product Owner. Paid cases go to private storage, never here |
+| Store terms, commission and age-rating duties not confirmed | Could change price, timing or content | The stores' own pages could not be read from the development environment. Confirm from the developer panels before Phase 3 |
+| Bazaar's Flutter package is ageing | Billing work grows | Proof in the first Phase 1 task; own adapter as fallback |
+| Paid content copied from a phone | Lost sales | Signed entitlements and packages; accept that no offline game is copy-proof |
+| Persian reads as machine-written | Players leave | Human readthrough before case 1 is final |
+| Cases take longer to write than expected | Slow revenue | Measure the cost of case 2 before promising five |
+| Title already in use | Rebranding | Store and trademark check before branding is final |
+| Low-end phones | Bad reviews | Measured limits in ADR 0001 |

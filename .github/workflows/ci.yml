@@ -1,0 +1,19 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m venv .venv && .venv/bin/pip install -r tools/validator/requirements.txt
+      - run: .venv/bin/python -m unittest discover -s tools/validator/tests
+      - run: |
+          for case in scenarios/*/; do
+            .venv/bin/python tools/validator/validate.py "$case"
+          done

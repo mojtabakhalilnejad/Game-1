@@ -1,0 +1,1219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mojtabakhalilnejad/game-1/schema/scenario.schema.json",
+  "title": "Scenario package",
+  "description": "DRAFT 0.1.0. One detective case. Data only: the engine never executes code from a package.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "0.1.0"
+    },
+    "case": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "$ref": "#/$defs/semver"
+            },
+            "max_exclusive": {
+              "$ref": "#/$defs/semver"
+            }
+          },
+          "required": [
+            "min",
+            "max_exclusive"
+          ]
+        },
+        "title_key": {
+          "$ref": "#/$defs/textKey"
+        },
+        "summary_key": {
+          "$ref": "#/$defs/textKey"
+        },
+        "theme": {
+          "$ref": "#/$defs/id"
+        },
+        "estimated_minutes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default_locale": {
+          "type": "string"
+        },
+        "locales": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "access": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "free"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "const": "paid"
+                },
+                "product_id": {
+                  "$ref": "#/$defs/id"
+                }
+              },
+              "required": [
+                "type",
+                "product_id"
+              ]
+            }
+          ]
+        },
+        "start_chapter": {
+          "$ref": "#/$defs/id"
+        },
+        "start_node": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "engine",
+        "title_key",
+        "summary_key",
+        "theme",
+        "estimated_minutes",
+        "default_locale",
+        "locales",
+        "access",
+        "start_chapter",
+        "start_node"
+      ]
+    },
+    "characters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "name_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "role_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "bio_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "avatar": {
+            "$ref": "#/$defs/id"
+          },
+          "is_player": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name_key",
+          "role_key"
+        ]
+      },
+      "minItems": 2
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "image",
+              "audio",
+              "video"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "alt_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "final"
+            ],
+            "description": "planned = file not produced yet; a release build rejects planned assets."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "path",
+          "alt_key",
+          "status"
+        ]
+      },
+      "minItems": 0
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "initial": {
+            "type": [
+              "boolean",
+              "integer"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "initial"
+        ]
+      },
+      "minItems": 0
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "photo",
+              "document",
+              "log",
+              "message",
+              "recording",
+              "object"
+            ]
+          },
+          "title_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "body_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "asset": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title_key",
+          "body_key"
+        ]
+      },
+      "minItems": 1
+    },
+    "timeline": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "order": {
+            "type": "integer"
+          },
+          "time_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "text_key": {
+            "$ref": "#/$defs/textKey"
+          }
+        },
+        "required": [
+          "id",
+          "order",
+          "time_key",
+          "text_key"
+        ]
+      },
+      "minItems": 0
+    },
+    "chapters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "title_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "goal_key": {
+            "$ref": "#/$defs/textKey"
+          }
+        },
+        "required": [
+          "id",
+          "title_key",
+          "goal_key"
+        ]
+      },
+      "minItems": 1
+    },
+    "threads": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "title_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "characters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 1
+          },
+          "initially_unlocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "title_key",
+          "characters",
+          "initially_unlocked"
+        ]
+      },
+      "minItems": 1
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/node"
+      },
+      "minItems": 1
+    },
+    "puzzles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/puzzle"
+      },
+      "minItems": 0
+    },
+    "endings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "full",
+              "partial",
+              "wrong"
+            ]
+          },
+          "title_key": {
+            "$ref": "#/$defs/textKey"
+          },
+          "text_key": {
+            "$ref": "#/$defs/textKey"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title_key",
+          "text_key"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "case",
+    "characters",
+    "assets",
+    "flags",
+    "evidence",
+    "timeline",
+    "chapters",
+    "threads",
+    "nodes",
+    "puzzles",
+    "endings"
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$",
+      "description": "Stable identifier. Never reused or renamed after release."
+    },
+    "textKey": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)*$",
+      "description": "Key into locales/<locale>.json. No player-visible text lives in case.json."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "condition": {
+      "description": "Closed, declarative condition language. No expressions, no code.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/condition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "any"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/condition"
+            }
+          },
+          "required": [
+            "not"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/id"
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "gte",
+                "lte"
+              ]
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "integer"
+              ]
+            }
+          },
+          "required": [
+            "flag",
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "has_evidence": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "has_evidence"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "puzzle_solved": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "puzzle_solved"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visited": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "visited"
+          ]
+        }
+      ]
+    },
+    "effect": {
+      "description": "Closed list of state changes.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "set_flag": {
+              "$ref": "#/$defs/id"
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "integer"
+              ]
+            }
+          },
+          "required": [
+            "set_flag",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "add_to_flag": {
+              "$ref": "#/$defs/id"
+            },
+            "by": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "add_to_flag",
+            "by"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "add_evidence": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "add_evidence"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "reveal_timeline": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "reveal_timeline"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "unlock_thread": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "unlock_thread"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enter_chapter": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "enter_chapter"
+          ]
+        }
+      ]
+    },
+    "node": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "message"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "thread": {
+              "$ref": "#/$defs/id"
+            },
+            "from": {
+              "$ref": "#/$defs/id"
+            },
+            "text_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "asset": {
+              "$ref": "#/$defs/id"
+            },
+            "next": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "thread",
+            "from",
+            "text_key",
+            "next"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "call"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "from": {
+              "$ref": "#/$defs/id"
+            },
+            "transcript_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "asset": {
+              "$ref": "#/$defs/id"
+            },
+            "next": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "from",
+            "transcript_key",
+            "next"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "choice"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "thread": {
+              "$ref": "#/$defs/id"
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "text_key": {
+                    "$ref": "#/$defs/textKey"
+                  },
+                  "when": {
+                    "$ref": "#/$defs/condition"
+                  },
+                  "once": {
+                    "type": "boolean",
+                    "description": "Hide after it has been chosen; used for hub questions."
+                  },
+                  "effects": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/effect"
+                    }
+                  },
+                  "next": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "id",
+                  "text_key",
+                  "next"
+                ]
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "thread",
+            "options"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "puzzle"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "puzzle": {
+              "$ref": "#/$defs/id"
+            },
+            "next": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "puzzle"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "branch"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "cases": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "when": {
+                    "$ref": "#/$defs/condition"
+                  },
+                  "next": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "when",
+                  "next"
+                ]
+              },
+              "minItems": 1
+            },
+            "else": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "cases",
+            "else"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "ending"
+            },
+            "effects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied each time the node is entered. add_evidence, reveal_timeline, unlock_thread and enter_chapter are idempotent; add_to_flag is not."
+            },
+            "ending": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "ending"
+          ]
+        }
+      ]
+    },
+    "puzzle": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "code"
+            },
+            "prompt_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/textKey"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "on_solve": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied once, the first time the puzzle is solved. For an accusation: once, when the report is submitted, whatever the outcome."
+            },
+            "solutions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "normalize_digits": {
+              "type": "boolean",
+              "description": "Treat Persian, Arabic and Latin digits as equal.",
+              "default": true
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "prompt_key",
+            "hints",
+            "solutions"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "image_compare"
+            },
+            "prompt_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/textKey"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "on_solve": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied once, the first time the puzzle is solved. For an accusation: once, when the report is submitted, whatever the outcome."
+            },
+            "evidence": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "minItems": 2
+            },
+            "regions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "label_key": {
+                    "$ref": "#/$defs/textKey"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label_key"
+                ]
+              },
+              "minItems": 3
+            },
+            "solution": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "prompt_key",
+            "hints",
+            "evidence",
+            "regions",
+            "solution"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "order"
+            },
+            "prompt_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/textKey"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "on_solve": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied once, the first time the puzzle is solved. For an accusation: once, when the report is submitted, whatever the outcome."
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "label_key": {
+                    "$ref": "#/$defs/textKey"
+                  }
+                },
+                "required": [
+                  "id",
+                  "label_key"
+                ]
+              },
+              "minItems": 3
+            },
+            "solution": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "minItems": 3
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "prompt_key",
+            "hints",
+            "items",
+            "solution"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "contradiction"
+            },
+            "prompt_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/textKey"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "on_solve": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied once, the first time the puzzle is solved. For an accusation: once, when the report is submitted, whatever the outcome."
+            },
+            "statement_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "character": {
+              "$ref": "#/$defs/id"
+            },
+            "candidates": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "minItems": 3,
+              "description": "Evidence ids."
+            },
+            "solution": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "prompt_key",
+            "hints",
+            "statement_key",
+            "character",
+            "candidates",
+            "solution"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "accusation"
+            },
+            "prompt_key": {
+              "$ref": "#/$defs/textKey"
+            },
+            "hints": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/textKey"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "on_solve": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/effect"
+              },
+              "description": "Applied once, the first time the puzzle is solved. For an accusation: once, when the report is submitted, whatever the outcome."
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "prompt_key": {
+                    "$ref": "#/$defs/textKey"
+                  },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "id": {
+                          "$ref": "#/$defs/id"
+                        },
+                        "label_key": {
+                          "$ref": "#/$defs/textKey"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "label_key"
+                      ]
+                    },
+                    "minItems": 2
+                  },
+                  "solution": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "id",
+                  "prompt_key",
+                  "options",
+                  "solution"
+                ]
+              },
+              "minItems": 2
+            },
+            "outcomes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "requires_correct": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "minItems": 0
+                  },
+                  "next": {
+                    "$ref": "#/$defs/id"
+                  }
+                },
+                "required": [
+                  "requires_correct",
+                  "next"
+                ],
+                "description": "First match wins. The last outcome must have an empty requires_correct list (the fallback)."
+              },
+              "minItems": 2
+            }
+          },
+          "required": [
+            "id",
+            "type",
+            "prompt_key",
+            "hints",
+            "fields",
+            "outcomes"
+          ]
+        }
+      ]
+    }
+  }
+}
