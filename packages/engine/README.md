@@ -1,7 +1,8 @@
 # detective_engine
 
 Plays a data-only case package. Pure Dart: no Flutter, clock, randomness,
-network or file access, and no story in the code.
+network access, and no story in the code. The one exception to "no file access" is
+the save store, a separate library.
 
 ## API
 ```dart
@@ -37,7 +38,48 @@ locale files or prove a case solvable; run `tools/validator` for that.
   it in `GameState.hintsUsed`; after the last it is refused (`noMoreHints`).
   Hints are free here and no condition can read the count.
 
-Not here yet: save files and migrations.
+## Saves
+```dart
+import 'package:detective_engine/save_files.dart'; // the only dart:io library
+
+final saves = SaveFiles(appDirectory);      // one instance per directory
+await saves.save(scenario, step.state);     // after every accepted action
+final result = await saves.load(scenario);  // NoSave, Loaded or LoadRefused
+await saves.startOver(scenario.info.id);    // only when the player asks
+```
+
+| Item | Purpose |
+|---|---|
+| `SaveCodec.encode`, `SaveCodec.restore` | Pure bytes to state and back; `Restored` or `RestoreRefused` with a `SaveProblem` |
+| `Loaded.source`, `Loaded.mainRefused` | Whether the backup was used, and why |
+| `SaveRefused` | Nothing was written: no usable save exists, a read or write failed, or the state does not fit the package |
+| `saveMigrations`, `CaseMigration` | Change of the save format, and of a case |
+
+- A refused save is never overwritten or deleted. With one good copy, the next
+  write moves the bad file to `save.kept-N.json`; with none, writing is refused
+  until `startOver`, which keeps the files too.
+- The checksum is CRC32. It detects accidents, not tampering. The text must be
+  exactly as written, so a reformatted file is refused.
+- Restore checks ids, types, repeats and that play can rest on the node. It does
+  not prove that a hand-made state could have been reached by playing.
+- Writes flush the file, but Dart cannot flush a directory: after a power cut,
+  unlike a kill, the last writes may be lost.
+
+A new save format adds one function to `saveMigrations` and a fixture in
+`test/fixtures/saves/`; keep the older fixtures.
+
+### Newer packages
+A save loads under the same major with the same or a higher version. Then:
+
+- new flags take their initial values, and new `initially_unlocked` threads open;
+- new nodes, options, evidence, timeline entries and puzzles are just not yet
+  seen;
+- effects added to places the player already passed are not applied, so added
+  content must not require them;
+- anything removed, or a changed node or option that no longer fits the state,
+  refuses the save: that needs a new major and a `CaseMigration`.
+
+The scenario schema has no way yet for a retired node to point to a replacement.
 
 ## Behaviour fixtures
 `test/fixtures/behaviour/*.json` hold a scenario path, actions, and the expected

@@ -1,9 +1,7 @@
 import 'dart:convert';
 
 /// Everything a playthrough has done. Immutable, comparable, plain JSON.
-///
-/// This is not yet a save file: save version and engine version come with the
-/// save task.
+/// `SaveCodec` wraps it into a save.
 class GameState {
   GameState({
     required this.caseId,

@@ -50,11 +50,14 @@ flowchart TB
 ## Saves and versions
 | Rule | Detail |
 |---|---|
-| Content | save version, engine version, case id and version, current node, flags, evidence, visited nodes, used options, solved puzzles, hints, action count |
-| Timing | After every action, written to a temporary file and swapped in; the previous save is kept as a backup |
-| Published ids | Never renamed, reused or deleted; a retired node points to its replacement |
-| Package version | Patch: text and media. Minor: added content. Major: changed structure, needs a migration |
-| Failure | An unreadable or unmigratable save is kept and the player is told. It is never silently reset |
+| Content | save version, engine version (for diagnosis only), case id and version, current node, chapter, flags, evidence, timeline, threads, visited nodes, used options, solved puzzles, hints, action count, CRC32 (accidents, not tampering) |
+| Timing | After every accepted action, written to a temporary file, flushed and renamed in; the previous save is kept as a backup |
+| Published ids | Never renamed, reused or deleted; a retired node points to its replacement (not yet in the schema) |
+| Package version | Patch: text and media. Minor: added content. Major: changed structure, needs a migration. A save loads under the same major at its version or higher; new flags start at their initial values and new open threads open |
+| Format version | Ordered pure migrations from N to N+1; none yet |
+| Failure | An unreadable or unmigratable save is kept and the player is told. It is never silently reset; starting over is an explicit call |
+
+`SaveCodec` is pure and part of the core. The file store is a separate library, `package:detective_engine/save_files.dart`, the only one that uses `dart:io`; details are in the [engine README](../packages/engine/README.md#saves).
 
 A package declares the engine range it supports. The app refuses a package outside the range and explains why.
 
