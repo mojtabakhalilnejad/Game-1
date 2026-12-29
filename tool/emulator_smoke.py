@@ -10,9 +10,31 @@ Installs the app, cold starts it five times, opens the developer tools, runs
 the benchmark and keeps the log, screenshots and report in DIR. It fails on a broken app, never on slow
 numbers: an emulator cannot measure performance. On a failure it prints what
 it knows about the app's process to the job log.
+
+Every start that follows a force stop first waits until pidof shows no process
+of the package, so each one is a true cold start and never meets the old process
+while it is still dying. If the process is still there after GONE_SECONDS, the
+step fails. This also holds for emulator_play.py and measure_install.py.
+
+Every start goes through start_app(). It is good only when `am start -W` says
+"Status: ok" and the process that ActivityManager started for it then logs
+"STARTUP first-frame" and "STARTUP library loaded" (app/lib/startup_log.dart)
+within MARKER_SECONDS. A marker in the log, written just before the start,
+separates this start from earlier ones.
+
+When a start is not good, what the device says about the app is printed and
+saved as start-failure-N-* files in DIR, before anything else is stopped or
+started: see collect_start_failure(). The step still fails; nothing is retried.
+Stacks need a root adb, so without one they are reported as unavailable. Only a
+live process whose command line is the package is asked for them.
+
+While the emulator does not answer, use_emulator() asks again for up to
+VERIFY_BOUND seconds, with read-only questions only.
 """
 
 import argparse
+import contextlib
+import dataclasses
 import os
 import pathlib
 import re
@@ -23,7 +45,6 @@ import xml.etree.ElementTree as ET
 
 PACKAGE = "ir.gameone.game_app.mock"
 ACTIVITY_CLASS = "ir.gameone.game_app.MainActivity"
-ACTIVITY = f"{PACKAGE}/{ACTIVITY_CLASS}"
 
 # Labels from app/lib/ui/strings.dart (checked by test_emulator_smoke.py).
 DEVELOPER_TOOLS = "ابزار توسعه"
@@ -43,6 +64,35 @@ DEATH_LINE = re.compile(
     re.IGNORECASE,
 )
 DIAGNOSTIC_LINES = 80
+
+# How long a force-stopped app may take to leave the process list.
+GONE_SECONDS = 5
+# Printed per section when a start fails; the saved files hold everything.
+START_LOG_LINES = 200
+START_LINES = 80
+# The extract of the native stacks: lines printed, and frames of one thread.
+STACK_LINES = 200
+STACK_FRAMES = 30
+THREAD_HEADER = re.compile(r'^"(.*)" sysTid=(\d+)')
+# Libraries of the emulator's graphics path, as they appear in a frame.
+GL_FRAME = re.compile(
+    r"_emulation|OpenglSystemCommon|OpenglCodecCommon|renderControl_enc|"
+    r"goldfish|qemu_pipe"
+)
+# One line per thread: id, name, state and where in the kernel it waits.
+THREADS = (
+    "for t in /proc/{0}/task/*; do echo \"${{t##*/}} $(cat $t/comm) | "
+    "$(grep State: $t/status) | wchan=$(cat $t/wchan)\"; done"
+)
+
+# The log tag of the line written before each start.
+START_TAG = "gameone-start"
+# How long after `am start -W` the app's own lines may take to show.
+MARKER_SECONDS = 30
+STARTUP_LINE = re.compile(r"STARTUP (first-frame|library loaded|library failed) (\d+) ms")
+NEEDED_MARKS = ("first-frame", "library loaded")
+# The first line of one process in a stack trace file.
+TRACE_HEADER = re.compile(r"----- pid (\d+) at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
 
 PREFIX = "BENCH| "
 ALLOWED_RESULTS = ("NOT ELIGIBLE", "INVALID")
@@ -65,19 +115,40 @@ class NotVerified(SmokeFailure):
     """There is no verified emulator to run adb on."""
 
     def __init__(self, reason):
+        self.reason = reason
         super().__init__(f"STOPPED, nothing was changed on the device: {reason}")
 
 
-# How long use_emulator() waits for the chosen emulator to show up, and for each
-# of its questions.
-DEVICE_WAIT = 600
-VERIFY_TIMEOUT = 20
+# use_emulator() asks again while the emulator gives no answer, until this many
+# seconds have passed. DEVICE_WAIT and VERIFY_TIMEOUT bound one command.
+VERIFY_BOUND = 300
+DEVICE_WAIT = 10
+VERIFY_TIMEOUT = 10
+VERIFY_PAUSE = 5
+# After a whole VERIFY_BOUND without an answer, the later steps of the CI job get
+# this shorter bound through GITHUB_ENV.
+LATER_BOUND = 30
+BOUND_VARIABLE = "EMULATOR_VERIFY_SECONDS"
 # A real emulator says "1" in at least one of these. ro.kernel.qemu is the old
 # name, ro.boot.qemu the new one; the one an image does not know is empty.
 QEMU_PROPERTIES = ("ro.kernel.qemu", "ro.boot.qemu")
+# What adb says when the device did not answer the question.
+NO_ANSWER = re.compile(
+    r"device offline|device (?:'[^']*' )?not found|error: closed|"
+    r"connection reset|protocol fault|cannot connect to daemon|"
+    r"daemon (?:still )?not running|device still (?:connecting|authorizing)"
+)
+# Where tool/start_emulator.sh writes in .github/workflows/android.yml.
+EMULATOR_LOG = pathlib.Path("emulator-out/emulator.log")
+EMULATOR_LOG_LINES = 40
+PROC = pathlib.Path("/proc")
 
 # The verified emulator's serial. Only use_emulator() sets it.
 _serial = None
+
+
+class Unanswered(NotVerified):
+    """The device did not answer, so it may only be slow."""
 
 
 def _ask(*args, timeout):
@@ -86,34 +157,18 @@ def _ask(*args, timeout):
     try:
         done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise NotVerified(f"'{name}' gave no answer in {timeout} s")
+        raise Unanswered(f"'{name}' gave no answer in {timeout} s")
     except OSError as error:
         raise NotVerified(f"adb cannot be run: {error}")
     if done.returncode != 0:
         errors = done.stderr.decode(errors="replace").strip()
-        raise NotVerified(f"'{name}' failed, exit {done.returncode}: {errors[:300]}")
+        kind = Unanswered if NO_ANSWER.search(errors) else NotVerified
+        raise kind(f"'{name}' failed, exit {done.returncode}: {errors[:300]}")
     return done.stdout.decode(errors="replace")
 
 
-def use_emulator(serial=None):
-    """Makes adb() and command() work, on this emulator only. Call it before
-    anything else touches a device.
-
-    serial, or else ANDROID_SERIAL, must look like emulator-PORT, be listed by
-    `adb devices` as "device", and the device must say it is an emulator. Any
-    other or unclear answer raises NotVerified. Returns the serial and also puts
-    it in ANDROID_SERIAL, for child processes.
-    """
-    global _serial
-    _serial = None
-    if serial is None:
-        serial = os.environ.get("ANDROID_SERIAL")
-    if not serial:
-        raise NotVerified(
-            "no device was chosen: give --serial emulator-PORT or set ANDROID_SERIAL"
-        )
-    if not re.fullmatch(r"emulator-[0-9]+", serial):
-        raise NotVerified(f"'{serial}' is not an emulator's serial (emulator-PORT)")
+def _verify(serial):
+    """One round of questions. Returns what the emulator said about itself."""
     try:
         _ask("-s", serial, "wait-for-device", timeout=DEVICE_WAIT)
     except NotVerified:
@@ -125,16 +180,104 @@ def use_emulator(serial=None):
     states = [r.split()[1:] for r in rows if r.split()[:1] == [serial]]
     if states != [["device"]]:
         found = ", ".join(" ".join(s) for s in states) or "not attached"
-        raise NotVerified(f"{serial} is not ready, 'adb devices' says: {found}")
-    answers = {
-        name: _ask(
+        booting = found in ("not attached", "offline", "connecting", "authorizing")
+        kind = Unanswered if booting else NotVerified
+        raise kind(f"{serial} is not ready, 'adb devices' says: {found}")
+    answers = {}
+    for name in QEMU_PROPERTIES:
+        answers[name] = _ask(
             "-s", serial, "shell", "getprop", name, timeout=VERIFY_TIMEOUT
         ).strip()
-        for name in QEMU_PROPERTIES
-    }
+        if answers[name] not in ("1", ""):
+            break  # A definite no: the other answer cannot change it.
     said = ", ".join(f"{name}={value[:100]!r}" for name, value in answers.items())
     if "1" not in answers.values() or not set(answers.values()) <= {"1", ""}:
         raise NotVerified(f"{serial} does not say it is an emulator: {said}")
+    return said
+
+
+def _emulator_processes():
+    found = []
+    for folder in PROC.glob("[0-9]*"):
+        try:
+            words = (folder / "cmdline").read_bytes().split(b"\0")
+            if not os.path.basename(words[0]).startswith(b"qemu-system"):
+                continue
+            status = (folder / "status").read_text(errors="replace")
+        except OSError:
+            continue  # It ended meanwhile.
+        state = re.search(r"^State:\s*(.*)$", status, re.MULTILINE)
+        found.append(f"pid {folder.name}, state {state[1] if state else 'unknown'}")
+    return found
+
+
+def describe_emulator():
+    """In CI, after a refusal: tells a dead emulator from a slow one."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    found = "; ".join(_emulator_processes()) or "none: no qemu-system process"
+    lines = [f"Emulator process: {found}"]
+    try:
+        log = EMULATOR_LOG.read_text(errors="replace").splitlines()
+        lines.append(f"--- end of {EMULATOR_LOG} ---")
+        lines += [line[:400] for line in log[-EMULATOR_LOG_LINES:]]
+    except OSError as error:
+        lines.append(f"{EMULATOR_LOG} cannot be read: {error}")
+    print("\n".join(lines), file=sys.stderr, flush=True)
+
+
+def _verify_bound():
+    value = os.environ.get(BOUND_VARIABLE, "")
+    return min(int(value), VERIFY_BOUND) if value.isdecimal() else VERIFY_BOUND
+
+
+def _shorten_later_waits():
+    path = os.environ.get("GITHUB_ENV")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as file:
+            file.write(f"{BOUND_VARIABLE}={LATER_BOUND}\n")
+    except OSError as error:
+        print(f"GITHUB_ENV not written: {error}", file=sys.stderr)
+
+
+def use_emulator(serial=None):
+    """Makes adb() and command() work, on this emulator only. Call it before
+    anything else touches a device.
+
+    serial, or else ANDROID_SERIAL, must look like emulator-PORT, be listed by
+    `adb devices` as "device", and the device must say it is an emulator. While
+    it gives no answer (it may be booting), it is asked again until the bound;
+    any definite other answer raises NotVerified at once, and so does the
+    silence after the bound. Returns the serial and also puts it in
+    ANDROID_SERIAL, for child processes.
+    """
+    global _serial
+    _serial = None
+    if serial is None:
+        serial = os.environ.get("ANDROID_SERIAL")
+    if not serial:
+        raise NotVerified(
+            "no device was chosen: give --serial emulator-PORT or set ANDROID_SERIAL"
+        )
+    if not re.fullmatch(r"emulator-[0-9]+", serial):
+        raise NotVerified(f"'{serial}' is not an emulator's serial (emulator-PORT)")
+    deadline = time.monotonic() + _verify_bound()
+    while True:
+        try:
+            said = _verify(serial)
+            break
+        except Unanswered as silent:
+            if time.monotonic() >= deadline:
+                _shorten_later_waits()
+                describe_emulator()
+                raise
+            print(f"No answer yet, asking again: {silent.reason}", flush=True)
+            time.sleep(VERIFY_PAUSE)
+        except NotVerified:
+            describe_emulator()
+            raise
     print(f"Verified emulator {serial}: {said}", flush=True)
     os.environ["ANDROID_SERIAL"] = serial
     _serial = serial
@@ -256,6 +399,15 @@ def shell(*args, **kwargs):
     return adb("shell", *args, **kwargs).decode(errors="replace").strip()
 
 
+@dataclasses.dataclass
+class Attempt:
+    """One start: its log marker, the device's time then, and what it logged."""
+
+    token: str
+    began: str | None
+    marks: dict = dataclasses.field(default_factory=dict)
+
+
 class Phone:
     def __init__(self, out, package=PACKAGE):
         self.out = out
@@ -265,6 +417,23 @@ class Phone:
         # One set of pids for each launch the script made.
         self.launches = []
         self.ui = ""
+        self.start_failures = 0
+        self.attempt = None
+
+    def force_stop(self):
+        """Stops the app and waits until it has no process any more."""
+        shell("am", "force-stop", self.package)
+        deadline = time.monotonic() + GONE_SECONDS
+        while True:
+            pids = self.app_pids()
+            if not pids:
+                return
+            if time.monotonic() >= deadline:
+                raise SmokeFailure(
+                    f"{self.package} still has a process {GONE_SECONDS} s after "
+                    f"force-stop: pid {sorted(pids)}"
+                )
+            time.sleep(0.2)
 
     def wait_for_boot(self, timeout=600):
         adb("wait-for-device", timeout=timeout)
@@ -398,6 +567,358 @@ def diagnostics(phone):
     return "\n".join(out)
 
 
+def _read(*args, timeout=20):
+    """(output, None), or (what came, why it is unreadable). Never raises."""
+    try:
+        done = subprocess.run(command(*args), capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return b"", f"no answer in {timeout} s"
+    except (OSError, SmokeFailure) as error:
+        return b"", str(error)
+    errors = done.stderr.decode(errors="replace").strip()[:300]
+    if done.returncode != 0:
+        return done.stdout, f"exit {done.returncode}: {errors}"
+    if not done.stdout.strip():
+        return b"", f"empty answer {errors}".strip()
+    return done.stdout, None
+
+
+def _report(path, title, lines, limit=START_LINES):
+    """Saves every line to path and prints at most limit of them."""
+    try:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as error:
+        title = f"{title} (not saved: {error})"
+    shown = [line[:400] for line in lines]
+    if len(shown) > limit:
+        # Both ends: the start of a launch matters as much as its end.
+        left_out = f"... {len(shown) - limit} lines left out, see {path.name} ..."
+        shown = shown[: limit // 2] + [left_out] + shown[-(limit - limit // 2) :]
+    text = "\n".join([f"--- START-DIAG {title} ---", *(shown or ["(none)"])])
+    print(text, file=sys.stderr, flush=True)
+
+
+def stack_extract(lines, pid):
+    """Of a `debuggerd -b` dump, the threads that matter for a first frame:
+    raster, main, ui, RenderThread and any inside the emulator's GL libraries."""
+    threads, frames = [], None
+    for line in lines:
+        header = THREAD_HEADER.match(line)
+        if header:
+            frames = [line]
+            threads.append((header[1], int(header[2]), frames))
+        elif frames is not None and line.startswith("  "):
+            frames.append(line)
+        else:
+            frames = None
+    if not threads:
+        return lines  # An unknown format: show what there is.
+
+    def rank(thread):
+        name, tid, frames = thread
+        wanted = (
+            name.endswith(".raster"),
+            tid == pid,
+            name.endswith(".ui"),
+            name == "RenderThread",
+            any(GL_FRAME.search(frame) for frame in frames),
+        )
+        return wanted.index(True) if any(wanted) else len(wanted), len(wanted)
+
+    picked = sorted((t for t in threads if rank(t)[0] < rank(t)[1]), key=rank)
+    out = [f"{len(picked)} of {len(threads)} threads shown"]
+    for _, _, frames in picked:
+        out += frames[: 1 + STACK_FRAMES]
+    return out
+
+
+def since_marker(log, token):
+    """The complete lines after this start's marker, or None without it."""
+    lines = log.split("\n")[:-1]
+    for index, line in enumerate(lines):
+        match = LOG_LINE.match(line)
+        if match and match[3] == START_TAG and match[4].strip() == token:
+            return lines[index + 1 :]
+    return None
+
+
+def started_pids(lines, package):
+    """The pids ActivityManager says it started for the package, in order."""
+    pattern = re.compile(rf"Start proc (\d+):{re.escape(package)}/")
+    found = []
+    for line in lines:
+        match = LOG_LINE.match(line)
+        if match and match[3] == "ActivityManager":
+            started = pattern.match(match[4])
+            if started and int(started[1]) not in found:
+                found.append(int(started[1]))
+    return found
+
+
+def startup_marks(lines, pid):
+    """{step: milliseconds since main} of the STARTUP lines that pid logged."""
+    marks = {}
+    for line in lines:
+        match = LOG_LINE.match(line)
+        if match and int(match[1]) == pid and match[3] == "flutter":
+            mark = STARTUP_LINE.fullmatch(match[4].strip())
+            if mark:
+                marks[mark[1]] = int(mark[2])
+    return marks
+
+
+def wait_for_startup(phone):
+    """(pid, marks) once the process of this start has drawn and loaded."""
+    deadline = time.monotonic() + MARKER_SECONDS
+    while True:
+        lines = since_marker(phone.read_log(), phone.attempt.token)
+        pids = started_pids(lines or [], phone.package)
+        if len(pids) > 1:
+            raise SmokeFailure(f"one start made more than one process: pids {pids}")
+        marks = startup_marks(lines, pids[0]) if pids else {}
+        if "library failed" in marks:
+            raise SmokeFailure(f"pid {pids[0]} logged STARTUP library failed")
+        missing = [step for step in NEEDED_MARKS if step not in marks]
+        if not missing:
+            return pids[0], marks
+        if time.monotonic() >= deadline:
+            if lines is None:
+                why = "the log stream does not hold this start's marker"
+            elif not pids:
+                why = "no 'Start proc' of the package since this start"
+            else:
+                why = f"pid {pids[0]} did not log STARTUP {' or '.join(missing)}"
+            raise SmokeFailure(f"{why}, after waiting {MARKER_SECONDS} s")
+        time.sleep(0.5)
+
+
+def _status_ok(answer):
+    return True if "Status: ok" in answer.splitlines() else None
+
+
+def start_app(phone, what, parse=_status_ok, timeout=120):
+    """Starts the stopped app once and returns parse(the answer of am start -W).
+
+    Fails if parse answers None, or if the started process does not log its
+    STARTUP lines; either way the evidence is collected first. The log must be
+    streaming to phone.log. The marks end up in phone.attempt.marks.
+    """
+    token = f"{os.getpid()}-{time.time_ns()}"
+    said = shell(f"log -t {START_TAG} {token} && date +%F_%T").replace("_", " ")
+    began = said if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", said) else None
+    phone.attempt = Attempt(token, began)
+    with diagnosing_start(phone):
+        answer = shell(
+            "am", "start", "-W",
+            "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER",
+            "-n", f"{phone.package}/{ACTIVITY_CLASS}",
+            timeout=timeout,
+        )  # fmt: skip
+        value = None if "Error" in answer else parse(answer)
+        if value is None:
+            raise SmokeFailure(f"{what} failed: {answer}")
+        pid, phone.attempt.marks = wait_for_startup(phone)
+        phone.pids.add(pid)
+        phone.launches[-1].add(pid)
+    return value
+
+
+def marks_text(marks):
+    return ", ".join(f"STARTUP {step} {marks[step]} ms" for step in NEEDED_MARKS)
+
+
+def not_our_process(pid, package):
+    """Why pid must not be signalled, or None if it is the package's process."""
+    name, trouble = _read("shell", "cat", f"/proc/{pid}/cmdline")
+    if trouble:
+        return f"its cmdline cannot be read, it may be dead ({trouble})"
+    if name.rstrip(b"\0") != package.encode():
+        return f"it is another process, cmdline {name[:100]!r}"
+    return None
+
+
+def anr_lines(lines, pid, package):
+    """ActivityManager's report of an ANR of the package's process pid."""
+    title = re.compile(rf"ANR in {re.escape(package)}(?![\w.:])")
+    found, block, logger = [], [], None
+    for line in [*lines, ""]:
+        match = LOG_LINE.match(line)
+        ours = match and match[3] == "ActivityManager"
+        new = bool(ours and title.match(match[4]))
+        if block and (new or not ours or match[1] != logger):
+            if any(x.endswith(f": PID: {pid}") for x in block):
+                found += block
+            block = []
+        if new:
+            block, logger = [line], match[1]
+        elif block and ours:
+            block.append(line)
+    return found
+
+
+def trace_of(lines, pid, package, began):
+    """Of a stack trace file, what was written for pid since began."""
+    found, block = [], []
+    for line in [*lines, "----- pid 0 at 0000-00-00 00:00:00 -----"]:
+        header = TRACE_HEADER.match(line)
+        if header:
+            if f"Cmd line: {package}" in [x.rstrip() for x in block]:
+                found += block
+            new = began and int(header[1]) == pid and header[2] >= began
+            block = [line] if new else []
+        elif block:
+            block.append(line)
+    return found or [f"no trace of pid {pid} written since this start"]
+
+
+def _collect(phone):
+    phone.start_failures += 1
+    prefix = f"start-failure-{phone.start_failures}"
+
+    def report(name, title, lines, **kwargs):
+        _report(phone.out / f"{prefix}-{name}.txt", title, lines, **kwargs)
+
+    def ask(name, title, *args, pick=None, limit=START_LINES, **kwargs):
+        output, trouble = _read(*args, **kwargs)
+        lines = output.decode(errors="replace").splitlines()
+        if pick:
+            # The whole answer is saved, the picked lines are printed.
+            try:
+                (phone.out / f"{prefix}-{name}-all.txt").write_bytes(output)
+            except OSError:
+                pass
+            lines = pick(lines)
+        if trouble:
+            lines.append(f"unreadable: {trouble}")
+        report(name, title, lines, limit=limit)
+        return output.decode(errors="replace").strip()
+
+    # First, so that it shows the moment of the failure.
+    picture, trouble = _read("exec-out", "screencap", "-p")
+    if not picture.startswith(b"\x89PNG"):
+        trouble = trouble or "not a PNG"
+    else:
+        try:
+            (phone.out / f"{prefix}.png").write_bytes(picture)
+        except OSError as error:
+            trouble = str(error)
+    saved = f"unreadable: {trouble}" if trouble else f"saved as {prefix}.png"
+    report("screenshot", "screenshot", [saved])
+
+    def log_now():
+        """The log, and its lines since this start's marker (None without)."""
+        token = phone.attempt.token if phone.attempt else None
+        log = phone.read_log()
+        since = since_marker(log, token) if token else None
+        if not log or (token and since is None):
+            # The stream may have ended: ask the device's buffers.
+            dump = _read("logcat", "-d", "-v", "threadtime")[0].decode(errors="replace")
+            found = since_marker(dump, token) if token else None
+            if not log or found is not None:
+                return dump, found
+        return log, since
+
+    answer = ask("pidof", "pidof", "shell", PIDOF.format(phone.package))
+    pids = read_pidof(answer) or set()
+    pids |= set(started_pids(log_now()[1] or [], phone.package))
+    report("pids", "pids looked at (pidof, 'Start proc' of this start)",
+           [str(sorted(pids))])  # fmt: skip
+    root = ask("id", "adb user", "shell", "id", "-u") == "0"
+
+    for pid in sorted(pids):
+        ask(f"status-{pid}", f"status of {pid}", "shell", "cat", f"/proc/{pid}/status")
+        ask(f"wchan-{pid}", f"wchan of {pid}", "shell", "cat", f"/proc/{pid}/wchan")
+        ask(f"threads-{pid}", f"threads of {pid}", "shell", THREADS.format(pid))
+
+    about = re.compile(
+        rf"{re.escape(phone.package)}|mResumedActivity|mFocusedApp|mCurrentFocus"
+    )
+    for what in ("activities", "windows"):
+        service = "activity" if what == "activities" else "window"
+        ask(what, f"dumpsys {service} {what}", "shell", "dumpsys", service, what,
+            pick=lambda lines: [x for x in lines if about.search(x)])  # fmt: skip
+
+    # Last of the reads of the process: asking for stacks disturbs it.
+    began = phone.attempt.began if phone.attempt else None
+    for pid in sorted(pids):
+        if not root:
+            why = "unreadable: thread stacks need a root adb"
+            report(f"stacks-{pid}", f"stacks of {pid}", [why])
+            continue
+        why = not_our_process(pid, phone.package)
+        if why:
+            report(f"stacks-{pid}", f"stacks of {pid}", [f"not signalled: {why}"])
+            continue
+        ask(f"native-{pid}", f"native stacks of {pid}",
+            "shell", "debuggerd", "-b", str(pid), timeout=30,
+            pick=lambda lines: stack_extract(lines, pid), limit=STACK_LINES)  # fmt: skip
+        # Again: the process may have ended meanwhile.
+        why = not_our_process(pid, phone.package)
+        if why:
+            report(f"signal-{pid}", f"kill -3 {pid}", [f"not signalled: {why}"])
+            continue
+        # ART answers SIGQUIT by writing its stacks under /data/anr.
+        _, trouble = _read("shell", "kill", "-3", str(pid))
+        # kill prints nothing when it works.
+        if trouble and not trouble.startswith("empty answer"):
+            report(f"signal-{pid}", f"kill -3 {pid}", [f"failed: {trouble}"])
+        time.sleep(3)
+        ask(f"anr-{pid}", f"trace of {pid} in the newest file of /data/anr", "shell",
+            "f=$(ls -t /data/anr/* | head -n 1); echo $f; cat $f",
+            pick=lambda lines: trace_of(lines, pid, phone.package, began))  # fmt: skip
+
+    time.sleep(1)  # For the log to arrive.
+    log, since = log_now()
+    for pid in sorted(pids):
+        found = anr_lines(since or [], pid, phone.package)
+        if found:
+            report(f"am-anr-{pid}", f"ANR of {pid} during this start", found)
+    word = re.compile(rf"\b({'|'.join(map(str, sorted(pids)))})\b") if pids else None
+    title = "logcat lines of those pids and the package"
+    if since is None:
+        title += " (no start marker: earlier starts are included)"
+    else:
+        log = "\n".join(since)
+    startup = []
+    for line in [] if since is None else since:
+        match = LOG_LINE.match(line)
+        if match and int(match[1]) in pids and match[3] == "flutter":
+            if match[4].startswith("STARTUP "):
+                startup.append(line)
+    report("startup", "STARTUP lines of those pids", startup)
+    lines = []
+    for line in log.splitlines():
+        match = LOG_LINE.match(line)
+        if phone.package in line or (
+            word and match and (int(match[1]) in pids or word.search(match[4]))
+        ):
+            lines.append(line)
+    if not lines:
+        lines = [f"unreadable or empty: no line of {sorted(pids)} or the package"]
+    report("logcat", title, lines,
+           limit=START_LOG_LINES)  # fmt: skip
+
+
+def collect_start_failure(phone):
+    """What the device says about an app that did not start, bounded, printed
+    and saved. It stops and starts nothing, and never raises."""
+    try:
+        _collect(phone)
+    except Exception as error:  # The start's own failure must stay the answer.
+        print(f"START-DIAG stopped early: {error!r}", file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def diagnosing_start(phone):
+    """Put around a start: if it fails, collects and lets the failure through."""
+    try:
+        yield
+    except (SmokeFailure, OSError):
+        collect_start_failure(phone)
+        raise
+
+
 def drive(phone, apk):
     for name in ("window_animation", "transition_animation", "animator_duration"):
         shell("settings", "put", "global", f"{name}_scale", "0")
@@ -411,18 +932,14 @@ def drive(phone, apk):
         raise SmokeFailure(f"install failed: {installed}")
 
     for start in range(1, 6):
-        shell("am", "force-stop", PACKAGE)
+        phone.force_stop()
         phone.new_launch()
-        answer = shell(
-            "am", "start", "-W",
-            "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER",
-            "-n", ACTIVITY,
-            timeout=120,
-        )  # fmt: skip
-        print(f"Cold start {start}:\n{answer}", flush=True)
-        if "Status: ok" not in answer or "Error" in answer:
-            raise SmokeFailure(f"launch {start} failed")
+        def show(answer):
+            print(f"Cold start {start}:\n{answer}", flush=True)
+            return _status_ok(answer)
+
+        start_app(phone, f"launch {start}", show)
+        print(f"Cold start {start}: {marks_text(phone.attempt.marks)}", flush=True)
         developer_tools = phone.wait_for(DEVELOPER_TOOLS)
 
     phone.screenshot("home.png")

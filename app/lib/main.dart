@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'proof/developer_entry.dart';
 import 'proof/platform_info.dart';
+import 'startup_log.dart';
 import 'ui/case_library.dart';
 import 'ui/game_app.dart';
 import 'ui/home_screen.dart';
@@ -13,9 +14,13 @@ import 'ui/home_screen.dart';
 const isMockBuild = appFlavor == 'mock';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
+  final startup = StartupLog()..mark('main');
+  final binding = WidgetsFlutterBinding.ensureInitialized();
   registerFontLicenses();
-  runApp(const MainApp());
+  startup
+    ..mark('runApp')
+    ..markFirstFrame(binding.waitUntilFirstFrameRasterized);
+  runApp(MainApp(load: startup.timed(loadLibrary)));
 }
 
 void registerFontLicenses() {
