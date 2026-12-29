@@ -81,9 +81,9 @@ void main() {
 
   final engine = engineFor(basicPackage());
   final scenario = engine.scenario;
-  late final first = engine.start().state;
-  late final second = accept(engine, first, const Continue()).state;
-  late final third = accept(engine, second, const Continue()).state;
+  late final first = Playthrough.start(engine);
+  late final second = advance(first, const Continue());
+  late final third = advance(second, const Continue());
 
   String path(String name, [String? root]) =>
       '${root ?? temp.path}/fx_case/$name';
@@ -98,8 +98,12 @@ void main() {
         file.path.substring(root.length): file.readAsBytesSync(),
   };
 
-  Future<void> expectSaved(SaveFiles store, Scenario s, GameState state) async {
-    final result = await store.save(s, state);
+  Future<void> expectSaved(
+    SaveFiles store,
+    Scenario s,
+    Playthrough playthrough,
+  ) async {
+    final result = await store.save(s, playthrough);
     expect(
       result,
       isA<SaveDone>(),
@@ -161,8 +165,62 @@ void main() {
     await expectSaved(store, scenario, second);
     expect(backup().readAsBytesSync(), const SaveCodec().encode(first));
     final result = await loaded(store);
-    expect((result.state, result.source), (second, SaveSource.main));
+    expect((result.state, result.source), (second.state, SaveSource.main));
   });
+
+  /// Saves every step of [steps] in turn, killing each save at every point.
+  /// After each, state and history are those of the previous or the new step,
+  /// and playing on from there ends the same.
+  Future<void> expectSurvivesKills(List<Playthrough> steps) async {
+    final s = steps.first.engine.scenario;
+    final real = '${temp.path}/real';
+    var kills = 0;
+    for (var i = 0; i < steps.length; i++) {
+      kills += await killEverywhere(
+        real,
+        (store) async => expectSaved(store, s, steps[i]),
+        (root) async {
+          final store = SaveFiles(root);
+          final result = await store.load(s);
+          var survived = Playthrough.start(steps.first.engine);
+          if (result is Loaded) {
+            expect(result.mainRefused, isNull);
+            final at = result.playthrough.history.length - 1;
+            expect(at, anyOf(i, i - 1));
+            expect(result.state, steps[at].state);
+            expect(historyOf(result.playthrough), historyOf(steps[at]));
+            survived = result.playthrough;
+          } else {
+            expect(result, isA<NoSave>());
+            expect(i, 0);
+          }
+          // Play on from what survived, saving over the leftovers.
+          for (final action in steps.last.journal.skip(
+            survived.journal.length,
+          )) {
+            survived = advance(survived, action);
+          }
+          expect(survived.state, steps.last.state);
+          expect(historyOf(survived), historyOf(steps.last));
+          await expectSaved(store, s, steps[i]);
+          expect((await loaded(store, s)).state, steps[i].state);
+        },
+      );
+      await expectSaved(SaveFiles(real), s, steps[i]);
+    }
+    expect(kills, greaterThan(steps.length * partials.length * 2));
+    Directory(real).deleteSync(recursive: true);
+  }
+
+  test('interleaved threads, repeated visits, wrong answers and hints '
+      'survive a kill at every step of every save', () async {
+    final interleaved = engineFor(interleavedPackage());
+    final steps = [Playthrough.start(interleaved)];
+    for (final action in interleavedRoute) {
+      steps.add(advance(steps.last, action));
+    }
+    await expectSurvivesKills(steps);
+  }, timeout: const Timeout(Duration(minutes: 5)));
 
   test('case 1 survives a kill at every step of every save', () async {
     final case1 = Engine(
@@ -170,55 +228,7 @@ void main() {
         File('$repositoryRoot/$caseDirectory/case.json').readAsStringSync(),
       ),
     );
-    final s = case1.scenario;
-    // The longest of the shortest routes, asking one hint at each puzzle.
-    final route = routesToEndings(case1).values
-        .reduce((a, b) => a.length >= b.length ? a : b);
-    final actions = <GameAction>[];
-    final states = [case1.start().state];
-    void act(GameAction action) {
-      actions.add(action);
-      states.add(accept(case1, states.last, action).state);
-    }
-
-    for (final action in route) {
-      if (s.nodes[states.last.nodeId] is PuzzleNode) act(const RequestHint());
-      act(action);
-    }
-    expect(s.nodes[states.last.nodeId], isA<EndingNode>());
-
-    final real = '${temp.path}/real';
-    var kills = 0;
-    for (var i = 0; i < states.length; i++) {
-      final previous = i == 0 ? null : states[i - 1];
-      kills += await killEverywhere(
-        real,
-        (store) async => expectSaved(store, s, states[i]),
-        (root) async {
-          final store = SaveFiles(root);
-          final result = await store.load(s);
-          var at = i - 1;
-          if (result is Loaded) {
-            expect(result.mainRefused, isNull);
-            expect(result.state, anyOf(states[i], previous));
-            if (result.state == states[i]) at = i;
-          } else {
-            expect(result, isA<NoSave>());
-            expect(previous, isNull);
-          }
-          // Play on from what survived, saving over the leftovers.
-          var state = at < 0 ? case1.start().state : (result as Loaded).state;
-          for (final action in actions.skip(at < 0 ? 0 : at)) {
-            state = accept(case1, state, action).state;
-          }
-          expect(state, states.last);
-          await expectSaved(store, s, states[i]);
-          expect((await loaded(store, s)).state, states[i]);
-        },
-      );
-      await expectSaved(SaveFiles(real), s, states[i]);
-    }
-    expect(kills, greaterThan(states.length * partials.length * 2));
+    await expectSurvivesKills(case1Steps(case1));
   }, timeout: const Timeout(Duration(minutes: 5)));
 
   group('a damaged main file', () {
@@ -232,7 +242,7 @@ void main() {
     test('loads the backup, says so and changes nothing', () async {
       final before = snapshot(temp.path);
       final result = await loaded(SaveFiles(temp.path));
-      expect((result.state, result.source), (first, SaveSource.backup));
+      expect((result.state, result.source), (first.state, SaveSource.backup));
       expect(result.mainRefused!.problem, SaveProblem.corrupt);
       expect(snapshot(temp.path), before);
     });
@@ -250,7 +260,7 @@ void main() {
         (store) async => expectSaved(store, scenario, third),
         (root) async {
           final result = await loaded(SaveFiles(root));
-          expect(result.state, anyOf(first, third));
+          expect(result.state, anyOf(first.state, third.state));
         },
       );
       expect(kills, greaterThan(0));
@@ -266,7 +276,10 @@ void main() {
       temp.path,
       (store) async => expectSaved(store, scenario, third),
       (root) async {
-        expect((await loaded(SaveFiles(root))).state, anyOf(second, third));
+        expect(
+          (await loaded(SaveFiles(root))).state,
+          anyOf(second.state, third.state),
+        );
       },
     );
     await expectSaved(store, scenario, third);
@@ -310,7 +323,7 @@ void main() {
       await expectSaved(
         SaveFiles(temp.path),
         newer.scenario,
-        newer.start().state,
+        Playthrough.start(newer),
       );
       await expectBlocked(SaveProblem.differentMajorVersion);
     });
@@ -344,7 +357,7 @@ void main() {
       expect(File(path('save.kept-2.json')).readAsStringSync(), 'junk one');
       expect(File(path('save.tmp')).existsSync(), isFalse);
       await expectSaved(store, scenario, first);
-      expect((await loaded(store)).state, first);
+      expect((await loaded(store)).state, first.state);
     });
   });
 
@@ -357,34 +370,47 @@ void main() {
     ) async {
       final result = await SaveFiles(root).load(scenario);
       if (result is Loaded) {
-        expect(result.state, second);
+        expect(result.state, second.state);
       } else {
         expect(result, isA<NoSave>());
       }
     });
   });
 
+  test('a huge file is read only in part and refused', () async {
+    Directory('${temp.path}/fx_case').createSync();
+    main().openSync(mode: FileMode.write)
+      ..truncateSync(maxSaveBytes * 4)
+      ..closeSync();
+    expect(
+      await const SaveFileSystem().read(main().path),
+      hasLength(maxSaveBytes + 1),
+    );
+    final result = await SaveFiles(temp.path).load(scenario);
+    expect((result as LoadRefused).problem, SaveProblem.corrupt);
+  });
+
   test('a leftover temporary file is ignored', () async {
     final store = SaveFiles(temp.path);
     await expectSaved(store, scenario, first);
     File(path('save.tmp')).writeAsStringSync('x' * 10000);
-    expect((await loaded(store)).state, first);
+    expect((await loaded(store)).state, first.state);
     await expectSaved(store, scenario, second);
-    expect((await loaded(store)).state, second);
+    expect((await loaded(store)).state, second.state);
   });
 
   test('saves made without waiting run in order', () async {
     final store = SaveFiles(temp.path);
-    final states = [first];
+    final steps = [first];
     for (final action in toReport) {
-      states.add(accept(engine, states.last, action).state);
+      steps.add(advance(steps.last, action));
     }
-    final results = [for (final s in states) store.save(scenario, s)];
+    final results = [for (final s in steps) store.save(scenario, s)];
     final last = store.load(scenario);
     expect(await Future.wait(results), everyElement(isA<SaveDone>()));
-    expect((await last as Loaded).state, states.last);
+    expect((await last as Loaded).state, steps.last.state);
     backup().copySync(main().path);
-    expect((await loaded(store)).state, states[states.length - 2]);
+    expect((await loaded(store)).state, steps[steps.length - 2].state);
   });
 
   test('file system failures are typed and lose nothing', () async {
@@ -398,7 +424,7 @@ void main() {
     final write = await full.save(scenario, second);
     expect((write as SaveRefused).problem, SaveProblem.writeFailed);
     // The queue goes on after a failure.
-    expect((await loaded(full)).state, first);
+    expect((await loaded(full)).state, first.state);
 
     final unreadable = SaveFiles(
       temp.path,
@@ -414,7 +440,7 @@ void main() {
   test('a state that could not be loaded again is not written', () async {
     final package = basicPackage();
     (package['case']! as Map<String, Object?>)['id'] = 'fx_two';
-    final other = engineFor(package).start().state;
+    final other = Playthrough.start(engineFor(package));
     final result = await SaveFiles(temp.path).save(scenario, other);
     expect((result as SaveRefused).problem, SaveProblem.otherCase);
     expect(snapshot(temp.path), isEmpty);

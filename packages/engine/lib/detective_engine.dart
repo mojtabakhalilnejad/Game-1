@@ -9,6 +9,7 @@ export 'src/engine.dart';
 export 'src/events.dart';
 export 'src/limits.dart' show maxSafeInteger, maxJsonDepth;
 export 'src/loader.dart' show parseScenario, scenarioFromMap;
+export 'src/playthrough.dart';
 export 'src/save.dart' hide crc32;
 export 'src/scenario.dart';
 export 'src/scenario_exception.dart';

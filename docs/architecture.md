@@ -53,7 +53,8 @@ flowchart TB
 ## Saves and versions
 | Rule | Detail |
 |---|---|
-| Content | save version, engine version (for diagnosis only), case id and version, current node, chapter, flags, evidence, timeline, threads, visited nodes, used options, solved puzzles, hints, action count, CRC32 (accidents, not tampering) |
+| Content | save version, engine version, case id and version, state (current node, chapter, flags, evidence, timeline, threads, visited nodes, used options, solved puzzles, hints, action count), journal (every accepted action and what it showed, as ids and text keys), CRC32 (accidents, not tampering) |
+| History | State and journal are one file. Under the same case and engine version the journal must replay to the state; after an update it is kept as written and replay starts again from the migrated state. At most 10000 actions and 8 MiB |
 | Timing | After every accepted action, written to a temporary file, flushed and renamed in; the previous save is kept as a backup |
 | Published ids | Never renamed, reused or deleted; a retired node points to its replacement (not yet in the schema) |
 | Package version | Patch: text and media. Minor: added content. Major: changed structure, needs a migration. A save loads under the same major at its version or higher; new flags start at their initial values and new open threads open |

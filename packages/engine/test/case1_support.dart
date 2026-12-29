@@ -11,6 +11,21 @@ import 'support.dart';
 
 const caseDirectory = 'scenarios/nilan-folio';
 
+/// Case 1 played to the ending with the longest shortest route, asking one hint
+/// at each puzzle: the playthrough after the opening and after every action.
+List<Playthrough> case1Steps(Engine engine) {
+  final route = routesToEndings(engine).values
+      .reduce((a, b) => a.length >= b.length ? a : b);
+  final steps = [Playthrough.start(engine)];
+  for (final action in route) {
+    if (engine.scenario.nodes[steps.last.state.nodeId] is PuzzleNode) {
+      steps.add(advance(steps.last, const RequestHint()));
+    }
+    steps.add(advance(steps.last, action));
+  }
+  return steps;
+}
+
 /// Every action worth trying: all open options, the right answer to a puzzle
 /// and every possible report.
 List<GameAction> actionsFrom(Engine engine, GameState state) {

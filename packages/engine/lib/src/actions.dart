@@ -12,15 +12,20 @@ sealed class GameAction {
       'hint' => const RequestHint(),
       'choose' => ChooseOption(read(map['option'])),
       'code' => SubmitCode(read(map['text'])),
-      'order' => SubmitOrder([
-        for (final item in read<List<Object?>>(map['items'])) read(item),
-      ]),
+      'order' => SubmitOrder(
+        List.unmodifiable([
+          for (final item in read<List<Object?>>(map['items']))
+            read<String>(item),
+        ]),
+      ),
       'evidence' => SubmitEvidence(read(map['evidence'])),
       'region' => SubmitRegion(read(map['region'])),
-      'accusation' => SubmitAccusation({
-        for (final e in read<Map<String, Object?>>(map['answers']).entries)
-          e.key: read(e.value),
-      }),
+      'accusation' => SubmitAccusation(
+        Map.unmodifiable({
+          for (final e in read<Map<String, Object?>>(map['answers']).entries)
+            e.key: read<String>(e.value),
+        }),
+      ),
       final type => throw FormatException("unknown action type '$type'"),
     };
     if (map.length != action.toJson().length) {

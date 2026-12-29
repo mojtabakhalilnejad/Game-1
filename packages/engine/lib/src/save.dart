@@ -2,8 +2,9 @@
 /// and the check of a restored state against its package.
 ///
 /// A save is one JSON object in exactly the form [SaveCodec.encode] writes:
-/// `save_version`, `engine_version`, `case_id`, `case_version`, `state` and,
-/// last, `crc32` of the object without it. Every format version must keep
+/// `save_version`, `engine_version`, `case_id`, `case_version`, `state`,
+/// `journal` (see `playthrough.dart`) and, last, `crc32` of the object without
+/// it. State and journal are one file, so they cannot drift apart. Every format version must keep
 /// `save_version` and that checksum rule, so an old engine can tell a newer
 /// save from a broken one.
 ///
@@ -13,10 +14,15 @@ library;
 
 import 'dart:convert';
 
+import 'engine.dart';
 import 'integrity.dart';
+import 'playthrough.dart';
 import 'scenario.dart';
 import 'state.dart';
 import 'version.dart';
+
+/// A larger save is refused before it is parsed.
+const maxSaveBytes = 8 * 1024 * 1024;
 
 /// Changes a save of format N into format N+1. The argument is the envelope
 /// without its checksum; `save_version` is set by the codec. Must be pure.
@@ -72,6 +78,9 @@ enum SaveProblem {
   /// Readable, but not a state play can be in with this package.
   invalidState,
 
+  /// The journal cannot be read, or does not lead to the saved state.
+  invalidHistory,
+
   /// The file system failed. Only `save_files.dart` reports these two.
   readFailed,
   writeFailed,
@@ -82,10 +91,12 @@ sealed class RestoreResult {
 }
 
 final class Restored extends RestoreResult {
-  const Restored(this.state);
+  const Restored(this.playthrough);
 
   /// Fits the package, and carries the package's case version.
-  final GameState state;
+  final Playthrough playthrough;
+
+  GameState get state => playthrough.state;
 }
 
 final class RestoreRefused extends RestoreResult {
@@ -99,7 +110,7 @@ final class RestoreRefused extends RestoreResult {
   String toString() => 'RestoreRefused(${problem.name}): $detail';
 }
 
-/// Turns states into save bytes and back. Pure.
+/// Turns playthroughs into save bytes and back. Pure.
 class SaveCodec {
   const SaveCodec({
     this.formatMigrations = saveMigrations,
@@ -111,13 +122,15 @@ class SaveCodec {
   /// The format this codec writes.
   int get saveVersion => 1 + formatMigrations.length;
 
-  List<int> encode(GameState state) {
+  List<int> encode(Playthrough playthrough) {
+    final state = playthrough.state;
     final body = <String, Object?>{
       'save_version': saveVersion,
       'engine_version': engineVersion,
       'case_id': state.caseId,
       'case_version': state.caseVersion,
       'state': state.toJson(),
+      'journal': playthrough.journalJson(),
     };
     return utf8.encode(jsonEncode({...body, 'crc32': _checksum(body)}));
   }
@@ -125,7 +138,10 @@ class SaveCodec {
   /// Never throws, whatever [bytes] holds.
   RestoreResult restore(List<int> bytes, Scenario scenario) {
     try {
-      return Restored(_checked(_stateJson(bytes, scenario), scenario));
+      if (bytes.length > maxSaveBytes) {
+        _refuse(SaveProblem.corrupt, '${bytes.length} bytes is too large');
+      }
+      return Restored(_playthrough(bytes, scenario));
     } on _Refusal catch (refusal) {
       return RestoreRefused(refusal.problem, refusal.detail);
     } catch (error) {
@@ -134,8 +150,27 @@ class SaveCodec {
     }
   }
 
-  /// The state data of [bytes], brought to a version [scenario] accepts.
-  Map<String, Object?> _stateJson(List<int> bytes, Scenario scenario) {
+  Playthrough _playthrough(List<int> bytes, Scenario scenario) {
+    final body = _envelope(bytes);
+    // Read before migrations, which may change the state's version.
+    final sameVersions =
+        body['case_version'] == scenario.info.version &&
+        body['engine_version'] == engineVersion;
+    final state = _checked(_stateJson(body, scenario), scenario);
+    try {
+      return Playthrough.restore(
+        Engine(scenario),
+        state,
+        body['journal'],
+        replay: sameVersions,
+      );
+    } on FormatException catch (error) {
+      _refuse(SaveProblem.invalidHistory, error.message);
+    }
+  }
+
+  /// The envelope of [bytes] in the current format, without its checksum.
+  Map<String, Object?> _envelope(List<int> bytes) {
     final text = utf8.decode(bytes);
     var body = _object(jsonDecode(text), SaveProblem.corrupt, 'envelope');
     // Refuses reformatted text and repeated keys.
@@ -168,10 +203,19 @@ class SaveCodec {
       'case_id',
       'case_version',
       'state',
+      'journal',
     };
     if (body.length != fields.length || !fields.every(body.containsKey)) {
       _refuse(SaveProblem.corrupt, 'wrong envelope fields');
     }
+    return body;
+  }
+
+  /// The state data of [body], brought to a version [scenario] accepts.
+  Map<String, Object?> _stateJson(
+    Map<String, Object?> body,
+    Scenario scenario,
+  ) {
     final state = _object(body['state'], SaveProblem.corrupt, 'state');
     if (body['engine_version'] is! String ||
         body['case_id'] != state['case_id'] ||
@@ -308,14 +352,19 @@ Map<String, Object?> _object(Object? value, SaveProblem problem, String name) =>
 String _checksum(Map<String, Object?> body) =>
     crc32(utf8.encode(jsonEncode(body))).toRadixString(16).padLeft(8, '0');
 
+final _crcTable = List<int>.generate(256, (byte) {
+  var crc = byte;
+  for (var bit = 0; bit < 8; bit++) {
+    crc = (crc >> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return crc;
+});
+
 /// CRC-32 as used by zip and PNG.
 int crc32(List<int> bytes) {
   var crc = 0xffffffff;
   for (final byte in bytes) {
-    crc ^= byte;
-    for (var bit = 0; bit < 8; bit++) {
-      crc = (crc >> 1) ^ (0xedb88320 & -(crc & 1));
-    }
+    crc = (crc >> 8) ^ _crcTable[(crc ^ byte) & 0xff];
   }
   return crc ^ 0xffffffff;
 }

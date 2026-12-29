@@ -24,9 +24,14 @@ import 'detective_engine.dart';
 class SaveFileSystem {
   const SaveFileSystem();
 
-  /// Null if there is no such file.
-  Future<List<int>?> read(String path) async =>
-      await File(path).exists() ? File(path).readAsBytes() : null;
+  /// Null if there is no such file. Reads no more than one byte over
+  /// [maxSaveBytes], enough for the codec to refuse a huge file.
+  Future<List<int>?> read(String path) async {
+    if (!await File(path).exists()) return null;
+    final bytes = <int>[];
+    await File(path).openRead(0, maxSaveBytes + 1).forEach(bytes.addAll);
+    return bytes;
+  }
 
   Future<bool> exists(String path) => File(path).exists();
 
@@ -62,8 +67,9 @@ final class NoSave extends LoadResult {
 }
 
 final class Loaded extends LoadResult {
-  const Loaded(this.state, this.source, {this.mainRefused});
-  final GameState state;
+  const Loaded(this.playthrough, this.source, {this.mainRefused});
+  final Playthrough playthrough;
+  GameState get state => playthrough.state;
   final SaveSource source;
 
   /// Why the newest save was passed over. Null if it was used, or if an
@@ -113,6 +119,25 @@ class SaveFiles {
 
   Future<void> _queue = Future.value();
 
+  /// The last few contents found good, so that a save does not replay the
+  /// journals of the files already there again. Compared byte for byte.
+  final List<({Scenario scenario, List<int> bytes, Restored result})> _good =
+      [];
+
+  RestoreResult _restore(List<int> bytes, Scenario scenario) {
+    for (final good in _good) {
+      if (identical(good.scenario, scenario) && _same(good.bytes, bytes)) {
+        return good.result;
+      }
+    }
+    final result = codec.restore(bytes, scenario);
+    if (result is Restored) {
+      _good.add((scenario: scenario, bytes: bytes, result: result));
+      if (_good.length > 3) _good.removeAt(0);
+    }
+    return result;
+  }
+
   Future<T> _inTurn<T>(Future<T> Function() task) {
     final result = _queue.then((_) => task());
     _queue = result.then<void>((_) {}, onError: (Object _) {});
@@ -123,14 +148,14 @@ class SaveFiles {
   Future<LoadResult> load(Scenario scenario) => _inTurn(() async {
     final paths = _Paths(root, scenario.info.id);
     final main = await _inspect(paths.main, scenario);
-    if (main?.result case Restored(:final state)) {
-      return Loaded(state, SaveSource.main);
+    if (main?.result case Restored(:final playthrough)) {
+      return Loaded(playthrough, SaveSource.main);
     }
     final mainRefused = main?.result as RestoreRefused?;
     final backup = await _inspect(paths.backup, scenario);
     return switch (backup?.result) {
-      Restored(:final state) => Loaded(
-        state,
+      Restored(:final playthrough) => Loaded(
+        playthrough,
         SaveSource.backup,
         mainRefused: mainRefused,
       ),
@@ -143,14 +168,14 @@ class SaveFiles {
     };
   });
 
-  /// Makes [state] the newest save; the one it replaces becomes the backup.
-  /// Call after every accepted action.
-  Future<SaveResult> save(Scenario scenario, GameState state) =>
+  /// Makes [playthrough] the newest save; the one it replaces becomes the
+  /// backup. Call after every accepted action.
+  Future<SaveResult> save(Scenario scenario, Playthrough playthrough) =>
       _inTurn(() async {
         final paths = _Paths(root, scenario.info.id);
-        final bytes = codec.encode(state);
+        final bytes = codec.encode(playthrough);
         // Never write a file that could not be loaded again.
-        if (codec.restore(bytes, scenario) case final RestoreRefused refused) {
+        if (_restore(bytes, scenario) case final RestoreRefused refused) {
           return SaveRefused(refused.problem, refused.detail);
         }
         try {
@@ -213,7 +238,7 @@ class SaveFiles {
       final bytes = await files.read(path);
       return bytes == null
           ? null
-          : (bytes: bytes, result: codec.restore(bytes, scenario));
+          : (bytes: bytes, result: _restore(bytes, scenario));
     } on FileSystemException catch (error) {
       return (
         bytes: null,
