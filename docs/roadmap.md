@@ -33,6 +33,8 @@ Still open before Phase 1 ends:
 - about 5 people who do not know the story play it: is it fair, clear and fun, and how long does it take;
 - a decision on one fixed signing key for test APKs. Without it a new test APK cannot update an older one, and removing the old one deletes the saved game.
 
+Known and unexplained: on 2026-12-29 one cold start on the Android 8.1 emulator showed only the splash screen for 10 seconds, without a crash. It has not come back in 220 later cold starts on both emulators. The cause is not known. A failed start still fails CI and now saves what the app was doing.
+
 Before Phase 2: a private scenario repository, provided by the Product Owner (ADR 0002).
 
 Phase 2: second case with a different structure, validator improvements, authoring guide tested by writing case 2.
@@ -95,7 +97,10 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Emulator-only guard | 82,489 |
 | APK size, guard and final numbers | 92,748 |
 | Text and path parity | 129,501 |
-| **Total** | **3,834,149** |
+| Private case setup | 172,824 |
+| Private case boundary | 90,320 |
+| Emulator start diagnosis | 376,821 |
+| **Total** | **4,474,114** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
