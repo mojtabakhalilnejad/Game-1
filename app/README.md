@@ -202,6 +202,28 @@ change settings, install and, for the playthrough and the measurement, uninstall
 the app with its saved game (the measurement also restarts adb as root), so they
 stop on anything that is not a verified emulator.
 
+Every start after a force stop waits, at most 5 s, until the app has no process,
+so it is a true cold start; the step fails if the process stays. A start is good
+only if it is `Status: ok` and the started process then logs `STARTUP
+first-frame` and `STARTUP library loaded` within 30 s. Otherwise the step fails,
+without a retry, after the scripts have printed and saved `start-failure-*`
+files (process state, activity and window state, its log lines, a screenshot
+and, only with a root adb as in the measuring step, thread stacks). The measuring step also cold starts the uncompressed myket APK up to
+20 more times (`MEASURE stress` lines). So few starts can show a hang, but
+cannot rule one out.
+
+Every flavor writes `STARTUP main`, `runApp`, `first-frame` (rasterized) and
+`library loaded` or `failed`, each with the milliseconds since `main`, to logcat
+(`lib/startup_log.dart`). The scripts print `first-frame` and `library loaded`
+for every start, next to `TotalTime` in the measuring step. The native
+stacks are saved whole (`*-native-*-all.txt`) and printed for the raster, main,
+ui, RenderThread and emulator graphics threads.
+
+While a chosen emulator does not answer, the scripts ask it again, read-only,
+for up to 5 minutes (30 s in later CI steps after that). A definite answer that
+it is not an emulator stops them at once. In CI a refusal also prints the end of
+the emulator's log and whether its process runs.
+
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.
 
