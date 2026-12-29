@@ -161,6 +161,7 @@ jobs:
       - name: Smoke test
         timeout-minutes: 20
         run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_smoke.py --apk apks/app-x86_64-mock-release.apk \
             --sha "$BUILD_SHA" --out emulator-out
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
