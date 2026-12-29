@@ -1,5 +1,10 @@
+import contextlib
+import io
 import pathlib
+import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 import emulator_smoke as smoke
 
@@ -69,6 +74,116 @@ class CrashTest(unittest.TestCase):
             ]
         )
         self.assertEqual(smoke.crash_lines(log, {100}), [])
+
+
+def answer(stdout, code=0):
+    return subprocess.CompletedProcess([], code, stdout.encode(), b"")
+
+
+ALIVE = answer("100\r\npidof-exit=0\r\n")
+DEAD = answer("pidof-exit=1\n")
+OFFLINE = answer("", code=1)
+SILENT = subprocess.TimeoutExpired("adb", 20)
+
+
+class AliveTest(unittest.TestCase):
+    def setUp(self):
+        self.phone = smoke.Phone(pathlib.Path("unused"))
+        self.phone.new_launch()
+
+    def check(self, *answers):
+        """Runs check_alive; returns the failure text and the number of calls."""
+        with (
+            mock.patch.object(
+                smoke.subprocess, "run", side_effect=list(answers)
+            ) as run,
+            mock.patch.object(smoke.time, "sleep"),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                self.phone.check_alive()
+            except smoke.SmokeFailure as failure:
+                return str(failure), run.call_count
+        return None, run.call_count
+
+    def test_reads_only_definite_answers(self):
+        self.assertEqual(smoke.read_pidof("7 8\npidof-exit=0"), {7, 8})
+        self.assertEqual(smoke.read_pidof("pidof-exit=1"), set())
+        for unclear in (
+            "",
+            "100",
+            "pidof-exit=0",
+            "pidof-exit=127",
+            "error: closed\npidof-exit=1",
+        ):
+            self.assertIsNone(smoke.read_pidof(unclear), unclear)
+
+    def test_a_missing_process_fails_at_once(self):
+        self.assertEqual(self.check(DEAD, ALIVE), ("the app process died", 1))
+
+    def test_no_answer_is_asked_again(self):
+        self.assertEqual(self.check(OFFLINE, SILENT, ALIVE), (None, 3))
+        self.assertEqual(self.phone.pids, {100})
+
+    def test_a_death_after_no_answer_still_fails(self):
+        self.assertEqual(self.check(SILENT, DEAD), ("the app process died", 2))
+
+    def test_lasting_silence_blames_adb_not_the_app(self):
+        for silence in (OFFLINE, SILENT, answer("")):
+            text, calls = self.check(*[silence] * smoke.ADB_ATTEMPTS)
+            self.assertTrue(text.startswith("adb gave no answer"), text)
+            self.assertNotIn("died", text)
+            self.assertEqual(calls, smoke.ADB_ATTEMPTS)
+
+    def test_a_new_pid_within_a_launch_fails(self):
+        restarted = answer("200\npidof-exit=0\n")
+        self.assertIsNone(self.check(ALIVE)[0])
+        self.assertIn("restarted on its own", self.check(restarted)[0])
+        self.phone.new_launch()
+        self.assertIsNone(self.check(restarted)[0])
+
+
+class DiagnosticsTest(unittest.TestCase):
+    def test_prints_the_apps_lines_and_the_deaths(self):
+        with tempfile.TemporaryDirectory() as out:
+            phone = smoke.Phone(pathlib.Path(out))
+            phone.pids, phone.launches = {100}, [{100}]
+            killed = line(
+                f"Process {smoke.PACKAGE} (pid 100) has died", "ActivityManager"
+            )
+            lmk = line("Killing 'x' (7)", "lowmemorykiller", pid=7)
+            phone.log.write_text(
+                "\n".join(
+                    [line(f"own {i}") for i in range(200)]
+                    + [line("unrelated", "art", pid=7), killed, lmk]
+                )
+            )
+            with mock.patch.object(smoke.subprocess, "run", side_effect=SILENT):
+                text = smoke.diagnostics(phone)
+        for expected in ("[[100]]", killed, lmk, "own 199", "(no answer)"):
+            self.assertIn(expected, text)
+        self.assertNotIn("unrelated", text)
+        self.assertNotIn("own 100\n", text)
+        self.assertLess(len(text.splitlines()), 200)
+
+    def test_a_failed_run_prints_them(self):
+        stderr = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(
+                smoke.sys, "argv", ["x", "--apk", "a", "--sha", SHA, "--out", out]
+            ),
+            mock.patch.object(smoke.Phone, "wait_for_boot"),
+            mock.patch.object(smoke, "adb", return_value=b""),
+            mock.patch.object(smoke.subprocess, "Popen"),
+            mock.patch.object(smoke, "drive", side_effect=smoke.SmokeFailure("broken")),
+            mock.patch.object(smoke.time, "sleep"),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(stderr),
+        ):
+            self.assertEqual(smoke.main(), 1)
+        self.assertIn("--- pids seen, per launch ---", stderr.getvalue())
+        self.assertIn("FAILED: broken", stderr.getvalue())
 
 
 class UiTest(unittest.TestCase):

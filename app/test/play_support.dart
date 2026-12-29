@@ -1,0 +1,130 @@
+import 'dart:io';
+
+import 'package:detective_engine/detective_engine.dart';
+import 'package:detective_engine/save_files.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:game_app/main.dart';
+import 'package:game_app/ui/components/chat_list_row.dart';
+import 'package:game_app/ui/play/case_screen.dart';
+import 'package:game_app/ui/play/chat_screen.dart';
+import 'package:game_app/ui/session/case_bundle.dart';
+import 'package:game_app/ui/session/game_session.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'case_support.dart';
+import 'support.dart';
+
+/// Saves in memory: real disk futures do not finish in a widget test.
+class MemoryFileSystem extends SaveFileSystem {
+  final Map<String, List<int>> saved = {};
+  bool failing = false;
+
+  @override
+  Future<List<int>?> read(String path) async => saved[path];
+  @override
+  Future<bool> exists(String path) async => saved.containsKey(path);
+  @override
+  Future<void> createDirectory(String path) async {}
+  @override
+  Future<void> writeFlushed(String path, List<int> bytes) async {
+    if (failing) throw FileSystemException('full (test)', path);
+    saved[path] = bytes;
+  }
+
+  @override
+  Future<void> rename(String from, String to) async {
+    if (failing) throw FileSystemException('read only (test)', from);
+    saved[to] = saved.remove(from)!;
+  }
+
+  @override
+  Future<void> delete(String path) async => saved.remove(path);
+}
+
+/// Case 1 read from disk, played through the whole app.
+class Game {
+  Game({MemoryFileSystem? files, CaseBundle? bundle})
+    : files = files ?? MemoryFileSystem(),
+      bundle = bundle ?? caseBundle();
+
+  final MemoryFileSystem files;
+  final CaseBundle bundle;
+  late GameSession session;
+
+  String path(String name) => 'root/${bundle.scenario.info.id}/$name';
+
+  String text(String? key) => bundle.text(key);
+  String get title => text(bundle.scenario.info.titleKey);
+
+  /// Writes a save before the app starts.
+  Future<void> save(Playthrough game) async {
+    await SaveFiles('root', files: files).save(bundle.scenario, game);
+  }
+
+  Widget app() {
+    final saves = SaveFiles('root', files: files);
+    return MainApp(
+      // A new key: the app starts again, as after being closed.
+      key: UniqueKey(),
+      developerTools: false,
+      platform: const FakePlatform(),
+      load: () async => [session = GameSession(bundle, saves)],
+    );
+  }
+
+  Future<void> start(WidgetTester tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+  }
+
+  /// Home, then the case.
+  Future<void> openCase(WidgetTester tester) async {
+    await start(tester);
+    await tester.ensureVisible(find.byType(FilledButton).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(FilledButton).first);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> openThread(WidgetTester tester, String threadId) async {
+    await tester.tap(
+      find.widgetWithText(ChatListRow, bundle.threadTitle(threadId)),
+    );
+    await tester.pumpAndSettle();
+  }
+}
+
+void reduceMotion(WidgetTester tester, {bool screenReader = false}) {
+  tester.platformDispatcher.accessibilityFeaturesTestValue =
+      FakeAccessibilityFeatures(
+        disableAnimations: true,
+        accessibleNavigation: screenReader,
+      );
+  addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+}
+
+void lifecycle(WidgetTester tester, List<AppLifecycleState> states) {
+  for (final state in states) {
+    tester.binding.handleAppLifecycleStateChanged(state);
+  }
+}
+
+void leaveApp(WidgetTester tester) => lifecycle(tester, [
+  AppLifecycleState.inactive,
+  AppLifecycleState.hidden,
+  AppLifecycleState.paused,
+]);
+
+void returnToApp(WidgetTester tester) => lifecycle(tester, [
+  AppLifecycleState.hidden,
+  AppLifecycleState.inactive,
+  AppLifecycleState.resumed,
+]);
+
+/// The `Text` widgets on screen.
+Iterable<String> textsOnScreen(WidgetTester tester) => tester
+    .widgetList<Text>(find.byType(Text))
+    .map((t) => t.data ?? t.textSpan!.toPlainText());
+
+final chatScreen = find.byType(ChatScreen);
+final caseScreen = find.byType(CaseScreen);

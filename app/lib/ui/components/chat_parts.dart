@@ -27,6 +27,59 @@ class SystemMessage extends StatelessWidget {
   }
 }
 
+/// A clue the player found: a solid turquoise edge and a pin.
+class ClueLine extends StatelessWidget {
+  const ClueLine(this.title, {super.key});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: Spacing.xl,
+        vertical: Spacing.sm,
+      ),
+      child: MergeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Spacing.md,
+            vertical: Spacing.sm,
+          ),
+          decoration: BoxDecoration(
+            border: Border.all(color: AppColors.turquoise),
+            borderRadius: BorderRadius.circular(Radii.md),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.push_pin_outlined,
+                size: 20,
+                color: AppColors.turquoise,
+              ),
+              const SizedBox(width: Spacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      Strings.clue,
+                      style: TextStyles.caption.copyWith(
+                        color: AppColors.turquoise,
+                      ),
+                    ),
+                    ContentText(title, style: TextStyles.small),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class DateSeparator extends StatelessWidget {
   const DateSeparator(this.date, {super.key});
 

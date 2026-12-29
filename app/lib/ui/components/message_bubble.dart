@@ -14,14 +14,16 @@ class MessageBubble extends StatelessWidget {
   const MessageBubble({
     super.key,
     required this.sender,
-    required this.time,
+    this.time,
     required this.child,
     this.outgoing = false,
   });
 
   /// Read by a screen reader before the message. Ignored for [outgoing].
   final String sender;
-  final String time;
+
+  /// Null where the case gives no time.
+  final String? time;
   final Widget child;
   final bool outgoing;
 
@@ -67,15 +69,16 @@ class MessageBubble extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     child,
-                    Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Text(
-                        toPersianDigits(time),
-                        style: TextStyles.caption.copyWith(
-                          color: AppColors.textMuted,
+                    if (time != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Text(
+                          toPersianDigits(time!),
+                          style: TextStyles.caption.copyWith(
+                            color: AppColors.textMuted,
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -132,6 +135,49 @@ class ImageContent extends StatelessWidget {
           ContentText(caption!),
         ],
       ],
+    );
+  }
+}
+
+/// Stands where a picture or a sound will be: says that it is missing and
+/// what it is.
+class MediaPlaceholder extends StatelessWidget {
+  const MediaPlaceholder({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.alt,
+  });
+
+  final IconData icon;
+  final String label;
+  final String alt;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 240,
+      padding: const EdgeInsets.all(Spacing.md),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.outline),
+        borderRadius: BorderRadius.circular(Radii.sm),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: Spacing.sm,
+        children: [
+          Icon(icon, size: 32, color: AppColors.textMuted),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyles.caption.copyWith(color: AppColors.amber),
+          ),
+          ContentText(
+            alt,
+            style: TextStyles.small.copyWith(color: AppColors.textMuted),
+          ),
+        ],
+      ),
     );
   }
 }
