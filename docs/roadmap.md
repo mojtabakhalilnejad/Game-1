@@ -80,7 +80,10 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Emulator playthrough | 249,659 |
 | Chat scroll fix | 45,633 |
 | Case 1 proof | 82,940 |
-| **Total** | **3,260,755** |
+| Chat scroll, extra tests | 87,057 |
+| APK size, second round | 90,965 |
+| Release validation | 90,634 |
+| **Total** | **3,529,411** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
