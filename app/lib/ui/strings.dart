@@ -13,6 +13,9 @@ abstract final class Strings {
   static const loading = 'در حال آماده‌سازی…';
   static const somethingWrong = 'مشکلی پیش آمد';
 
+  /// Shown where a case text is not in the installed package.
+  static const textUnavailable = '[متن در دسترس نیست]';
+
   // Chat.
   static String lastSeen(String time) =>
       'آخرین بازدید ${toPersianDigits(time)}';

@@ -1,7 +1,7 @@
 # game_app
 
-The game client. So far: the theme, the reusable right-to-left components and,
-in the mock flavor only, the technology proof of
+The game client. So far: the theme, the reusable right-to-left components, the
+session layer (no screens use it yet) and, in the mock flavor only, the technology proof of
 `docs/adr/0001-client-technology.md`. All sample text is invented.
 
 ## Layout
@@ -11,12 +11,24 @@ in the mock flavor only, the technology proof of
 | `lib/ui/theme/` | Colour, spacing, radius, type and motion tokens; the theme |
 | `lib/ui/components/` | Components, fed by parameters; no story text or ids |
 | `lib/ui/strings.dart` | Every interface label |
+| `lib/ui/session/` | Loads a bundled case, plays and saves it, and turns its history into chat threads |
 | `lib/ui/display_text.dart`, `content_text.dart` | Persian digits, mixed-direction text |
 | `lib/proof/` | Benchmark, report, cold start and component gallery; mock flavor only |
 | `assets/fonts/SOURCES.md` | Font origin, hashes and licences |
 
 Show authored text with `ContentText` and numbers through `toPersianDigits`.
 Incoming bubbles are on the right, the player's on the left.
+
+## Cases and saves
+
+A case is bundled by depending on its folder in `pubspec.yaml`; the folder's own
+data-only `pubspec.yaml` lists the files. The app finds every bundled `case.json`
+in the asset manifest, so no code names a case. Add each media folder to the
+case's `pubspec.yaml` when its first file exists (a test fails otherwise).
+
+Saves are in `saves/` under Android's no-backup directory, so they are not in
+cloud backup or device transfer, and are lost when the app is uninstalled. What
+was read in a chat is not saved: restored messages count as read.
 
 ## Toolchain
 

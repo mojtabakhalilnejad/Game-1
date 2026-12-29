@@ -1,0 +1,221 @@
+/// One case being played: loads, applies actions and saves.
+library;
+
+import 'package:detective_engine/detective_engine.dart';
+import 'package:detective_engine/save_files.dart';
+import 'package:flutter/foundation.dart';
+
+import 'case_bundle.dart';
+import 'projection.dart';
+
+sealed class SessionState {
+  const SessionState();
+
+  /// Null when there is nothing to show.
+  Playthrough? get game => null;
+
+  /// Why the newest progress is not on disk, or null. Play goes on; offer
+  /// [GameSession.retry].
+  SaveProblem? get unsaved => null;
+}
+
+final class SessionLoading extends SessionState {
+  const SessionLoading();
+}
+
+/// The saves cannot be used and were left as they are. Offer
+/// [GameSession.retry] and [GameSession.startOver].
+final class SessionRefused extends SessionState {
+  const SessionRefused(this.problem);
+  final SaveProblem problem;
+}
+
+final class SessionPlaying extends SessionState {
+  const SessionPlaying(this.game, {this.unsaved});
+  @override
+  final Playthrough game;
+  @override
+  final SaveProblem? unsaved;
+
+  /// Pass to [GameSession.apply] with an action chosen on this state.
+  int get step => game.state.actionCount;
+}
+
+final class SessionEnded extends SessionState {
+  const SessionEnded(this.game, this.endingId, {this.unsaved});
+  @override
+  final Playthrough game;
+  final String endingId;
+  @override
+  final SaveProblem? unsaved;
+}
+
+/// No more actions fit. With a [game] its history can be read; without one (an
+/// updated case refused the save) it cannot. Offer [GameSession.startOver].
+final class SessionHistoryFull extends SessionState {
+  const SessionHistoryFull({this.game, this.unsaved});
+  @override
+  final Playthrough? game;
+  @override
+  final SaveProblem? unsaved;
+}
+
+/// Listen for changes of [state] and [threads].
+///
+/// Each accepted action is written at once, without blocking the next frame on
+/// disk. Pausing the app needs no handling: the write goes on, and if Android
+/// kills the process first, the previous save is still whole.
+class GameSession extends ChangeNotifier {
+  /// Use one [SaveFiles] for the whole app: it keeps reads and writes in order.
+  GameSession(this.bundle, this.saves);
+
+  final CaseBundle bundle;
+  final SaveFiles saves;
+
+  SessionState _state = const SessionLoading();
+  SessionState get state => _state;
+
+  /// The newest save was unreadable and the one before it was loaded.
+  bool get recoveredFromBackup => _recovered;
+  bool _recovered = false;
+
+  // Read marks live in memory only. What was restored counts as read.
+  final Map<String, int> _seen = {};
+  int _seenThrough = -1;
+
+  /// Changes when the playthrough is replaced, to drop late save results.
+  int _generation = 0;
+  Future<void> _saving = Future.value();
+  bool _disposed = false;
+
+  /// Completes when every save asked for so far is done.
+  Future<void> get saved => _saving;
+
+  /// The chat threads of the current playthrough.
+  List<ThreadView> get threads {
+    final game = _state.game;
+    return game == null
+        ? const []
+        : projectThreads(
+            bundle.scenario,
+            game,
+            seen: _seen,
+            seenThrough: _seenThrough,
+          );
+  }
+
+  void markRead(String threadId) {
+    final game = _state.game;
+    if (game == null) return;
+    final latest = game.history.length - 1;
+    if (_seen[threadId] == latest) return;
+    _seen[threadId] = latest;
+    _notify();
+  }
+
+  /// Loads the save, or starts the case if there is none.
+  Future<void> open() async {
+    final generation = ++_generation;
+    _show(const SessionLoading());
+    final result = await saves.load(bundle.scenario);
+    if (generation != _generation) return;
+    _seen.clear();
+    _recovered = false;
+    switch (result) {
+      case NoSave():
+        _seenThrough = -1;
+        _showGame(Playthrough.start(bundle.engine));
+      case Loaded(:final playthrough, :final mainRefused):
+        _seenThrough = playthrough.history.length - 1;
+        _recovered = mainRefused != null;
+        _showGame(playthrough);
+      case LoadRefused(problem: SaveProblem.historyFull):
+        _show(const SessionHistoryFull());
+      case LoadRefused(:final problem):
+        _show(SessionRefused(problem));
+    }
+  }
+
+  /// Applies [action], chosen when the playthrough was at [step]. Returns null
+  /// and does nothing if that is no longer so (a second tap) or if not playing.
+  /// Otherwise returns the engine's result: live events, or why it was refused.
+  StepResult? apply(GameAction action, {required int step}) {
+    final current = _state;
+    if (current is! SessionPlaying || current.step != step) return null;
+    final (:playthrough, :result) = current.game.apply(action);
+    if (result.rejection == null) {
+      // Queued before listeners run, so one that applies again saves later.
+      _save(playthrough);
+      _showGame(playthrough, unsaved: current.unsaved);
+    }
+    return result;
+  }
+
+  /// After a refusal, loads again; after a failed write, writes again.
+  Future<void> retry() async {
+    final current = _state;
+    if (current is SessionLoading) return;
+    final game = current.game;
+    if (game == null) return open();
+    if (current.unsaved != null) _save(game);
+    await _saving;
+  }
+
+  /// Only when the player asks. The old save files are kept. False if they
+  /// could not be set aside; the state is then as before.
+  Future<bool> startOver() async {
+    final before = _state;
+    if (before is SessionLoading) return false;
+    final generation = ++_generation;
+    _show(const SessionLoading());
+    final result = await saves.startOver(bundle.scenario.info.id);
+    if (generation != _generation) return false;
+    if (result case SaveRefused(:final problem)) {
+      final game = before.game;
+      game == null ? _show(before) : _showGame(game, unsaved: problem);
+      return false;
+    }
+    _seen.clear();
+    _seenThrough = -1;
+    _recovered = false;
+    _showGame(Playthrough.start(bundle.engine));
+    return true;
+  }
+
+  void _save(Playthrough game) {
+    final generation = _generation;
+    _saving = saves.save(bundle.scenario, game).then((result) {
+      final latest = _state.game;
+      if (generation != _generation || latest == null) return;
+      final problem = result is SaveRefused ? result.problem : null;
+      if (problem != _state.unsaved) _showGame(latest, unsaved: problem);
+    });
+  }
+
+  void _showGame(Playthrough game, {SaveProblem? unsaved}) {
+    final node = bundle.scenario.nodes[game.state.nodeId];
+    _show(switch (node) {
+      EndingNode(:final ending) => SessionEnded(game, ending, unsaved: unsaved),
+      _ when game.history.length > maxHistorySteps => SessionHistoryFull(
+        game: game,
+        unsaved: unsaved,
+      ),
+      _ => SessionPlaying(game, unsaved: unsaved),
+    });
+  }
+
+  void _show(SessionState state) {
+    _state = state;
+    _notify();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
