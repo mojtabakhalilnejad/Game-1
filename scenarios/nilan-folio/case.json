@@ -2,7 +2,7 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "engine": {
    "min": "0.1.0",
    "max_exclusive": "0.2.0"
@@ -81,13 +81,6 @@
    "path": "assets/images/camera_still.webp",
    "alt_key": "asset.img_camera_still",
    "status": "final"
-  },
-  {
-   "id": "aud_laleh_voice",
-   "kind": "audio",
-   "path": "assets/audio/laleh_voice.ogg",
-   "alt_key": "asset.aud_laleh_voice",
-   "status": "planned"
   },
   {
    "id": "img_receipt",
@@ -170,8 +163,7 @@
    "id": "ev_laleh_voice",
    "kind": "recording",
    "title_key": "ev.ev_laleh_voice.title",
-   "body_key": "ev.ev_laleh_voice.body",
-   "asset": "aud_laleh_voice"
+   "body_key": "ev.ev_laleh_voice.body"
   },
   {
    "id": "ev_photo_before",
@@ -626,7 +618,6 @@
    "thread": "th_taraneh",
    "from": "taraneh",
    "text_key": "node.h_t7",
-   "asset": "aud_laleh_voice",
    "effects": [
     {
      "add_evidence": "ev_laleh_voice"

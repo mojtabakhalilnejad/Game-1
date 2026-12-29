@@ -15,5 +15,5 @@ jobs:
       - run: .venv/bin/python -m unittest discover -s tools/validator/tests
       - run: |
           for case in scenarios/*/; do
-            .venv/bin/python tools/validator/validate.py "$case"
+            .venv/bin/python tools/validator/validate.py --release "$case"
           done
