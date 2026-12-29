@@ -94,7 +94,8 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Release validation | 90,634 |
 | Emulator-only guard | 82,489 |
 | APK size, guard and final numbers | 92,748 |
-| **Total** | **3,704,648** |
+| Text and path parity | 129,501 |
+| **Total** | **3,834,149** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 

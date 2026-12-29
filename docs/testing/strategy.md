@@ -25,7 +25,7 @@ Rules:
 - 65 validator tests; case 1 passes `--release` with 0 errors and 0 warnings, 984 play states, three endings.
 - 367 engine tests and 229 Flutter tests, including screenshots at 320 and 480 dp.
 - Emulators, Android 7.0 and 8.1: the release build plays case 1 to `end_truth`, with 12 of 12 checks (typed codes, a hint, a wrong answer, a zoomed picture, all five puzzles, two forced restarts).
-- Largest APK 9,743,240 bytes; at most 27,205,632 bytes installed.
+- Largest APK 9,743,240 bytes. APK + extracted native libraries (excludes compiled code and app data), measured x86_64: 27,205,632 bytes. With both included, that build takes 28,778,496 bytes.
 
 Not tested: a full play on a real phone, TalkBack, a phone's own Persian keyboard, 16 KB pages, speed on a 2 GB phone, and people who do not know the story.
 
