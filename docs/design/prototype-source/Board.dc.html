@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>دفترچه</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Vazirmatn:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+a{color:#F2B65C;text-decoration:none}a:hover{color:#FFD08A}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0;text-align:right}
+a:focus-visible,button:focus-visible{outline:2px solid #7FD0C4;outline-offset:2px}
+.t{font-family:Lalezar,Vazirmatn,sans-serif;font-weight:400}
+.in{animation:in .35s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.in{animation:none}*{transition:none!important}}
+</style>
+</helmet>
+<div lang="fa" dir="rtl" style="width:390px;height:844px;overflow:hidden;position:relative;display:flex;flex-direction:column;background:radial-gradient(120% 55% at 92% -6%, rgba(242,182,92,.20), rgba(242,182,92,.05) 45%, rgba(11,23,28,0) 70%), #0B171C;color:#ECE4D0;font-family:Vazirmatn,sans-serif;font-size:15px;line-height:1.8">
+
+<header style="display:flex;align-items:center;gap:8px;padding:10px 10px 0"><a href="Evidence.dc.html" aria-label="برگشت به مدارک" style="width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:22px;color:#ECE4D0"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a><h1 class="t" style="margin:0;font-size:28px;flex:1;line-height:1.5">دفترچه‌ی بازرس</h1><a href="Main.dc.html" style="min-width:48px;justify-content:center;min-height:44px;display:flex;align-items:center;padding:0 10px;font-size:13px;font-weight:700">خانه</a></header>
+<div role="group" aria-label="بخش دفترچه" style="margin:6px 20px 0;display:flex;gap:4px;background:#14262D;border-radius:14px;padding:4px">
+<button type="button" onClick="{{ showT }}" aria-pressed="{{ isT }}" style="{{ tStyle }}">خط زمانی</button>
+<button type="button" onClick="{{ showP }}" aria-pressed="{{ isP }}" style="{{ pStyle }}">آدم‌ها</button></div>
+<div style="flex:1;min-height:0;overflow-y:auto;padding:12px 20px">
+<sc-if value="{{ isT }}" hint-placeholder-val="{{ true }}">
+<p style="margin:0 0 8px;font-size:13px;color:#9DB2B4">پنج‌شنبه ۲۶ آذر، شبِ قطعی</p>
+<ol style="list-style:none;margin:0;padding:0">
+<sc-for list="{{ events }}" as="e" hint-placeholder-count="5">
+<li><button type="button" onClick="{{ e.pick }}" aria-expanded="{{ e.open }}" style="width:100%;min-height:72px;display:flex;gap:12px;align-items:stretch">
+<bdi dir="ltr" class="t" style="width:52px;flex:none;font-size:22px;line-height:1.6;padding-top:6px;color:{{ e.color }};text-align:center">{{ e.time }}</bdi>
+<span aria-hidden="true" style="width:14px;flex:none;position:relative;display:flex;justify-content:center"><span style="position:absolute;top:0;bottom:0;width:{{ e.lineW }};background:{{ e.line }}"></span><span style="position:relative;margin-top:16px;width:12px;height:12px;border-radius:6px;background:{{ e.color }};box-shadow:0 0 0 3px #0B171C"></span></span>
+<span style="flex:1;padding:9px 0 10px;line-height:1.75"><span style="display:block;font-weight:700;font-size:14.5px">{{ e.title }}</span><span style="display:block;font-size:12px;color:#9DB2B4">{{ e.src }}</span>
+<sc-if value="{{ e.open }}" hint-placeholder-val="{{ false }}"><span class="in" style="display:block;font-size:13px;margin-top:4px">{{ e.more }}</span></sc-if></span></button></li>
+</sc-for></ol>
+<p style="margin:6px 0 0;font-size:12px;color:#9DB2B4;display:flex;gap:8px;align-items:center"><span aria-hidden="true" style="width:4px;height:18px;background:#46666E"></span>خط کم‌رنگ: بازه‌ای که برق قطع بود</p>
+</sc-if>
+<sc-if value="{{ isP }}" hint-placeholder-val="{{ false }}">
+<div style="position:relative;width:350px;height:380px">
+<svg width="350" height="380" viewBox="0 0 350 380" aria-hidden="true" style="position:absolute;inset:0"><g stroke="#46666E" stroke-width="1.5" fill="none"><path d="M175 180L175 50M175 180L60 112M175 180L290 112M175 180L70 300M175 180L280 300"/></g>
+<g font-family="Vazirmatn" font-size="12" fill="#9DB2B4" text-anchor="middle" direction="rtl"><g><rect x="140" y="100" width="70" height="22" fill="#0B171C"/><text x="175" y="115">کارفرمای تو</text></g><rect x="92" y="134" width="48" height="20" fill="#0B171C"/><text x="116" y="148">عمو</text><rect x="204" y="134" width="62" height="20" fill="#0B171C"/><text x="235" y="148">نگهبان</text><rect x="88" y="232" width="70" height="20" fill="#0B171C"/><text x="122" y="246">مرمت‌گر</text><rect x="195" y="232" width="74" height="20" fill="#0B171C"/><text x="232" y="246">همسایه</text></g></svg>
+<sc-for list="{{ people }}" as="p" hint-placeholder-count="6">
+<button type="button" onClick="{{ p.pick }}" aria-pressed="{{ p.on }}" style="{{ p.style }}"><span style="font-weight:700;font-size:14px">{{ p.name }}</span></button>
+</sc-for></div>
+<div aria-live="polite" style="background:#14262D;border-radius:14px;padding:10px 14px;min-height:96px"><div style="font-weight:700">{{ pTitle }}</div><div style="font-size:13.5px">{{ pNote }}</div></div>
+</sc-if>
+</div>
+<div style="padding:8px 20px 16px"><a href="Puzzle.dc.html" style="min-height:50px;border-radius:14px;background:#F2B65C;color:#1C1305;font-weight:700;display:flex;align-items:center;justify-content:center">حرف‌ها رو با مدارک بسنج</a></div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+state={tab:'t',ev:null,who:'taraneh'};
+renderVals(){const s=this.state,isT=s.tab==='t';
+const tab=on=>'flex:1;min-height:44px;border-radius:11px;text-align:center;font-size:14px;'+(on?'background:#F2B65C;color:#1C1305;font-weight:700':'color:#ECE4D0');
+const E=[['۲۱:۴۰','برق رفت','پیامک قطعی برق','ناحیه‌ی ۳: موزه در کوچه‌ی چنار هم توی همین ناحیه‌ست.'],
+['۲۱:۵۲','قفل در باز شد','گزارش قفلِ باتری‌دار','با کد مشترک کارکنان باز شده. چه کسایی کد رو دارن؟'],
+['۲۱:۵۸','کسی با کیف تخت بیرون رفت','دوربین نوروزی','کیف تخت، اندازه‌ی تقریبی A۳. صورت پیدا نیست.'],
+['۲۲:۰۵','پیام صوتی لاله','گوشی ترانه','«خونه‌م، دارم قسمت آخر سریال رو از تلویزیون می‌بینم.»'],
+['۲۲:۲۰','برق برگشت','پیامک قطعی برق','چهل دقیقه خاموشی تموم شد.']];
+const events=E.map((e,i)=>({time:e[0],title:e[1],src:e[2],more:e[3],open:s.ev===i,pick:()=>this.setState({ev:s.ev===i?null:i}),color:(i===0||i===4)?'#7FD0C4':'#F2B65C',line:i<4?'#46666E':'transparent',lineW:'4px'}));
+const P={taraneh:['ترانه فرهمند',131,152,'۳۴ ساله. خونه‌موزه رو می‌گردونه و تو رو استخدام کرده.'],
+you:['شما',131,22,'کارشناس مستقل اسناد. پرونده دست توئه.'],
+kiumars:['کیومرث',14,84,'عموی ترانه، ۶۱ ساله. دلش می‌خواد خونه رو بفروشه.'],
+sina:['سینا',248,84,'۲۶ ساله، دانشجوی هنر و نگهبان عصرِ موزه.'],
+laleh:['لاله',26,274,'لاله توکلی، ۳۸ ساله، مرمت‌گر آزاد. خونه‌ش خیابان صنوبره.'],
+norouzi:['نوروزی',236,274,'۵۸ ساله، لوازم‌تحریرفروشی روبه‌روی موزه. پرحرفه و دوربینش باتری داره.']};
+const people=Object.keys(P).map(k=>{const p=P[k],on=s.who===k;return {name:p[0],on,pick:()=>this.setState({who:k}),style:'position:absolute;left:'+p[1]+'px;top:'+p[2]+'px;width:88px;height:56px;border-radius:14px;text-align:center;border:1.5px solid '+(on?'#F2B65C':'#46666E')+';background:'+(k==='taraneh'?'#2F4E8C':(on?'#233B43':'#14262D'))};});
+return {isT,isP:!isT,tStyle:tab(isT),pStyle:tab(!isT),showT:()=>this.setState({tab:'t'}),showP:()=>this.setState({tab:'p'}),events,people,pTitle:P[s.who][0],pNote:P[s.who][3]};}
+}
+</script>
+</body>
+</html>

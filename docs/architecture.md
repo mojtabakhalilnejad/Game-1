@@ -1,0 +1,86 @@
+# Architecture
+
+Status: proposed. Three layers, with dependencies in one direction only.
+
+```mermaid
+flowchart TB
+  subgraph Data["Scenario packages (data only)"]
+    CASE["case.json"] --- LOC["locales/fa.json"] --- MEDIA["media files"]
+  end
+  subgraph UI["Presentation (Flutter)"]
+    SCREENS["Home, chat, calls, evidence, notebook, puzzles, store"]
+    THEME["Theme and branding"]
+  end
+  subgraph ENGINE["Core engine (pure Dart)"]
+    LOADER["Loader and compatibility check"] --> REDUCER["Reducer: state + action = new state + events"]
+    REDUCER --> SAVE["Save, restore, migrate"]
+  end
+  subgraph PORTS["Ports, each with a mock"]
+    BILL["Billing: mock, Bazaar, Myket"]
+    ANA["Analytics: none, local, remote"]
+    STORE["File storage"]
+  end
+  Data --> LOADER
+  SCREENS -- actions --> REDUCER
+  REDUCER -- "view state, events" --> SCREENS
+  THEME --> SCREENS
+  SAVE --> STORE
+  SCREENS --> BILL
+  SCREENS --> ANA
+  TOOL["Validator (command line)"] -- checks --> Data
+```
+
+## Engine contract
+- `reduce(state, action) -> (state, events)`. No clock, randomness, network or file access inside it.
+- The same scenario, version and action list always gives the same state. A recorded action list is therefore a regression test.
+- Actions: choose option, continue, submit answer, request hint, open evidence.
+- Events tell the UI what to present (message, call, evidence found, chapter, ending). Typing delays and animation belong to the UI.
+- Conditions and effects are closed lists in the schema. A package cannot run code or read device data.
+- A node's effects apply on each entry. Everything except `add_to_flag` is idempotent.
+- `on_solve` applies once, the first time a puzzle is solved. Entering a solved puzzle again goes straight to `next`.
+- An accusation is submitted once per playthrough. A route back into it is an authoring error.
+- In a `branch`, the first matching case wins.
+- Threads start locked unless `initially_unlocked` is true. Only an `unlock_thread` effect opens one; writing to a locked thread is an authoring error, not an automatic unlock.
+
+## Saves and versions
+| Rule | Detail |
+|---|---|
+| Content | save version, engine version, case id and version, current node per thread, flags, evidence, visited nodes, used options, solved puzzles, hints, action count |
+| Timing | After every action, written to a temporary file and swapped in; the previous save is kept as a backup |
+| Published ids | Never renamed, reused or deleted; a retired node points to its replacement |
+| Package version | Patch: text and media. Minor: added content. Major: changed structure, needs a migration |
+| Failure | An unreadable or unmigratable save is kept and the player is told. It is never silently reset |
+
+A package declares the engine range it supports. The app refuses a package outside the range and explains why.
+
+## Purchases
+- `BillingPort`: list products, buy, restore, stream of purchase updates. The engine only sees "case unlocked: yes or no".
+- The mock provider simulates success, cancel, failure, pending, duplicate and refund.
+- Myket documents a server endpoint that verifies a purchase token [1]. Bazaar's verification runs through its developer API with server-held credentials [2]; its exact contract is still to be confirmed from its official documentation.
+- Verification credentials cannot live in the app, so Phase 3 needs one small server function. That is the only planned backend and needs cost approval.
+- A verified purchase becomes a signed entitlement stored on the phone, so a bought case works offline. Refunds apply at the next online check.
+
+## Delivery
+- The free case ships inside the APK. Paid cases download as signed archives with a hash check.
+- **This repository is public.** Case 1 is public by decision ([ADR 0002](adr/0002-public-repository.md)). Every later case, free or paid, lives in private storage from its first commit.
+- Large media stays out of Git; choose storage when the first real media exists.
+
+## New games from the same engine
+A game = app configuration (name, id, store products) + theme + list of scenario packages. No engine change.
+
+## Repository structure
+```
+app/                 Flutter app: screens, themes, flavors           (Phase 1)
+packages/engine/     Pure Dart engine and save migrations            (Phase 1)
+packages/billing/    Port, mock, Bazaar and Myket adapters           (mock in Phase 1)
+packages/analytics/  Port and no-op implementation                   (Phase 3)
+scenarios/<case>/    case.json, locales/, assets/ (case 1 only; later cases are private)
+schema/              Scenario JSON Schema
+tools/validator/     Command-line validator and tests
+docs/                Decisions, authoring, design, testing
+.claude/agents/      Five Sonnet 5.6 development agents
+```
+
+## Sources
+1. [Myket: verifying in-app purchases on the server](https://myket.ir/kb/en/pages/verification-of-in-app-purchases-on-the-server)
+2. [cafebazaar-purchase-validator](https://app.unpkg.com/cafebazaar-purchase-validator@1.0.10/files/README.md), a third-party client showing the credentials involved
