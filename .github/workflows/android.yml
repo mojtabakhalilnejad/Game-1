@@ -132,6 +132,8 @@ jobs:
             unzip -v "$apk" 'lib/*'
           done
           python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
+          # 16 KB page alignment and computed installed size, on every ABI.
+          python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"
           symbols=(app/build/symbols/app.android-*.symbols)
           if [ "${#symbols[@]}" -ne 3 ]; then
@@ -160,9 +162,35 @@ jobs:
           path: app/build/app/outputs/flutter-apk/app-*-${{ matrix.flavor }}-release.apk
           if-no-files-found: error
           retention-days: 14
+      # The same commit with uncompressed libraries, only for the emulator jobs
+      # to compare against. It comes last: it overwrites the x86_64 APK above.
+      - name: Build the uncompressed x86_64 baseline
+        env:
+          FLAVOR: ${{ matrix.flavor }}
+          UNCOMPRESSED_NATIVE_LIBS: '1'
+        run: |
+          flutter build apk --release --no-pub --flavor "$FLAVOR" --split-per-abi \
+            --target-platform android-x64 \
+            --split-debug-info="$PWD/build/symbols" \
+            --dart-define=GIT_SHA="$BUILD_SHA"
+          mkdir -p build/baseline
+          apk=build/baseline/app-x86_64-$FLAVOR-release.apk
+          cp "build/app/outputs/flutter-apk/app-x86_64-$FLAVOR-release.apk" "$apk"
+          echo "Baseline: $(stat -c %s "$apk") bytes"
+          python3 ../tool/check_apk_billing.py "$FLAVOR" "$apk"
+          python3 ../tool/check_apk_native.py --libs stored "$apk"
+        working-directory: app
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: baseline-apk-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
+          path: app/build/baseline/*.apk
+          if-no-files-found: error
+          retention-days: 3
 
-  # The mock APK of this commit on a headless emulator: it must install, start,
-  # run the benchmark and show a report. It proves nothing about performance.
+  # The APKs of this commit on a headless emulator. The mock one must install,
+  # start, run the benchmark and show a report. Then every flavor, compressed and
+  # baseline, is installed, started and measured (tool/measure_install.py; look
+  # for the MEASURE lines in the log). It proves nothing about performance.
   emulator:
     needs: apk
     runs-on: ubuntu-24.04
@@ -182,8 +210,14 @@ jobs:
           ref: ${{ env.BUILD_SHA }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: apk-mock-${{ env.BUILD_SHA }}
+          pattern: apk-*-${{ env.BUILD_SHA }}
+          merge-multiple: true
           path: apks
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: baseline-apk-*-${{ env.BUILD_SHA }}
+          merge-multiple: true
+          path: apks-baseline
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -200,13 +234,6 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_smoke.py --apk apks/app-x86_64-mock-release.apk \
             --sha "$BUILD_SHA" --out emulator-out
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: always()
-        with:
-          name: emulator-api${{ matrix.api }}-${{ env.BUILD_SHA }}
-          path: emulator-out/
-          if-no-files-found: warn
-          retention-days: 14
       # The mock APK plays case 1 to the full ending (look for the PLAY| lines).
       # It runs after a failed smoke test too: it says how far the game gets.
       - name: Play the case through
@@ -216,6 +243,22 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_play.py --apk apks/app-x86_64-mock-release.apk \
             --out emulator-play
+      # Last, because it restarts adb as root and leaves it so.
+      - name: Measure install size, install space and cold start
+        # Runs after a failed smoke test too: the numbers are still wanted.
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/measure_install.py --compressed apks \
+            --baseline apks-baseline --out emulator-out/size
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: emulator-api${{ matrix.api }}-${{ env.BUILD_SHA }}
+          path: emulator-out/
+          if-no-files-found: warn
+          retention-days: 14
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:

@@ -22,7 +22,8 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "ir.gameone.game_app.mock"
-ACTIVITY = PACKAGE + "/ir.gameone.game_app.MainActivity"
+ACTIVITY_CLASS = "ir.gameone.game_app.MainActivity"
+ACTIVITY = f"{PACKAGE}/{ACTIVITY_CLASS}"
 
 # Labels from app/lib/ui/strings.dart (checked by test_emulator_smoke.py).
 DEVELOPER_TOOLS = "ابزار توسعه"
@@ -32,7 +33,7 @@ COPY_REPORT = "کپی گزارش"
 
 # The status line proves that the command ran on the device: without it, silence
 # from adb would look the same as a missing process.
-PIDOF = f"pidof {PACKAGE}; echo pidof-exit=$?"
+PIDOF = "pidof {}; echo pidof-exit=$?"
 ADB_ATTEMPTS = 3
 
 # Log lines about processes dying, printed after a failure.
@@ -185,7 +186,7 @@ def report_from_log(log):
     return report
 
 
-def crash_lines(log, pids):
+def crash_lines(log, pids, package=PACKAGE):
     """Log lines showing that our app crashed or Flutter reported an error.
 
     Crashes of other processes are common on emulators and are ignored.
@@ -197,8 +198,8 @@ def crash_lines(log, pids):
             continue
         pid, level, tag, message = int(match[1]), match[2], match[3], match[4]
         if (
-            (tag == "AndroidRuntime" and message.startswith(f"Process: {PACKAGE},"))
-            or f">>> {PACKAGE} <<<" in message
+            (tag == "AndroidRuntime" and message.startswith(f"Process: {package},"))
+            or f">>> {package} <<<" in message
             or ("Fatal signal" in message and pid in pids)
             or (tag == "flutter" and level in "EF")
             or (tag == "flutter" and any(e in message for e in FLUTTER_ERRORS))
@@ -256,8 +257,9 @@ def shell(*args, **kwargs):
 
 
 class Phone:
-    def __init__(self, out):
+    def __init__(self, out, package=PACKAGE):
         self.out = out
+        self.package = package
         self.log = out / "logcat.txt"
         self.pids = set()
         # One set of pids for each launch the script made.
@@ -279,7 +281,7 @@ class Phone:
         """Asks again only while adb gives no answer, never after a definite one."""
         for attempt in range(1, ADB_ATTEMPTS + 1):
             try:
-                answer = shell(PIDOF, timeout=20)
+                answer = shell(PIDOF.format(self.package), timeout=20)
                 pids = read_pidof(answer)
                 trouble = f"unexpected answer {answer[:200]!r}"
             except SmokeFailure as failure:
@@ -362,7 +364,7 @@ def diagnostics(phone):
     ours = []
     for line in log:
         match = LOG_LINE.match(line)
-        if PACKAGE in line or (
+        if phone.package in line or (
             match
             and phone.pids
             and (int(match[1]) in phone.pids or pid_word.search(match[4]))
@@ -373,7 +375,7 @@ def diagnostics(phone):
         "pids seen, per launch": [str([sorted(pids) for pids in phone.launches])],
         "adb state and pidof now": [
             device("get-state").strip() or "(no answer)",
-            device("shell", PIDOF).strip() or "(no answer)",
+            device("shell", PIDOF.format(phone.package)).strip() or "(no answer)",
         ],
         "logcat lines naming the app or its pids": ours,
         "logcat lines about dying processes": [l for l in log if DEATH_LINE.search(l)],

@@ -1,7 +1,7 @@
 """The device scripts must change nothing unless a verified emulator was chosen.
 
 A fake `adb` on PATH records every call and answers as the configured devices
-would, so both scripts run through their real main().
+would, so every script runs through its real main().
 """
 
 import contextlib
@@ -16,6 +16,7 @@ from unittest import mock
 
 import emulator_play as play
 import emulator_smoke as smoke
+import measure_install as measure
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 EMULATOR = "emulator-5554"
@@ -52,10 +53,38 @@ elif args[:2] == ["shell", "getprop"] and args[2].endswith(".qemu"):
     sys.exit(device.get("exit", 0))
 elif args[:2] == ["shell", "getprop"]:
     print("1" if args[2] == "sys.boot_completed" else "27")
+elif args == ["shell", "id", "-u"]:
+    print("0")
+elif args == ["shell", "cat", "/proc/mounts"]:
+    print("/dev/block/vdc /data ext4 rw 0 0")
+elif args == ["shell", "df", "-k", "/data"]:
+    print("Filesystem 1K-blocks Used Available Use% Mounted on")
+    print("/dev/block/vdc 900 100 800 2% /data")
+elif args[:1] == ["shell"] and args[1].startswith("i=0;"):
+    print("/dev/block/vdc 900 200 700 3% /data", flush=True)
+    time.sleep(0.3)
+elif args[:1] == ["push"]:
+    (here / "pushed").write_text(args[1])
+elif args[:3] == ["shell", "pm", "install"]:
+    print("Success")
+elif args[:3] == ["shell", "pm", "path"]:
+    print("package:/data/app/ir.gameone.game_app-1/base.apk")
+elif args[:4] == ["shell", "du", "-s", "-k"]:
+    print("4\t" + args[4])
+elif args[:2] == ["shell", "find"] and args[-2:] == ["-type", "f"]:
+    print(args[2] + "/base.apk")
+    if "compressed" in (here / "pushed").read_text():
+        print(args[2] + "/lib/x86_64/libapp.so")
+elif args[:1] == ["shell"] and args[1].startswith("if [ -e "):
+    print("no")
+elif args[:1] == ["shell"] and args[1].startswith("ls /data/app "):
+    print("END")
+elif args[:1] == ["shell"] and "FD-OK" in args[1]:
+    print("4\t/data/app/ir.gameone.game_app-1\nFD-OK\nMAPS-OK\nEND")
 elif args[:1] == ["install"]:
     print("Success")
 elif args[:3] == ["shell", "am", "start"]:
-    print("Status: ok")
+    print("Status: ok\nTotalTime: 400")
 elif args[:1] == ["shell"] and args[1].startswith("pidof "):
     print("100\npidof-exit=0")
 elif args[:2] == ["exec-out", "cat"]:
@@ -79,6 +108,7 @@ def ui():
         smoke.OPEN_CHAT,
         smoke.START_BENCHMARK,
         smoke.COPY_REPORT,
+        measure.HOME_LABEL,
     )
     nodes = "".join(f"<node text='{x}' bounds='[0,0][10,10]'/>" for x in labels)
     return f"<hierarchy>{nodes}</hierarchy>"
@@ -138,7 +168,15 @@ class FakeAdbCase(unittest.TestCase):
 
     def run_main(self, script, *options):
         out = str(self.dir / "out")
-        if script is smoke:
+        if script is measure:
+            argv = ["x", "--out", out]
+            for variant in measure.VARIANTS:
+                apks = self.dir / variant
+                apks.mkdir(exist_ok=True)
+                for flavor in measure.FLAVORS:
+                    (apks / f"app-x86_64-{flavor}-release.apk").write_bytes(b"x")
+                argv += [f"--{variant}", str(apks)]
+        elif script is smoke:
             argv = ["x", "--apk", "app.apk", "--sha", SHA, "--out", out]
         else:
             argv = ["x", "--apk", "app.apk", "--out", out]
@@ -172,8 +210,8 @@ def only_reads(call, serial):
 
 class RefusedTest(FakeAdbCase):
     def refused(self, serial, devices, reason, wait_hangs=True):
-        """Both scripts stop, having run nothing but the questions."""
-        for script in (smoke, play):
+        """Every script stops, having run nothing but the questions."""
+        for script in (smoke, play, measure):
             for how in ("option", "environment"):
                 # The environment way once per case is enough for the slow ones.
                 if how == "environment" and script is play:
@@ -200,7 +238,7 @@ class RefusedTest(FakeAdbCase):
     def test_empty_serial_option_does_not_fall_back(self):
         os.environ["ANDROID_SERIAL"] = EMULATOR
         self.configure({EMULATOR: emulator()})
-        for script in (smoke, play):
+        for script in (smoke, play, measure):
             result = self.run_main(script, "--serial", "")
             self.assertEqual((result.code, result.calls), (1, []))
 
@@ -277,6 +315,8 @@ class NoTargetTest(FakeAdbCase):
             lambda: smoke.drive(out, "app.apk"),
             lambda: out.tap((1, 1)),
             out.wait_for_boot,
+            lambda: measure.ask(str, "id", "-u"),
+            lambda: measure.install("a.apk", self.dir, "/dev/a", "p", []),
         ):
             with self.assertRaises(smoke.NotVerified):
                 action()
@@ -323,6 +363,26 @@ class VerifiedTest(FakeAdbCase):
                 self.assertIn(["logcat", "-v", "threadtime"], ran)
                 if script is play:
                     self.assertIn(["uninstall", smoke.PACKAGE], ran)
+
+    def test_measuring_names_the_chosen_emulator_in_every_call(self):
+        self.configure({USB: phone(), EMULATOR: emulator(), OTHER: emulator()})
+        result = self.run_main(measure, "--serial", OTHER)
+        self.assertEqual(result.code, 0, result.output)
+        for call in result.calls:
+            if call != ["devices"]:
+                self.assertEqual(call[:2], ["-s", OTHER], call)
+        ran = [call[2:] for call in result.calls]
+        for expected in (
+            ["root"],
+            ["shell", "pm", "uninstall", smoke.PACKAGE],
+            ["shell", "pm", "install", measure.REMOTE_APK],
+            ["shell", "pm", "install", "-r", measure.REMOTE_APK],
+            ["shell", measure.SAMPLER],
+            ["shell", measure.LOOK],
+            ["logcat", "-v", "threadtime"],
+        ):
+            self.assertIn(expected, ran)
+        self.assertIn("push", [call[0] for call in ran if call])
 
     def test_either_property_is_enough(self):
         for properties in (

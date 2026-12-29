@@ -6,8 +6,7 @@ the mock flavor only, the technology proof of
 `docs/adr/0001-client-technology.md`. Sample text in the proof and the gallery
 is invented; the screen tests use case 1 and small invented cases.
 
-Not built yet: sound playback. Case 1 has no picture files yet, so every picture
-is a placeholder with its description.
+Not built yet: sound playback. Case 1 needs none: its one voice message is text.
 
 ## Layout
 
@@ -82,13 +81,84 @@ Run from `app/`. Building needs an Android SDK.
 | Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
-`python3 ../tool/check_apk_billing.py bazaar <apk>`.
+`python3 ../tool/check_apk_billing.py bazaar <apk>` and
+`python3 ../tool/check_apk_native.py <apk>`.
 
 ## APK size
 
-The limit is 20,000,000 bytes per APK. Release builds use `--split-debug-info`,
-which moves the Dart debug symbols out of the APK. Stack traces from such a build
-are addresses, not names.
+The limit is 20,000,000 bytes per APK. Two settings keep the app under it:
+
+- The native libraries are stored compressed (`useLegacyPackaging` in
+  `android/app/build.gradle.kts`). The download is much smaller, but Android
+  unpacks the libraries at install, so the installed app takes about the APK
+  size plus 14 to 18 MB (the installed limit below covers that).
+- Release builds use `--split-debug-info`, which moves the Dart debug symbols
+  out of the APK. Stack traces from such a build are addresses, not names.
+
+### Installed size
+
+The APK plus the libraries unpacked from it must not exceed 30,000,000 bytes
+(`INSTALLED_LIMIT` in `tool/check_apk_native.py`). This is **proposed and awaits
+the reviewer**: about 12% above the largest measured value (26,759,168, myket
+`x86_64`; CI run on commit b0fe5d1). Compiled code and app data are not in the
+limit; they depend on the Android version and are reported separately.
+
+- The `apk` jobs compute it from each APK, for every ABI.
+- The `emulator` jobs (API 24 and 27, `x86_64`) measure it on the device for
+  every flavor, next to an uncompressed baseline of the same commit
+  (`UNCOMPRESSED_NATIVE_LIBS=1`, built for comparison only, never released).
+  They also report the free space used at the peak of an install and of an
+  update (at least that much: it is sampled), the free space still used after
+  each, and the median of five cold starts. See the `MEASURE` lines in the job
+  log, and
+  `tool/measure_install.py` for how each number is taken and its limits.
+
+### Measured
+
+CI run on commit b0fe5d1, `x86_64` emulators, bytes unless said otherwise. It
+was built before the case 1 pictures were added, so it does not include them.
+Compressed APK plus libraries: mock 26,144,768, bazaar 26,120,192, myket
+26,759,168 (the same on API 24 and 27). Myket, the largest:
+
+| myket | Baseline | Compressed |
+|---|---|---|
+| Download | 19,332,119 | 9,294,575 |
+| APK + libraries | 19,341,312 | 26,759,168 |
+| Peak use during install, API 24, at least | 20,860,928 | 28,278,784 |
+| Peak use during install, API 27, at least | 20,992,000 | 28,188,672 |
+| Peak extra use during update, API 24, at least | 20,791,296 | 28,495,872 |
+| Peak extra use during update, API 27, at least | 20,672,512 | 28,090,368 |
+| Cold start median, API 24, ms | 457 | 453 |
+| Cold start median, API 27, ms | 501 | 442 |
+
+| Cold start median, ms (baseline / compressed) | API 24 | API 27 |
+|---|---|---|
+| mock | 507 / 544 | 533 / 521 |
+| bazaar | 473 / 524 | 506 / 497 |
+
+With five starts each the noise is large, and emulators are not phones.
+
+### Space kept after an update
+
+After an update with the same APK:
+
+- API 24: about zero stays in use, and no deleted file is held.
+- API 27: about one `base.apk` stays in use. The replaced `base.apk` is deleted
+  but still held open by `system_server` and the emulator's launcher
+  (`com.android.launcher3`). Nothing is left in `/data/app`.
+- When the launcher no longer held the files of earlier installs, about 139 MB
+  came back at once. That is why that run shows a negative "kept" for the myket
+  compressed update (-138,801,152). The script now reports such a number as
+  "distorted".
+
+So this is not a permanent leak by our app. A real phone has not been measured.
+
+### 16 KB page size
+
+`tool/check_apk_native.py` checks every 64-bit library: ELF `LOAD` alignment of
+at least 16384 and, if stored uncompressed, the same alignment inside the APK
+(compressed libraries are unpacked at install, so that does not apply to them).
+The app has not been run on a 16 KB system.
 
 To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
 run that built that APK (symbols of any other build do not work), save the whole
@@ -121,12 +191,15 @@ must call the same helper.
 CI also installs the mock APK on emulators (API 24 and 27), cold starts it five
 times and runs the benchmark (`tool/emulator_smoke.py`). The `emulator-api...`
 artifact holds the log, screenshots and report. It proves compatibility only,
-not performance.
+not performance. The same jobs then measure all three flavors (**APK size**
+above).
 
-To run `tool/emulator_smoke.py` or `tool/emulator_play.py` yourself, name the
+To run `tool/emulator_smoke.py`, `tool/emulator_play.py` or
+`tool/measure_install.py` yourself, name the
 emulator: `--serial emulator-5554` (see `adb devices`) or `ANDROID_SERIAL`. They
-change settings, install and, for the playthrough, uninstall the app with its
-saved game, so they stop on anything that is not a verified emulator.
+change settings, install and, for the playthrough and the measurement, uninstall
+the app with its saved game (the measurement also restarts adb as root), so they
+stop on anything that is not a verified emulator.
 
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.
