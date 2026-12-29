@@ -26,7 +26,14 @@ Each phase ends with a pull request, Dot's review of the exact commit, and appro
 | 11 | Case 1 media | Narrative | `--release` passes; any paid tool approved first |
 | 12 | Full playthrough tests and test APK | QA, Android | Three endings automated; APK hash in the pull request |
 
-Tasks 3 to 5 run in sequence. Task 7 can run beside task 3. Task 10 can start any time.
+**Status, 2026-12-29:** tasks 2 to 12 are merged. Task 1 is not finished: check 2 of ADR 0001 still needs a real 2 GB phone with Android 7 or 8. The release build plays case 1 to `end_truth` on Android 7.0 and 8.1 emulators; tests reach all three endings.
+
+Still open before Phase 1 ends:
+- the Product Owner plays the test APK on a real phone ([test sheet](testing/phone-test.md));
+- about 5 people who do not know the story play it: is it fair, clear and fun, and how long does it take;
+- a decision on one fixed signing key for test APKs. Without it a new test APK cannot update an older one, and removing the old one deletes the saved game.
+
+Known and unexplained: on 2026-12-29 one cold start on the Android 8.1 emulator showed only the splash screen for 10 seconds, without a crash. It has not come back in 220 later cold starts on both emulators. The cause is not known. A failed start still fails CI and now saves what the app was doing.
 
 Before Phase 2: a private scenario repository, provided by the Product Owner (ADR 0002).
 
@@ -34,6 +41,10 @@ Phase 2: second case with a different structure, validator improvements, authori
 Phase 3: three more cases, billing adapters, verification function, entitlements, private delivery of paid cases, analytics, help and FAQ, release build.
 
 Phase 3, before first publication:
+- ADR 0001 check 2 is closed on a real 2 GB phone with Android 7 or 8.
+- The app has run on a device or emulator with 16 KB memory pages.
+- The release signing key is made and backed up outside this repository, separate from any test key.
+- The debug symbols of every published build are kept for as long as that version is in use, stored outside CI and labelled with the commit SHA, the flavor and the ABI. CI deletes its own copy after 90 days, and without the symbols a crash report cannot be read.
 - CI rule: a published case version is immutable, checked by a canonical fingerprint over `case.json`, the locales and the media manifest.
 - Text keys and media named by old histories stay available, or get a history migration.
 - Upgrade check: old saves are replayed on the new package.
@@ -52,7 +63,7 @@ Spent in money so far: nothing. All work ran on the existing subscription.
 
 The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 
-| Phase 1 so far, measured per agent run | Sonnet tokens |
+| Phase 1, measured per agent run | Sonnet tokens |
 |---|---|
 | Android technology proof | 92,912 |
 | Android benchmark fixes | 127,438 |
@@ -83,7 +94,13 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Chat scroll, extra tests | 87,057 |
 | APK size, second round | 90,965 |
 | Release validation | 90,634 |
-| **Total** | **3,529,411** |
+| Emulator-only guard | 82,489 |
+| APK size, guard and final numbers | 92,748 |
+| Text and path parity | 129,501 |
+| Private case setup | 172,824 |
+| Private case boundary | 90,320 |
+| Emulator start diagnosis | 376,821 |
+| **Total** | **4,474,114** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
