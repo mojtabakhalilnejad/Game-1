@@ -62,6 +62,9 @@ class SaveFileSystem {
   Future<void> delete(String path) => File(path).delete();
 }
 
+/// Runs one encoding or checking job of [SaveFiles] and gives its result.
+typedef SaveWorker = Future<R> Function<R>(R Function() job);
+
 enum SaveSource { main, backup }
 
 sealed class LoadResult {
@@ -126,12 +129,18 @@ class SaveFiles {
     this.root, {
     this.codec = const SaveCodec(),
     this.files = const SaveFileSystem(),
+    this.worker = Isolate.run,
   });
 
   /// A directory of the app's own.
   final String root;
   final SaveCodec codec;
   final SaveFileSystem files;
+
+  /// Leave this as [Isolate.run] in an app. It is there for tests whose clock
+  /// is faked, such as widget tests, where an isolate's answer never arrives:
+  /// those pass one that runs the job on the spot.
+  final SaveWorker worker;
 
   Future<void> _queue = Future.value();
 
@@ -195,7 +204,12 @@ class SaveFiles {
         final List<int> bytes;
         final RestoreResult result;
         try {
-          (:bytes, :result) = await _encodeApart(codec, scenario, playthrough);
+          (:bytes, :result) = await _encodeApart(
+            worker,
+            codec,
+            scenario,
+            playthrough,
+          );
         } catch (error) {
           return SaveRefused(SaveProblem.writeFailed, _workerFailed(error));
         }
@@ -280,7 +294,7 @@ class SaveFiles {
     var result = _knownGood(bytes, scenario) as RestoreResult?;
     if (result == null) {
       try {
-        result = await _restoreApart(codec, scenario, bytes);
+        result = await _restoreApart(worker, codec, scenario, bytes);
       } catch (error) {
         return unread(_workerFailed(error), unchecked: true);
       }
@@ -303,19 +317,21 @@ class SaveFiles {
 // isolate hold their parameters and nothing else.
 
 Future<({List<int> bytes, RestoreResult result})> _encodeApart(
+  SaveWorker worker,
   SaveCodec codec,
   Scenario scenario,
   Playthrough playthrough,
-) => Isolate.run(() {
+) => worker(() {
   final bytes = codec.encode(playthrough);
   return (bytes: bytes, result: codec.restore(bytes, scenario));
 });
 
 Future<RestoreResult> _restoreApart(
+  SaveWorker worker,
   SaveCodec codec,
   Scenario scenario,
   List<int> bytes,
-) => Isolate.run(() => codec.restore(bytes, scenario));
+) => worker(() => codec.restore(bytes, scenario));
 
 String _workerFailed(Object error) => 'the save worker failed: $error';
 

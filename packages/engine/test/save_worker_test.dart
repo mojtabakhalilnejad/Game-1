@@ -209,6 +209,21 @@ void main() {
     });
   }
 
+  test('a given worker runs every encoding and check', () async {
+    var jobs = 0;
+    Future<R> here<R>(R Function() job) async {
+      jobs++;
+      return job();
+    }
+
+    await SaveFiles(temp.path, worker: here).save(scenario, first);
+    expect(jobs, 1);
+    final loaded = await SaveFiles(temp.path, worker: here).load(scenario);
+    expect(jobs, 2);
+    // Nothing was copied to another isolate.
+    expect((loaded as Loaded).playthrough.engine.scenario, same(scenario));
+  });
+
   test('a codec that cannot be sent is a refusal', () async {
     final port = ReceivePort();
     addTearDown(port.close);
