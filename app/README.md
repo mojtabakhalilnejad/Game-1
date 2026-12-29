@@ -82,7 +82,8 @@ Run from `app/`. Building needs an Android SDK.
 | Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
-`python3 ../tool/check_apk_billing.py bazaar <apk>`.
+`python3 ../tool/check_apk_billing.py bazaar <apk>` and
+`python3 ../tool/check_apk_native.py <apk>`.
 
 ## APK size
 
@@ -91,9 +92,32 @@ The limit is 20,000,000 bytes per APK. Two settings keep the app under it:
 - The native libraries are stored compressed (`useLegacyPackaging` in
   `android/app/build.gradle.kts`). The download is much smaller, but Android
   unpacks the libraries at install, so the installed app takes about the APK
-  size plus 14 to 18 MB. The limit is on the APK only.
+  size plus 14 to 18 MB (the installed limit below covers that).
 - Release builds use `--split-debug-info`, which moves the Dart debug symbols
   out of the APK. Stack traces from such a build are addresses, not names.
+
+### Installed size
+
+The APK plus the libraries unpacked from it must not exceed 35,000,000 bytes
+(`INSTALLED_LIMIT` in `tool/check_apk_native.py`). This is **provisional**, from
+a local estimate (about 26.8 MB on `x86_64`, 25.2 MB on `arm64-v8a`), until CI
+has measured a baseline. Compiled code and app data are not in the limit; they
+depend on the Android version and are reported separately.
+
+- The `apk` jobs compute it from each APK, for every ABI.
+- The `emulator` jobs (API 24 and 27, `x86_64`) measure it on the device for
+  every flavor, next to an uncompressed baseline of the same commit
+  (`UNCOMPRESSED_NATIVE_LIBS=1`, built for comparison only, never released).
+  They also report the peak free space used by an install and by an update, and
+  the median of five cold starts. See the `MEASURE` lines in the job log, and
+  `tool/measure_install.py` for how each number is taken and its limits.
+
+### 16 KB page size
+
+`tool/check_apk_native.py` checks every 64-bit library: ELF `LOAD` alignment of
+at least 16384 and, if stored uncompressed, the same alignment inside the APK
+(compressed libraries are unpacked at install, so that does not apply to them).
+The app has not been run on a 16 KB system.
 
 To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
 run that built that APK (symbols of any other build do not work), save the whole
@@ -126,7 +150,8 @@ must call the same helper.
 CI also installs the mock APK on emulators (API 24 and 27), cold starts it five
 times and runs the benchmark (`tool/emulator_smoke.py`). The `emulator-api...`
 artifact holds the log, screenshots and report. It proves compatibility only,
-not performance.
+not performance. The same jobs then measure all three flavors (**APK size**
+above).
 
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.

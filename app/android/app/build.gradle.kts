@@ -30,10 +30,12 @@ android {
 
     // Store libflutter.so and libapp.so compressed: the download is about half
     // as big. Android then unpacks them at install, so the installed app takes
-    // more space (see app/README.md, "APK size").
+    // more space (see app/README.md, "APK size"). CI alone sets
+    // UNCOMPRESSED_NATIVE_LIBS=1, to build the baseline it compares against.
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging =
+                providers.environmentVariable("UNCOMPRESSED_NATIVE_LIBS").orNull != "1"
         }
     }
 
