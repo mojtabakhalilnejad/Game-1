@@ -51,11 +51,23 @@ Filesystem      1K-blocks   Used Available Use% Mounted on
 HEADER, ROW = DF_24.splitlines()
 
 
+def verified():
+    """As after smoke.use_emulator(), which adb command lines need."""
+    return mock.patch.object(measure.smoke, "_serial", "emulator-5554")
+
+
 def done(stdout="", code=0, stderr=""):
     return subprocess.CompletedProcess([], code, stdout.encode(), stderr.encode())
 
 
-class ParseTest(unittest.TestCase):
+class VerifiedCase(unittest.TestCase):
+    def setUp(self):
+        patch = verified()
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class ParseTest(VerifiedCase):
     def test_df_of_the_emulators(self):
         for output, device, free in (
             (DF_24, "/dev/block/vdc", 6092144),
@@ -148,12 +160,12 @@ DU_LIB_BASELINE = f"8\t{CODE}/lib\n"
 DU_LIB_COMPRESSED = f"17012\t{CODE}/lib\n"
 
 
-class UnpackedLibrariesTest(unittest.TestCase):
+class UnpackedLibrariesTest(VerifiedCase):
     def sizes(self, lib_du, find):
         """sizes() with adb answering as the emulator does."""
 
         def adb(args, **kwargs):
-            command = " ".join(args[2:])
+            command = " ".join(args[4:])
             if command == "pm path p":
                 return done(f"package:{CODE}/base.apk\n")
             if command.startswith("if [ -e "):
@@ -220,7 +232,7 @@ class UnpackedLibrariesTest(unittest.TestCase):
             self.assertIn("unpacked .so files", problems[0])
 
 
-class InstallTest(unittest.TestCase):
+class InstallTest(VerifiedCase):
     DEVICE = "/dev/block/vdc"
 
     def install(self, samples, free):
@@ -311,10 +323,10 @@ END
 """
 
 
-class LookTest(unittest.TestCase):
+class LookTest(VerifiedCase):
     def look(self, stdout, stderr="", code=CODE):
         def adb(args, **kwargs):
-            if args[2:4] == ["pm", "path"]:
+            if args[4:6] == ["pm", "path"]:
                 return done(f"package:{code}/base.apk\n")
             return done(stdout, 0, stderr)
 
@@ -380,6 +392,101 @@ class LookTest(unittest.TestCase):
         self.assertEqual((found["left"], found["held"]), (None, None))
 
 
+class NewOnlyTest(VerifiedCase):
+    OTHERS = "8\t/data/app/SmokeTest\n"
+
+    def test_entries_from_before_the_first_install_are_listed_once(self):
+        listing = f"{self.OTHERS}4\t/data/app/ir.gameone.game_app-1\nEND\n"
+        printed = io.StringIO()
+        with (
+            mock.patch.object(measure.subprocess, "run", return_value=done(listing)),
+            contextlib.redirect_stdout(printed),
+        ):
+            found = measure.list_preexisting()
+        # Ours is printed but not remembered: its name can be used again.
+        self.assertEqual(found, {"/data/app/SmokeTest"})
+        self.assertIn("2 entries", printed.getvalue())
+
+    def test_only_new_entries_are_listed_later(self):
+        output = f"4\t{CODE}\n{self.OTHERS}8\t/data/app/vmdl7.tmp\n"
+        output += "FD-OK\nMAPS-OK\nEND\n"
+        printed = io.StringIO()
+
+        def adb(args, **kwargs):
+            if args[4:6] == ["pm", "path"]:
+                return done(f"package:{CODE}/base.apk\n")
+            return done(output)
+
+        with (
+            mock.patch.object(measure, "preexisting", {"/data/app/SmokeTest"}),
+            mock.patch.object(measure.subprocess, "run", side_effect=adb),
+            contextlib.redirect_stdout(printed),
+        ):
+            found = measure.look("p", "x")
+        self.assertEqual(found["left"], [(8192, "/data/app/vmdl7.tmp")])
+        self.assertNotIn("SmokeTest", printed.getvalue())
+
+    def test_an_unreadable_listing_is_unknown(self):
+        for bad in (done(""), done("", 1, "denied"), done("du: no\nEND\n")):
+            with (
+                mock.patch.object(measure.subprocess, "run", return_value=bad),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertIsNone(measure.list_preexisting(), bad)
+
+
+class ReleasedTest(VerifiedCase):
+    def held(self, path, inode, size):
+        return {"path": path, "inode": inode, "bytes": size}
+
+    def test_released(self):
+        big = self.held("/a", 1, 10_000_000)
+        self.assertEqual(
+            measure.released([big], []), {"files": 1, "bytes": 10_000_000}
+        )
+        unsized = self.held("/b", None, None)
+        self.assertEqual(
+            measure.released([unsized], []), {"files": 1, "bytes": None}
+        )
+        for before, after in (
+            ([big], [big]),
+            ([], [big]),
+            (None, []),
+            ([big], None),
+            ([self.held("/c", 3, 4096)], []),
+        ):
+            self.assertIsNone(measure.released(before, after), (before, after))
+
+    def test_a_distorted_kept_says_so(self):
+        looks = [{"held": [self.held("/a", 1, 138_000_000)]}, {"held": []}]
+
+        def popen(args, stdout):
+            stdout.write(b"/dev/a 9 1 500 1% /data\n")
+            stdout.flush()
+            return mock.Mock(**{"poll.return_value": 0})
+
+        printed = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(measure.smoke, "adb"),
+            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "ask", return_value=True),
+            mock.patch.object(measure, "read_free", side_effect=[1000, 139_000_000]),
+            mock.patch.object(measure, "settle", return_value=(2000, True, 3)),
+            mock.patch.object(measure, "look", side_effect=[*looks, looks[1]]),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+            contextlib.redirect_stdout(printed),
+        ):
+            found = measure.install("a", pathlib.Path(out), "/dev/a", "p", [])
+        self.assertEqual(found["kept"], 1000 - 139_000_000)
+        self.assertIn("kept is distorted", printed.getvalue())
+        whole = {**result(), "update": found}
+        text = measure.table("27", {"myket": {"compressed": whole}})
+        rows = [x for x in text.splitlines() if "update: kept" in x]
+        self.assertEqual([x.split()[-1] for x in rows], ["distorted"] * 2)
+        self.assertNotIn(str(found["kept"]), text)
+
+
 class ContinueTest(unittest.TestCase):
     def test_one_failed_size_leaves_the_others(self):
         def du(path):
@@ -432,7 +539,9 @@ class JudgeTest(unittest.TestCase):
             argv = ["x", "--compressed", folder, "--baseline", folder]
             with (
                 mock.patch.object(measure.sys, "argv", [*argv, "--out", folder]),
+                mock.patch.object(measure.smoke, "use_emulator"),
                 mock.patch.object(measure.smoke.Phone, "wait_for_boot"),
+                mock.patch.object(measure, "list_preexisting", return_value=None),
                 mock.patch.object(measure, "prepare", return_value=("24", "/dev/a")),
                 mock.patch.object(measure, "run_variant", side_effect=run_variant),
                 contextlib.redirect_stdout(stdout),

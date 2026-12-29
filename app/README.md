@@ -6,8 +6,7 @@ the mock flavor only, the technology proof of
 `docs/adr/0001-client-technology.md`. Sample text in the proof and the gallery
 is invented; the screen tests use case 1 and small invented cases.
 
-Not built yet: sound playback. Case 1 has no picture files yet, so every picture
-is a placeholder with its description.
+Not built yet: sound playback. Case 1 needs none: its one voice message is text.
 
 ## Layout
 
@@ -101,7 +100,7 @@ The limit is 20,000,000 bytes per APK. Two settings keep the app under it:
 The APK plus the libraries unpacked from it must not exceed 30,000,000 bytes
 (`INSTALLED_LIMIT` in `tool/check_apk_native.py`). This is **proposed and awaits
 the reviewer**: about 12% above the largest measured value (26,759,168, myket
-`x86_64`; CI run on commit e69c153). Compiled code and app data are not in the
+`x86_64`; CI run on commit b0fe5d1). Compiled code and app data are not in the
 limit; they depend on the Android version and are reported separately.
 
 - The `apk` jobs compute it from each APK, for every ABI.
@@ -116,40 +115,43 @@ limit; they depend on the Android version and are reported separately.
 
 ### Measured
 
-CI run on commit e69c153, `x86_64` emulators, bytes unless said otherwise.
-Compressed APK plus libraries: mock 26,144,768, bazaar 26,116,096, myket
+CI run on commit b0fe5d1, `x86_64` emulators, bytes unless said otherwise. It
+was built before the case 1 pictures were added, so it does not include them.
+Compressed APK plus libraries: mock 26,144,768, bazaar 26,120,192, myket
 26,759,168 (the same on API 24 and 27). Myket, the largest:
 
 | myket | Baseline | Compressed |
 |---|---|---|
-| Download | 19,331,923 | 9,294,379 |
+| Download | 19,332,119 | 9,294,575 |
 | APK + libraries | 19,341,312 | 26,759,168 |
 | Peak use during install, API 24, at least | 20,860,928 | 28,278,784 |
-| Peak use during install, API 27, at least | 20,779,008 | 28,188,672 |
-| Peak extra use during update, API 24, at least | 20,553,728 | 27,971,584 |
+| Peak use during install, API 27, at least | 20,992,000 | 28,188,672 |
+| Peak extra use during update, API 24, at least | 20,791,296 | 28,495,872 |
 | Peak extra use during update, API 27, at least | 20,672,512 | 28,090,368 |
-| Cold start median, API 24, ms | 407 | 386 |
-| Cold start median, API 27, ms | 510 | 498 |
+| Cold start median, API 24, ms | 457 | 453 |
+| Cold start median, API 27, ms | 501 | 442 |
 
-The mock flavor was slower compressed (API 24: 410 to 503 ms, API 27: 550 to
-604 ms). With five starts each the noise is large, and emulators are not phones.
-That run reported the baseline APKs as failed because the script counted the
-empty `lib` folders as unpacked libraries; it now counts `.so` files.
-
-**Open question, until the next run:** how much space an update with the same
-APK leaves in use. In the run above it was about zero on API 24 (-53,248 to -57,344), but
-on API 27 almost exactly one `base.apk`:
-
-| API 27, kept after update | Baseline | Compressed |
+| Cold start median, ms (baseline / compressed) | API 24 | API 27 |
 |---|---|---|
-| mock | 18,644,992 | 8,564,736 |
-| bazaar | 18,649,088 | 8,617,984 |
-| myket | 19,283,968 | 9,248,768 |
+| mock | 507 / 544 | 533 / 521 |
+| bazaar | 473 / 524 | 506 / 497 |
 
-The cause is not known. That run read the free space only once, right after the
-update. The script now also reads it after it settles, and lists what is left
-in `/data/app` and which deleted files are still open or mapped, by which
-process (`MEASURE-DIAG` lines).
+With five starts each the noise is large, and emulators are not phones.
+
+### Space kept after an update
+
+After an update with the same APK:
+
+- API 24: about zero stays in use, and no deleted file is held.
+- API 27: about one `base.apk` stays in use. The replaced `base.apk` is deleted
+  but still held open by `system_server` and the emulator's launcher
+  (`com.android.launcher3`). Nothing is left in `/data/app`.
+- When the launcher no longer held the files of earlier installs, about 139 MB
+  came back at once. That is why that run shows a negative "kept" for the myket
+  compressed update (-138,801,152). The script now reports such a number as
+  "distorted".
+
+So this is not a permanent leak by our app. A real phone has not been measured.
 
 ### 16 KB page size
 
@@ -192,6 +194,13 @@ artifact holds the log, screenshots and report. It proves compatibility only,
 not performance. The same jobs then measure all three flavors (**APK size**
 above).
 
+To run `tool/emulator_smoke.py`, `tool/emulator_play.py` or
+`tool/measure_install.py` yourself, name the
+emulator: `--serial emulator-5554` (see `adb devices`) or `ANDROID_SERIAL`. They
+change settings, install and, for the playthrough and the measurement, uninstall
+the app with its saved game (the measurement also restarts adb as root), so they
+stop on anything that is not a verified emulator.
+
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.
 
@@ -226,7 +235,8 @@ one must be borrowed before any store release. The exact rules are in ADR 0001.
 3. Most phones need the file with `armeabi-v7a` in its name. Newer 64-bit
    phones use `arm64-v8a`. If one refuses to install, try the other.
 4. Open the file on the phone and allow installing from this source if asked.
-   If an older copy refuses to update, uninstall it first.
+   If an older copy refuses to update, do not uninstall it: that deletes the
+   saved game. See `docs/testing/phone-test.md`.
 
 **Before measuring:** charge above 50%, turn off battery saver, close other
 apps and wait a minute.

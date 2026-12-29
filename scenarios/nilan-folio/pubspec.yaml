@@ -12,5 +12,6 @@ flutter:
   assets:
     - case.json
     - locales/
+    - assets/images/
     # Add each media folder (assets/images/, ...) once its first file exists;
     # listing a missing folder breaks the build. A test checks this.

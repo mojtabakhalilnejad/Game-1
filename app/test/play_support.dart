@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
 import 'package:detective_engine/save_files.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/main.dart';
 import 'package:game_app/ui/components/chat_list_row.dart';
@@ -107,6 +108,11 @@ class Game {
     await tester.pumpAndSettle();
   }
 }
+
+/// The case as the app ships it, with its pictures. Those on screen still need
+/// `loadPictures`.
+Future<CaseBundle> bundledCase(WidgetTester tester) async =>
+    (await tester.runAsync(() => CaseBundle.loadAll(rootBundle)))!.single;
 
 void reduceMotion(WidgetTester tester, {bool screenReader = false}) {
   tester.platformDispatcher.accessibilityFeaturesTestValue =

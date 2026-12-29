@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs a pinned emulator and system image and starts a headless x86_64
 # phone with 2048 MB of memory, for the CI smoke test. It does not wait for the
-# boot: tool/emulator_smoke.py does.
+# boot: tool/emulator_smoke.py does. The emulator's serial is emulator-5554.
 #
 # Usage: start_emulator.sh {24|27} LOG_FILE
 # Needs ANDROID_HOME, ANDROID_AVD_HOME and RUNNER_TEMP.
@@ -64,6 +64,6 @@ if [ -n "$missing" ]; then
 fi
 "$sdk/emulator/emulator" -accel-check
 "$sdk/emulator/emulator" -version | head -n 1
-nohup "$sdk/emulator/emulator" -avd smoke -memory 2048 -accel on \
+nohup "$sdk/emulator/emulator" -avd smoke -port 5554 -memory 2048 -accel on \
   -gpu swiftshader_indirect -no-window -no-audio -no-boot-anim -no-snapshot \
   >"$log" 2>&1 &

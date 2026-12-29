@@ -88,6 +88,9 @@ SILENT = subprocess.TimeoutExpired("adb", 20)
 
 class AliveTest(unittest.TestCase):
     def setUp(self):
+        verified = mock.patch.object(smoke, "_serial", "emulator-5554")
+        verified.start()
+        self.addCleanup(verified.stop)
         self.phone = smoke.Phone(pathlib.Path("unused"))
         self.phone.new_launch()
 
@@ -158,7 +161,10 @@ class DiagnosticsTest(unittest.TestCase):
                     + [line("unrelated", "art", pid=7), killed, lmk]
                 )
             )
-            with mock.patch.object(smoke.subprocess, "run", side_effect=SILENT):
+            with (
+                mock.patch.object(smoke, "_serial", "emulator-5554"),
+                mock.patch.object(smoke.subprocess, "run", side_effect=SILENT),
+            ):
                 text = smoke.diagnostics(phone)
         for expected in ("[[100]]", killed, lmk, "own 199", "(no answer)"):
             self.assertIn(expected, text)
@@ -173,6 +179,8 @@ class DiagnosticsTest(unittest.TestCase):
             mock.patch.object(
                 smoke.sys, "argv", ["x", "--apk", "a", "--sha", SHA, "--out", out]
             ),
+            mock.patch.object(smoke, "use_emulator"),
+            mock.patch.object(smoke, "_serial", "emulator-5554"),
             mock.patch.object(smoke.Phone, "wait_for_boot"),
             mock.patch.object(smoke, "adb", return_value=b""),
             mock.patch.object(smoke.subprocess, "Popen"),

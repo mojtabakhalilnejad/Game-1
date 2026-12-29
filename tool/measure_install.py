@@ -2,10 +2,13 @@
 """Measures install size, install space and cold start of x86_64 APKs.
 
 Usage: measure_install.py --compressed DIR --baseline DIR --out DIR
+       [--serial emulator-PORT]
 
 Each DIR holds app-x86_64-<flavor>-release.apk for every flavor: the APKs as
 shipped, and the same commit built with uncompressed libraries. Needs a running
 emulator whose image allows `adb root` (the "default" and "google_apis" images).
+It changes the device (root, install, uninstall), so it only runs on an emulator
+named by --serial or ANDROID_SERIAL and verified by smoke.use_emulator().
 
 For each APK, on a phone without the app: install, five cold starts, check that
 the home screen is usable and the process stays alive, read the sizes, install
@@ -25,9 +28,13 @@ Anything else writing to /data is counted too.
 "Kept" is the free space before minus the free space after: once right after the
 install, and once "settled", when the last readings (each after a `sync`) stay
 together for a few seconds, or after about 15 s. A release later than that is
-not seen. At both moments the script also lists what is in /data/app besides the
-current code folder, and the deleted files of /data/app that a process still has
-open or mapped. These diagnostics say "unknown" when they cannot be read and do
+not seen. At both moments the script also lists what is new in /data/app besides
+the current code folder (what was there before the first install is listed once,
+then left out), and the deleted files of /data/app that a process still has open
+or mapped. If such a file was already held before an install and is released
+during it, "kept" includes that space coming back: the table then says
+"distorted" and the log says why (the raw number stays in results.json). These
+diagnostics say "unknown" when they cannot be read and do
 not fail the run. In their sizes, "left" is blocks in use and "deleted but open"
 is the length of each file, counted once.
 
@@ -78,14 +85,18 @@ STABLE_READS = 4
 STABLE_BYTES = 64 * 1024
 SETTLE_LIMIT = 15
 APPS = "/data/app"
+# One `du` line for each entry of /data/app.
+ENTRIES = f'''
+for e in {APPS}/* {APPS}/.[!.]*; do
+  if [ -e "$e" ]; then du -s -k "$e"; fi
+done'''
+# The names of our own folders there start like this (every flavor).
+OUR_APPS = "ir.gameone.game_app"
 # One `adb shell` command for what may still hold space: the entries of
 # /data/app (du lines), then the deleted files there that are open (F) or mapped
 # (M) as "pid inode bytes path", each with the process name (N). FD-OK, MAPS-OK
 # and END show that the lookups could be made at all.
-LOOK = f"""
-for e in {APPS}/* {APPS}/.[!.]*; do
-  if [ -e "$e" ]; then du -s -k "$e"; fi
-done
+LOOK = f"""{ENTRIES}
 name() {{ echo -n "N $1 "; cat /proc/$1/cmdline; echo; }}
 ls -l /proc/1/fd >/dev/null && echo FD-OK
 ls -l /proc/[0-9]*/fd | grep -e '^/proc/' -e ' -> {APPS}/.*(deleted)$' |
@@ -109,6 +120,10 @@ echo END
 # A process that ends while it is being looked at is not a failed lookup.
 GONE = ("No such file or directory", "No such process")
 DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
+
+# The paths in /data/app before the first install, not ours; None if unknown.
+# Only main() sets it.
+preexisting = None
 
 
 def package_of(flavor):
@@ -186,7 +201,7 @@ def ask(parse, *command, timeout=60):
     name = " ".join(command)
     try:
         done = subprocess.run(
-            ["adb", "shell", *command],
+            smoke.command("shell", *command),
             capture_output=True,
             timeout=timeout,
             check=False,
@@ -347,7 +362,45 @@ def held_bytes(held):
     return sum(sizes_of.values())
 
 
-def look(package, label):
+def list_preexisting():
+    """Prints what is in /data/app now and returns the paths that are not ours.
+
+    None, so that everything gets listed later, if it cannot be read.
+    """
+
+    def parse(output):
+        lines = output.strip().splitlines()
+        return du_rows("\n".join(lines[:-1])) if lines[-1:] == ["END"] else None
+
+    label = "MEASURE-DIAG before the first install"
+    try:
+        rows = ask(parse, f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}")
+    except (smoke.SmokeFailure, OSError) as failure:
+        print(f"{label}: /data/app is unknown: {failure}", flush=True)
+        return None
+    for size, path in rows:
+        print(f"{label}: in /data/app: {size} {path}", flush=True)
+    print(f"{label}: {len(rows)} entries in /data/app", flush=True)
+    return {p for _, p in rows if not p.rsplit("/", 1)[-1].startswith(OUR_APPS)}
+
+
+def released(before, after):
+    """The deleted files held before and by no process any more, or None.
+
+    None also if either lookup is unknown, or if they are known to be too small
+    to matter.
+    """
+    if before is None or after is None:
+        return None
+    still = {(e["inode"], e["path"]) for e in after}
+    gone = [e for e in before if (e["inode"], e["path"]) not in still]
+    size = held_bytes(gone)
+    if not gone or (size is not None and size <= STABLE_BYTES):
+        return None
+    return {"files": len({e["path"] for e in gone}), "bytes": size}
+
+
+def look(package, label, quiet=False):
     """What is left in /data/app and held though deleted; never fails the run."""
     reasons = []
 
@@ -361,7 +414,10 @@ def look(package, label):
     code = read(lambda: ask(apk_folder, "pm", "path", package))
     done = read(
         lambda: subprocess.run(
-            ["adb", "shell", LOOK], capture_output=True, timeout=60, check=False
+            smoke.command("shell", LOOK),
+            capture_output=True,
+            timeout=60,
+            check=False,
         )
     )
     left = held = None
@@ -387,12 +443,17 @@ def look(package, label):
                 f"exit {done.returncode}, stderr {errors[:5]!r}, "
                 f"stdout {output[-1000:]!r}"
             )
+    what = "left in /data/app"
+    if preexisting is not None:
+        what = "new in /data/app"
+        if left is not None:
+            left = [(size, path) for size, path in left if path not in preexisting]
     lines = []
     if left is None:
-        lines.append("left in /data/app: unknown")
+        lines.append(f"{what}: unknown")
     else:
-        lines += [f"left in /data/app: {size} {path}" for size, path in left]
-        lines.append(f"left in /data/app: {len(left)} entries")
+        lines += [f"{what}: {size} {path}" for size, path in left]
+        lines.append(f"{what}: {len(left)} entries")
     if held is None:
         lines.append("deleted but open or mapped: unknown")
         lines += [f"seen in an incomplete lookup: {x}" for x in partial[:20]]
@@ -405,7 +466,7 @@ def look(package, label):
             )
         lines.append(f"deleted but open or mapped: {len(held)} holds")
     lines += [f"unknown because: {reason}" for reason in reasons]
-    for line in lines:
+    for line in [] if quiet else lines:
         print(f"MEASURE-DIAG {label}: {line}", flush=True)
     return {
         "left": left,
@@ -448,10 +509,14 @@ def install(apk, out, device, package, problems, update=False):
     name = "update" if update else "install"
     smoke.adb("push", str(apk), REMOTE_APK, timeout=120)
     smoke.shell("rm", "-f", STOP)
+    # What earlier installs left held: its release would distort "kept".
+    held_before = look(package, f"{out.name} {name}, before", quiet=True).get("held")
     before = attempt(problems, f"{name}, free space before", read_free, device)
     samples_file = out / f"free-space-{name}.txt"
     with samples_file.open("wb") as samples_out:
-        sampler = subprocess.Popen(["adb", "shell", SAMPLER], stdout=samples_out)
+        sampler = subprocess.Popen(
+            smoke.command("shell", SAMPLER), stdout=samples_out
+        )
         try:
             attempt(
                 problems, f"{name}, sampler", wait_for_sample, sampler, samples_file
@@ -482,10 +547,29 @@ def install(apk, out, device, package, problems, update=False):
     smoke.shell("rm", "-f", REMOTE_APK, STOP)
     seen = attempt(problems, f"{name}, samples", read_samples, samples_file, device)
     complete = None not in (before, after, seen)
+    kept = None if None in (before, after) else before - after
+    kept_settled = None if None in (before, settled) else before - settled
+    gone = {}
+    for key, when, difference, found in (
+        ("released_right_after", "right after", kept, right_after),
+        ("released_settled", "settled", kept_settled, later),
+    ):
+        gone[key] = released(held_before, found.get("held"))
+        if gone[key] and difference is not None:
+            size = gone[key]["bytes"]
+            size = "an unknown number of" if size is None else size
+            print(
+                f"MEASURE-DIAG {out.name} {name}, {when}: kept is distorted: "
+                f"{gone[key]['files']} deleted files held since before this {name} "
+                f"were released during it ({size} bytes came back), so the free "
+                f"space difference of {difference} bytes is not what it keeps",
+                flush=True,
+            )
     return {
+        **gone,
         "peak": before - min([*seen, after]) if complete else None,
-        "kept": None if None in (before, after) else before - after,
-        "kept_settled": None if None in (before, settled) else before - settled,
+        "kept": kept,
+        "kept_settled": kept_settled,
         "stable": None if stable is None else "yes" if stable else "no",
         "settle_seconds": waited,
         "look_right_after": right_after,
@@ -619,7 +703,9 @@ def run_variant(flavor, variant, apk, out, device):
         smoke.shell("pm", "uninstall", package, check=False)
         smoke.adb("logcat", "-c", check=False)
         with phone.log.open("wb") as log:
-            logcat = subprocess.Popen(["adb", "logcat", "-v", "threadtime"], stdout=log)
+            logcat = subprocess.Popen(
+                smoke.command("logcat", "-v", "threadtime"), stdout=log
+            )
         measure(phone, apk, out, device, result, problems)
     except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
         problems.append(str(failure))
@@ -650,14 +736,23 @@ def space_rows(step):
 
         return value
 
+    def kept(key, when, unread):
+        def value(result):
+            if result[step].get(f"released_{when}"):
+                return "distorted"
+            found = result[step][key]
+            return unread if found is None else found
+
+        return value
+
     return (
         (f"{step}: peak use, at least", lambda r: r[step]["peak"]),
-        (f"{step}: kept, right after", lambda r: r[step]["kept"]),
-        (f"{step}: kept, settled", diag(["kept_settled"])),
+        (f"{step}: kept, right after", kept("kept", "right_after", None)),
+        (f"{step}: kept, settled", kept("kept_settled", "settled", "unknown")),
         (f"{step}: settled, stable", diag(["stable"])),
         (f"{step}: settle seconds", diag(["settle_seconds"])),
-        (f"{step}: left, right after", diag(["look_right_after", "left_bytes"])),
-        (f"{step}: left, settled", diag(["look_settled", "left_bytes"])),
+        (f"{step}: new left, right after", diag(["look_right_after", "left_bytes"])),
+        (f"{step}: new left, settled", diag(["look_settled", "left_bytes"])),
         (f"{step}: deleted but open, first", diag(["look_right_after", "held_bytes"])),
         (f"{step}: deleted but open, later", diag(["look_settled", "held_bytes"])),
         (f"{step}: samples", lambda r: r[step]["samples"]),
@@ -701,6 +796,11 @@ def table(api, results):
             times = (by_variant.get(v) or {}).get("cold_start_ms")
             if times:
                 lines.append(f"MEASURE   cold starts, {v}: {times}")
+    if any("distorted" in line.split() for line in lines):
+        lines.append(
+            "MEASURE distorted: files held since earlier installs were released "
+            "meanwhile, see the MEASURE-DIAG lines"
+        )
     return "\n".join(lines)
 
 
@@ -734,17 +834,26 @@ def prepare(problems):
 
 
 def main():
+    global preexisting
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compressed", required=True, type=pathlib.Path)
     parser.add_argument("--baseline", required=True, type=pathlib.Path)
     parser.add_argument("--out", required=True, type=pathlib.Path)
+    parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
     args = parser.parse_args()
+    try:
+        smoke.use_emulator(args.serial)
+    except smoke.NotVerified as stopped:
+        print(f"FAILED: {stopped}", file=sys.stderr)
+        return 1
+    preexisting = None
     args.out.mkdir(parents=True, exist_ok=True)
     folders = {"baseline": args.baseline, "compressed": args.compressed}
     results, problems, api = {}, [], "?"
     try:
         smoke.Phone(args.out).wait_for_boot()
         api, device = prepare(problems)
+        preexisting = list_preexisting()
         for flavor in FLAVORS:
             results[flavor] = {}
             for variant in VARIANTS:

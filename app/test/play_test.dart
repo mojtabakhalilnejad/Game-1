@@ -561,6 +561,445 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  group('the chat stays where the player put it', () {
+    final list = find.byKey(const Key('chat-lines'));
+
+    ScrollPosition positionOf(WidgetTester tester) => tester
+        .state<ScrollableState>(
+          find.descendant(of: list, matching: find.byType(Scrollable)),
+        )
+        .position;
+
+    int length(Game game) => game.session.state.game!.history.length;
+
+    /// A chat long enough to scroll, at its end, with the next message of the
+    /// story being typed.
+    Future<Game> openTyping(WidgetTester tester) async {
+      setScreen(tester, 320, height: 460);
+      final game = Game();
+      final saved = playUntil(Playthrough.start(game.bundle.engine), (g) {
+        if (g.history.length < 8 || interactionOf(g) is! AwaitContinue) {
+          return false;
+        }
+        final here = (interactionOf(g) as AwaitContinue).threadId;
+        return g
+            .apply(const Continue())
+            .result
+            .events
+            .any((e) => e is MessageShown && e.threadId == here);
+      });
+      await game.save(saved);
+      await game.openCase(tester);
+      final thread = (interactionOf(saved) as AwaitContinue).threadId;
+      await tester.tap(find.text(game.bundle.threadTitle(thread)).first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TypingIndicator), findsOneWidget);
+      expect(positionOf(tester).extentAfter, lessThan(1));
+      return game;
+    }
+
+    /// The finger goes down the screen, a little each frame: earlier lines.
+    Future<void> move(
+      WidgetTester tester,
+      TestGesture finger,
+      double perFrame,
+      int frames,
+    ) async {
+      for (var i = 0; i < frames; i++) {
+        await finger.moveBy(Offset(0, perFrame));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    for (final step in [2.0, 8.0, 20.0]) {
+      testWidgets('a drag of $step dp a frame leaves the end', (tester) async {
+        setScreen(tester, 360, height: 640);
+        final game = Game();
+        await game.save(
+          playUntil(Playthrough.start(game.bundle.engine), atPuzzle),
+        );
+        await game.openCase(tester);
+        await game.openThread(tester, game.session.threads.first.id);
+        final position = positionOf(tester);
+        final end = position.pixels;
+        final finger = await tester.startGesture(tester.getCenter(list));
+        await move(tester, finger, step, 120 ~/ step);
+        // All of it but the slop before a drag is one.
+        expect(end - position.pixels, greaterThan(90));
+        final left = position.pixels;
+        await finger.up();
+        await tester.pumpAndSettle();
+        expect(position.pixels, lessThanOrEqualTo(left));
+        expect(position.extentAfter, greaterThan(90));
+      });
+    }
+
+    testWidgets('away from the end the story waits, and goes on after', (
+      tester,
+    ) async {
+      final game = await openTyping(tester);
+      final before = length(game);
+      final position = positionOf(tester);
+      final finger = await tester.startGesture(tester.getCenter(list));
+      await move(tester, finger, 8, 20);
+      await finger.up();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      // What was being typed arrives, and nothing after it.
+      expect(length(game), before + 1);
+      final kept = position.pixels;
+      await tester.pump(const Duration(seconds: 10));
+      expect(length(game), before + 1);
+      expect(position.pixels, kept);
+      await tester.drag(list, const Offset(0, -600));
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+      expect(length(game), greaterThan(before + 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final (name, moved) in [('resting', 0.0), ('dragging', 30.0)]) {
+      testWidgets('a message under a $name finger does not move the list', (
+        tester,
+      ) async {
+        final game = await openTyping(tester);
+        final before = length(game);
+        final position = positionOf(tester);
+        final finger = await tester.startGesture(tester.getCenter(list));
+        if (moved > 0) {
+          await finger.moveBy(const Offset(0, 20));
+          await move(tester, finger, moved / 5, 5);
+        }
+        final kept = position.pixels;
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump();
+        expect(length(game), before + 1);
+        expect(position.pixels, kept);
+        await finger.up();
+        await tester.pumpAndSettle();
+        expect(position.pixels, kept);
+        expect(find.text(Strings.newMessages), findsOneWidget);
+        await tester.tap(find.text(Strings.newMessages));
+        await tester.pump();
+        await tester.pump();
+        expect(position.extentAfter, lessThan(1));
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('a tap on the list skips the wait and stays at the end', (
+      tester,
+    ) async {
+      final game = await openTyping(tester);
+      final before = length(game);
+      await tester.tap(list);
+      await tester.pump();
+      await tester.pump();
+      expect(length(game), before + 1);
+      expect(positionOf(tester).extentAfter, lessThan(1));
+      expect(find.text(Strings.newMessages), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('let go just above the end, it stays there', (tester) async {
+      await openTyping(tester);
+      final position = positionOf(tester);
+      final finger = await tester.startGesture(tester.getCenter(list));
+      await finger.moveBy(const Offset(0, 20));
+      await move(tester, finger, 2, 10);
+      final kept = position.pixels;
+      expect(position.extentAfter, inExclusiveRange(1, 48));
+      await finger.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(position.pixels, kept);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    /// The line the story is about to show in this chat.
+    String nextText(Game game) {
+      final playing = game.session.state.game!;
+      final next = playing.engine
+          .reduce(playing.state, const Continue())
+          .events
+          .whereType<MessageShown>()
+          .first;
+      return isolateDigitRuns(game.text(next.textKey));
+    }
+
+    /// Waits until the message being typed is due in [left].
+    Future<void> untilDue(WidgetTester tester, Game game, Duration left) async {
+      final playing = game.session.state.game!;
+      final next = playing.engine
+          .reduce(playing.state, const Continue())
+          .events
+          .whereType<MessageShown>()
+          .first;
+      // [openTyping] has used 400 ms of the delay.
+      final wait =
+          typingDelay(game.text(next.textKey).length) -
+          const Duration(milliseconds: 400) -
+          left;
+      expect(wait, greaterThanOrEqualTo(Duration.zero));
+      await tester.pump(wait);
+    }
+
+    /// The whole of the newest bubble is inside the list.
+    void expectSeen(WidgetTester tester, String text) {
+      final shown = tester.getRect(find.text(text));
+      final room = tester.getRect(list);
+      expect(shown.bottom, lessThanOrEqualTo(room.bottom));
+      expect(shown.bottom, greaterThan(room.top));
+    }
+
+    /// At the end of the chat, the story goes on as it does.
+    Future<void> goesOn(WidgetTester tester, Game game) async {
+      expect(positionOf(tester).extentAfter, lessThan(1));
+      expect(find.text(Strings.newMessages), findsNothing);
+      final before = length(game);
+      final next = interactionOf(game.session.state.game!);
+      if (next is AwaitChoice) {
+        await tester.tap(find.byType(OutlinedButton).first);
+      }
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump(const Duration(seconds: 2));
+      expect(length(game), greaterThan(before));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    Future<void> showNewest(WidgetTester tester) async {
+      await tester.tap(find.text(Strings.newMessages));
+      await tester.pump();
+      await tester.pump();
+    }
+
+    /// Frames until the message arrives, then until the list rests. The list
+    /// only goes the way of the fling ([way] 1 is towards the end), never
+    /// faster than it was going: nothing but the fling moves it.
+    Future<void> flingThrough(
+      WidgetTester tester,
+      Game game,
+      double way,
+      int before,
+    ) async {
+      final position = positionOf(tester);
+      // Not yet: the finger of the fling is up.
+      expect(length(game), before);
+      var last = position.pixels;
+      var speed = double.infinity;
+      var arrived = false;
+      for (var i = 0; i < 300; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final step = (position.pixels - last) * way;
+        expect(step, greaterThanOrEqualTo(-0.01), reason: 'frame $i');
+        // The first frame only starts the fling.
+        if (i > 1) expect(step, lessThan(speed + 1), reason: 'frame $i');
+        if (i > 0) speed = step;
+        last = position.pixels;
+        if (!arrived && length(game) > before) {
+          arrived = true;
+          expect(
+            position.isScrollingNotifier.value,
+            isTrue,
+            reason: 'it arrived in the middle of the fling',
+          );
+        }
+        if (arrived && !position.isScrollingNotifier.value) break;
+      }
+      expect(arrived, isTrue);
+      expect(position.isScrollingNotifier.value, isFalse);
+    }
+
+    for (final due in [100, 250]) {
+      testWidgets('a message in a fling up from the end, due in $due ms', (
+        tester,
+      ) async {
+        final game = await openTyping(tester);
+        final text = nextText(game);
+        final before = length(game);
+        await untilDue(tester, game, Duration(milliseconds: due));
+        await tester.fling(list, const Offset(0, 80), 1500);
+        await flingThrough(tester, game, -1, before);
+        final position = positionOf(tester);
+        expect(position.extentAfter, greaterThan(48));
+        final kept = position.pixels;
+        await tester.pump(const Duration(seconds: 10));
+        expect(position.pixels, kept);
+        expect(length(game), before + 1);
+        expect(find.text(Strings.newMessages), findsOneWidget);
+        await showNewest(tester);
+        expectSeen(tester, text);
+        await goesOn(tester, game);
+      });
+    }
+
+    testWidgets('a message in a fling back down to the end', (tester) async {
+      final game = await openTyping(tester);
+      final text = nextText(game);
+      final before = length(game);
+      await tester.drag(list, const Offset(0, 400));
+      await tester.pump();
+      await untilDue(tester, game, const Duration(milliseconds: 200));
+      await tester.fling(list, const Offset(0, -100), 1500);
+      await flingThrough(tester, game, 1, before);
+      final position = positionOf(tester);
+      expect(length(game), before + 1);
+      // The mark is there exactly while the end is not in sight.
+      expect(
+        find.text(Strings.newMessages),
+        position.extentAfter > 4 ? findsOneWidget : findsNothing,
+      );
+      if (position.extentAfter > 4) await showNewest(tester);
+      expectSeen(tester, text);
+      await goesOn(tester, game);
+    });
+
+    /// A finger on the list, [above] dp short of the end.
+    Future<TestGesture> holdAt(WidgetTester tester, double above) async {
+      final position = positionOf(tester);
+      final finger = await tester.startGesture(tester.getCenter(list));
+      await finger.moveBy(const Offset(0, 20));
+      await finger.moveBy(Offset(0, above - position.extentAfter));
+      await tester.pump();
+      expect(position.extentAfter, moreOrLessEquals(above, epsilon: 0.1));
+      return finger;
+    }
+
+    /// Moves the finger until [after] dp are below the list.
+    Future<void> moveTo(
+      WidgetTester tester,
+      TestGesture finger,
+      double after,
+    ) async {
+      final position = positionOf(tester);
+      await finger.moveBy(Offset(0, after - position.extentAfter));
+      await tester.pump();
+      await tester.pump();
+      expect(position.extentAfter, moreOrLessEquals(after, epsilon: 0.1));
+    }
+
+    for (final above in [0.0, 47.0, 49.0]) {
+      testWidgets('a message under a finger $above dp above the end', (
+        tester,
+      ) async {
+        final game = await openTyping(tester);
+        final text = nextText(game);
+        final before = length(game);
+        final position = positionOf(tester);
+        final finger = await holdAt(tester, above);
+        final kept = position.pixels;
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await tester.pump();
+        expect(length(game), before + 1);
+        expect(position.pixels, kept);
+        expect(find.text(Strings.newMessages), findsOneWidget);
+        // Back and forth over the 48 dp line: part of the message is still
+        // below, so the mark stays.
+        for (final after in [49.0, 47.0, 49.0, 47.0, 20.0, 47.0]) {
+          await moveTo(tester, finger, after);
+          expect(
+            find.text(Strings.newMessages),
+            findsOneWidget,
+            reason: '$after dp below',
+          );
+        }
+        // Down to the end: it is seen, and the mark goes.
+        await moveTo(tester, finger, 0);
+        expect(find.text(Strings.newMessages), findsNothing);
+        expectSeen(tester, text);
+        await finger.up();
+        await tester.pump();
+        await goesOn(tester, game);
+      });
+    }
+
+    testWidgets('let go above the end with a new message, the mark stays', (
+      tester,
+    ) async {
+      final game = await openTyping(tester);
+      final position = positionOf(tester);
+      final finger = await holdAt(tester, 0);
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      await moveTo(tester, finger, 30);
+      await finger.up();
+      await tester.pump(const Duration(seconds: 10));
+      expect(position.extentAfter, moreOrLessEquals(30, epsilon: 0.1));
+      expect(find.text(Strings.newMessages), findsOneWidget);
+      await showNewest(tester);
+      await goesOn(tester, game);
+    });
+
+    testWidgets('the button works while another finger rests on the list', (
+      tester,
+    ) async {
+      final game = await openTyping(tester);
+      final text = nextText(game);
+      final position = positionOf(tester);
+      final resting = await tester.startGesture(
+        tester.getTopLeft(list) + const Offset(24, 24),
+      );
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pump();
+      expect(position.extentAfter, greaterThan(4));
+      await showNewest(tester);
+      expect(position.extentAfter, lessThan(1));
+      expectSeen(tester, text);
+      // Lifting a finger that never moved is a tap: it skips the wait.
+      await resting.up();
+      await tester.pump();
+      await tester.pump();
+      await goesOn(tester, game);
+    });
+
+    testWidgets('a smaller screen keeps the end, or the place', (tester) async {
+      setScreen(tester, 360, height: 640);
+      final game = Game();
+      await game.save(
+        playUntil(Playthrough.start(game.bundle.engine), atPuzzle),
+      );
+      await game.openCase(tester);
+      await game.openThread(tester, game.session.threads.first.id);
+      final position = positionOf(tester);
+      // As with a keyboard or a turned phone, and larger text.
+      setScreen(tester, 480, height: 360, textScale: 1.3);
+      await tester.pumpAndSettle();
+      expect(position.extentAfter, lessThan(1));
+      await tester.drag(list, const Offset(0, 200));
+      await tester.pumpAndSettle();
+      final kept = position.pixels;
+      setScreen(tester, 480, height: 420, textScale: 1.3);
+      await tester.pumpAndSettle();
+      expect(position.pixels, kept);
+    });
+
+    testWidgets('a screen reader scrolls away from the end', (tester) async {
+      final semantics = tester.ensureSemantics();
+      setScreen(tester, 360, height: 640);
+      reduceMotion(tester, screenReader: true);
+      final game = Game();
+      await game.save(
+        playUntil(Playthrough.start(game.bundle.engine), atPuzzle),
+      );
+      await game.openCase(tester);
+      await game.openThread(tester, game.session.threads.first.id);
+      final position = positionOf(tester);
+      final end = position.pixels;
+      tester.semantics.performAction(
+        find.semantics.byAction(SemanticsAction.scrollDown),
+        SemanticsAction.scrollDown,
+      );
+      await tester.pumpAndSettle();
+      expect(position.pixels, lessThan(end - 48));
+      semantics.dispose();
+    });
+  });
+
   group('calls', () {
     Playthrough atCall(Game game) => playUntil(
       Playthrough.start(game.bundle.engine),
@@ -852,7 +1291,7 @@ void main() {
       final game = Game(
         files: old.files,
         bundle: caseBundle(
-          caseJson().replaceFirst('"version": "0.2.0"', '"version": "0.2.1"'),
+          caseJson().replaceFirst('"version": "0.3.0"', '"version": "0.3.1"'),
         ),
       );
       await game.openCase(tester);

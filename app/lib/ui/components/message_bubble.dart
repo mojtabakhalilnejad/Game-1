@@ -90,6 +90,46 @@ class MessageBubble extends StatelessWidget {
   }
 }
 
+/// [image] decoded no larger than [box] needs on this screen, to spare memory.
+/// It is never decoded larger than it is, and keeps its shape.
+ImageProvider decodedFor(BuildContext context, ImageProvider image, Size box) {
+  final ratio = MediaQuery.devicePixelRatioOf(context);
+  return ResizeImage(
+    image,
+    width: (box.width * ratio).ceil(),
+    height: (box.height * ratio).ceil(),
+    policy: ResizeImagePolicy.fit,
+  );
+}
+
+/// A whole, undistorted picture in the box its parent gives it: an icon until
+/// it is decoded, [fallback] if it cannot be. It has no semantics of its own;
+/// the caller says what it shows.
+class Picture extends StatelessWidget {
+  const Picture({super.key, required this.image, required this.fallback});
+
+  final ImageProvider image;
+  final Widget fallback;
+
+  @override
+  Widget build(BuildContext context) => Image(
+    image: image,
+    fit: BoxFit.contain,
+    excludeFromSemantics: true,
+    frameBuilder: (_, child, frame, loadedAtOnce) =>
+        loadedAtOnce || frame != null
+        ? child
+        : const Center(
+            child: Icon(
+              Icons.image_outlined,
+              size: 32,
+              color: AppColors.textMuted,
+            ),
+          ),
+    errorBuilder: (_, _, _) => fallback,
+  );
+}
+
 /// A picture with an optional caption. The caller supplies the picture.
 class ImageContent extends StatelessWidget {
   const ImageContent({
@@ -99,6 +139,8 @@ class ImageContent extends StatelessWidget {
     this.caption,
     this.onOpen,
   });
+
+  static const _box = Size(240, 200);
 
   final ImageProvider image;
 
@@ -122,10 +164,19 @@ class ImageContent extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(Radii.sm),
               // Not AspectRatio: it cannot answer the bubble's width query.
+              // The box is fixed, so the chat does not jump as it loads.
               child: SizedBox(
-                width: 240,
-                height: 160,
-                child: Image(image: image, fit: BoxFit.cover),
+                width: _box.width,
+                height: _box.height,
+                child: Picture(
+                  image: decodedFor(context, image, _box),
+                  fallback: const Icon(
+                    Icons.broken_image_outlined,
+                    size: 32,
+                    color: AppColors.textMuted,
+                    semanticLabel: Strings.imageUnavailable,
+                  ),
+                ),
               ),
             ),
           ),

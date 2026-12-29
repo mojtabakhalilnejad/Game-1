@@ -74,7 +74,7 @@ class ValidatorTest(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "locales").mkdir()
         (self.root / "assets").mkdir()
-        (self.root / "assets/pic.png").write_bytes(b"x")
+        (self.root / "assets/pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
         self.case, self.texts = fixture(), dict(TEXTS)
 
     def write(self):
@@ -166,6 +166,21 @@ class ValidatorTest(unittest.TestCase):
         self.case["assets"][0]["status"] = "planned"
         self.assertCode("ASSET_PLANNED", "warning")
         self.assertCode("ASSET_PLANNED", release=True)
+
+    def test_asset_format(self):
+        for data in (b"", b"RIFF\0\0\0\0WEBP"):
+            with self.subTest(data):
+                (self.root / "assets/pic.png").write_bytes(data)
+                self.assertCode("ASSET_FORMAT")
+        (self.root / "assets/pic.gif").write_bytes(b"GIF89a")
+        self.case["assets"][0]["path"] = "assets/pic.gif"
+        self.assertCode("ASSET_FORMAT")
+
+    def test_asset_budget(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        (self.root / "assets/pic.png").write_bytes(
+            png.ljust(validate.MEDIA_BUDGET + 1, b"\0"))
+        self.assertCode("ASSET_BUDGET")
 
     def test_unreachable_and_no_ending(self):
         self.case["nodes"].append({"id": "lost", "type": "message", "thread": "main",
