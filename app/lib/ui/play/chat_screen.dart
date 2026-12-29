@@ -186,14 +186,17 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
       _fingers > 0 ||
       (_scroll.hasClients && _scroll.position.isScrollingNotifier.value);
 
-  void _jumpToEnd([int tries = 5]) {
+  /// [asked] for by the player: then a finger resting on the list is no reason
+  /// to stay.
+  void _jumpToEnd({bool asked = false, int tries = 5}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_atEnd || _inHand || !_scroll.hasClients) return;
+      if (!mounted || !_atEnd || !_scroll.hasClients) return;
+      if (!asked && _inHand) return;
       final position = _scroll.position;
       if ((position.maxScrollExtent - position.pixels).abs() < 0.5) return;
       _scroll.jumpTo(position.maxScrollExtent);
       // The end of a lazy list is an estimate until it is built.
-      if (tries > 1) _jumpToEnd(tries - 1);
+      if (tries > 1) _jumpToEnd(asked: asked, tries: tries - 1);
     });
     // Or the jump would wait for some later frame, after the player moved.
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -204,7 +207,11 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
       return false;
     }
     // Our own jumps have no drag and must not count as leaving the end.
-    _setAtEnd(notification.metrics.extentAfter < Sizes.touch);
+    // With a message waiting below, only the end itself shows it: all but the
+    // margin under the last line. The typing row that made way for the message
+    // can leave less than a touch target of it hidden.
+    final near = _unseenBelow ? Spacing.xs : Sizes.touch;
+    _setAtEnd(notification.metrics.extentAfter < near);
     return false;
   }
 
@@ -237,7 +244,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     });
     // Asked for: this ends a fling.
     if (_scroll.hasClients) _scroll.jumpTo(_scroll.offset);
-    _jumpToEnd();
+    _jumpToEnd(asked: true);
     scheduleCheck();
   }
 
