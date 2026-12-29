@@ -31,23 +31,30 @@ class MapAssetBundle extends CachingAssetBundle {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('the bundled case is found in the app assets and loads', () async {
+  test('the bundled cases are found in the app assets and load', () async {
     final cases = await CaseBundle.loadAll(rootBundle);
-    final bundle = cases.single;
-    final onDisk = caseBundle();
-    expect(bundle.scenario.info.id, onDisk.scenario.info.id);
-    expect(
-      bundle.text(bundle.scenario.info.titleKey),
-      isNot(Strings.textUnavailable),
-    );
-    // Fails when a ready file is absent or its folder is not in the case's
-    // pubspec.yaml.
-    for (final asset in bundle.scenario.assets.values) {
+    // Case 1 alone here. A private checkout names all its cases
+    // (tool/private_cases.py).
+    final expected =
+        Platform.environment['EXPECTED_CASE_IDS']?.split(',') ??
+        [caseBundle().scenario.info.id];
+    expect([
+      for (final bundle in cases) bundle.scenario.info.id,
+    ], unorderedEquals(expected));
+    for (final bundle in cases) {
       expect(
-        bundle.media(asset.id).available,
-        asset.status != 'planned',
-        reason: asset.path,
+        bundle.text(bundle.scenario.info.titleKey),
+        isNot(Strings.textUnavailable),
       );
+      // Fails when a ready file is absent or its folder is not in the case's
+      // pubspec.yaml.
+      for (final asset in bundle.scenario.assets.values) {
+        expect(
+          bundle.media(asset.id).available,
+          asset.status != 'planned',
+          reason: asset.path,
+        );
+      }
     }
   });
 

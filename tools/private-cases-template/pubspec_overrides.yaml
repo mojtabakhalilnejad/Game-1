@@ -1,0 +1,4 @@
+# tool/private_cases.py copies this to engine/app/. Paths are from there.
+dependency_overrides:
+  bundled_cases:
+    path: ../../bundled_cases

@@ -1,4 +1,5 @@
-/// The engine and the validator play alike: case 1 and small random packages.
+/// The engine and the validator play alike: one case (case 1, or the folder in
+/// `CASE_DIR`) and small random packages.
 library;
 
 import 'dart:convert';
@@ -15,10 +16,12 @@ import 'support.dart';
 const seeds = 600;
 
 void main() {
-  test('case 1 has the same states and transitions in both', () {
-    const directory = 'scenarios/nilan-folio';
-    final json = File('$repositoryRoot/$directory/case.json')
-        .readAsStringSync();
+  test('the case has the same states and transitions in both', () {
+    // An absolute CASE_DIR may lie outside this repository.
+    final directory =
+        Platform.environment['CASE_DIR'] ??
+        Directory('$repositoryRoot/scenarios/nilan-folio').absolute.path;
+    final json = File('$directory/case.json').readAsStringSync();
     final export = runParity(['graph', directory])! as Map<String, Object?>;
     expect(export['codes'], isEmpty);
     expect(export['narrow_codes'], isEmpty);
@@ -30,7 +33,7 @@ void main() {
     expect(compared.endings, scenario.endings.keys.toSet());
     printOnFailure('$compared');
     stdout.writeln(
-      'parity case 1: ${compared.states} states, '
+      'parity case: ${compared.states} states, '
       '${compared.transitions} transitions, '
       '${compared.endings.length} endings; validator: '
       '${export['validator_states']} states tracking everything, '

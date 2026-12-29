@@ -1,10 +1,10 @@
 name: android
 on:
   pull_request:
-    paths: ['app/**', 'tool/**', 'packages/engine/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['app/**', 'tool/**', 'packages/engine/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 concurrency:
@@ -46,6 +46,13 @@ jobs:
         working-directory: app
       - run: flutter test
         working-directory: app
+      # A private checkout adds cases without changing this repository
+      # (docs/private-cases.md). Only an invented case is used here.
+      - name: Check the private cases mechanism
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r tools/validator/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" tool/check_private_mechanism.py
       - name: Upload golden differences
         if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

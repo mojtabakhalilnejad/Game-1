@@ -5,7 +5,7 @@ Python validator judges them. These tests keep them agreeing.
 
 | Check | Input | Test |
 |---|---|---|
-| Case 1 plays alike | `scenarios/nilan-folio` | `parity_play_test.dart` |
+| One case plays alike, every ending reached | `scenarios/nilan-folio`, or the folder in `CASE_DIR` | `parity_play_test.dart` |
 | Small packages play alike | 600 seeded random packages | `parity_play_test.dart` |
 | Same packages accepted | `fixtures/packages.json`, both languages | `parity_packages_test.dart`, `test_parity.py` |
 | Same verdict on damage | About 5,000 damaged copies of a fixture | `parity_packages_test.dart` |

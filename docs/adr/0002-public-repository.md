@@ -11,3 +11,4 @@
 - Before case 2 starts, the Product Owner needs to provide a private repository for scenarios. It is a prerequisite of Phase 2.
 - Public tests use case 1 and small invented fixtures. The proof that case 2 runs on an unchanged engine runs in the private repository, against a pinned engine commit; only its result is reported here.
 - Review requests here must not quote future stories.
+- The layout and rules for the private repository are in [private cases](../private-cases.md).

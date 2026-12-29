@@ -6,3 +6,5 @@ build/
 *.keystore
 key.properties
 .env*
+# Points a checkout at private cases (docs/private-cases.md).
+app/pubspec_overrides.yaml

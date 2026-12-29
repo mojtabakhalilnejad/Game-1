@@ -1,0 +1,13 @@
+# One per case, beside its case.json. The package name is unique per case. List
+# each media folder once it has a file; a missing folder breaks the build.
+name: case_example
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+flutter:
+  assets:
+    - case.json
+    - locales/
+    - assets/
