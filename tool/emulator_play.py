@@ -556,21 +556,23 @@ class Player:
     def launch(self):
         self.phone.new_launch()
         self.fresh = False
-        answer = smoke.shell(
-            "am", "start", "-W",
-            "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER",
-            "-n", smoke.ACTIVITY,
-            timeout=120,
-        )  # fmt: skip
-        if "Status: ok" not in answer or "Error" in answer:
-            self.fail(f"launch failed: {answer}")
+        with smoke.diagnosing_start(self.phone):
+            answer = smoke.shell(
+                "am", "start", "-W",
+                "-a", "android.intent.action.MAIN",
+                "-c", "android.intent.category.LAUNCHER",
+                "-n", smoke.ACTIVITY,
+                timeout=120,
+            )  # fmt: skip
+            if "Status: ok" not in answer.splitlines() or "Error" in answer:
+                self.fail(f"launch failed: {answer}")
 
     def restart(self):
         """Closes the app for good, opens it and the case again."""
         # The last action's save is written in the background.
         time.sleep(2)
-        self.act("am", "force-stop", smoke.PACKAGE)
+        self.fresh = False
+        self.phone.force_stop()
         self.launch()
         self.press("the button to continue the case", LABELS["continueCase"])
         self.wait("the case screen", lambda s: s.line(LABELS["navEvidence"]))

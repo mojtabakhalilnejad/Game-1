@@ -83,10 +83,13 @@ elif args[:1] == ["shell"] and "FD-OK" in args[1]:
     print("4\t/data/app/ir.gameone.game_app-1\nFD-OK\nMAPS-OK\nEND")
 elif args[:1] == ["install"]:
     print("Success")
+elif args[:3] == ["shell", "am", "force-stop"]:
+    (here / "stopped").write_text("")
 elif args[:3] == ["shell", "am", "start"]:
+    (here / "stopped").unlink(missing_ok=True)
     print("Status: ok\nTotalTime: 400")
 elif args[:1] == ["shell"] and args[1].startswith("pidof "):
-    print("100\npidof-exit=0")
+    print("pidof-exit=1" if (here / "stopped").exists() else "100\npidof-exit=0")
 elif args[:2] == ["exec-out", "cat"]:
     print(config["ui"])
 elif args == ["logcat", "-v", "threadtime"]:
@@ -146,10 +149,15 @@ class FakeAdbCase(unittest.TestCase):
             mock.patch.object(smoke, "_serial", None),
             # Only a device that is not there makes it wait this long.
             mock.patch.object(smoke, "DEVICE_WAIT", 0.5),
+            # One round of questions; test_verify_wait.py covers asking again.
+            mock.patch.object(smoke, "VERIFY_BOUND", 0),
         ):
             patch.start()
             self.addCleanup(patch.stop)
-        os.environ.pop("ANDROID_SERIAL", None)
+        # CI sets these; a refusal here must not touch the job.
+        for name in ("ANDROID_SERIAL", "GITHUB_ENV", "GITHUB_ACTIONS"):
+            os.environ.pop(name, None)
+        os.environ.pop(smoke.BOUND_VARIABLE, None)
         self.configure({})
 
     def configure(self, devices, wait_hangs=True):
@@ -313,6 +321,8 @@ class NoTargetTest(FakeAdbCase):
             lambda: smoke.command("logcat", "-c"),
             lambda: play.prepare("app.apk"),
             lambda: smoke.drive(out, "app.apk"),
+            out.force_stop,
+            lambda: measure.launch(out),
             lambda: out.tap((1, 1)),
             out.wait_for_boot,
             lambda: measure.ask(str, "id", "-u"),
@@ -320,6 +330,8 @@ class NoTargetTest(FakeAdbCase):
         ):
             with self.assertRaises(smoke.NotVerified):
                 action()
+        with contextlib.redirect_stderr(io.StringIO()):
+            smoke.collect_start_failure(out)
         self.assertEqual(self.calls(), [])
 
     def test_a_refusal_forgets_the_earlier_emulator(self):
