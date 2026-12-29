@@ -76,7 +76,11 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Case 1 text edit and media list | 147,752 |
 | APK size | 67,461 |
 | Case 1 pictures | 196,708 |
-| **Total** | **2,742,241** |
+| APK size measurements | 140,282 |
+| Emulator playthrough | 249,659 |
+| Chat scroll fix | 45,633 |
+| Case 1 proof | 82,940 |
+| **Total** | **3,260,755** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
