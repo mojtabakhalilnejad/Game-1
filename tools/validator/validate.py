@@ -18,6 +18,7 @@ import argparse
 import functools
 import itertools
 import json
+import os
 import re
 import sys
 import warnings
@@ -59,6 +60,10 @@ IGNORED = dict.fromkeys([0x200C, 0x0640, 0x061C, 0x200E, 0x200F,
 SPACES = re.compile("[\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
 # Shorter solutions turn up in ordinary text, so a match only warns.
 CLEAR_LEAK_LENGTH = 3
+# Never meant in player text: control characters other than tab and line ends,
+# half a surrogate pair (Flutter throws when it draws one) and the bidi
+# overrides, which show letters and digits in another order than stored.
+BAD_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202d\u202e\ud800-\udfff]")
 
 
 def normalize_code(text, digits):
@@ -124,8 +129,54 @@ def check_bounds(value, name, report):
                        f"numbers must be integers within +/-{MAX_SAFE_INTEGER}")
 
 
+def spelled(root, relative):
+    """Whether each part of the path is written exactly as on disk.
+
+    Some disks ignore case or Unicode form; the app's asset keys do not.
+    """
+    for part in relative.split("/"):
+        if part not in os.listdir(root):
+            return False
+        root = root / part
+    return True
+
+
+def symlink_in(root, relative):
+    """The first part of root/relative that is a symlink, or None.
+
+    A package may hold none; the way to its root may.
+    """
+    path = root
+    for part in relative.split("/"):
+        path = path / part
+        if os.path.islink(path):
+            return path.relative_to(root).as_posix()
+    return None
+
+
+def check_symlinks(package, report):
+    """Also the links nothing refers to: Flutter bundles whole folders."""
+    def fail(error):
+        raise error
+
+    for folder, folders, files in os.walk(package, onerror=fail):
+        for name in sorted(folders + files):
+            path = Path(folder, name)
+            if path.is_symlink():
+                report.add("PACKAGE_SYMLINK", path.relative_to(package).as_posix(),
+                           "a package may not hold symlinks")
+
+
 def load_json(path, name, report):
+    """Read `name` of the package; path is the package root joined with it."""
     try:
+        root = path.parents[name.count("/")]
+        if link := symlink_in(root, name):
+            raise IOProblem(f"cannot read {path}: '{link}' is a symlink")
+        if not path.resolve().is_relative_to(root.resolve()):
+            raise IOProblem(f"cannot read {path}: it leaves the package")
+        if not spelled(root, name):
+            raise FileNotFoundError(f"no file is spelled '{name}'")
         return parse_strict(path.read_text(encoding="utf-8"), name, report)
     except (OSError, ValueError, RecursionError) as exc:
         raise IOProblem(f"cannot read {path}: {exc}") from exc
@@ -314,6 +365,11 @@ def check_texts(case, locales, report):
         for key in sorted(table.keys() - used.keys()):
             report.warn("TEXT_UNUSED", name, f"key '{key}' is never used")
         for key, text in table.items():
+            if any("\ud800" <= ch <= "\udfff" for ch in key):
+                report.add("TEXT_CHARACTER", name, f"key {key!a} has half a surrogate pair")
+            if found := BAD_TEXT.search(text):
+                report.add("TEXT_CHARACTER", name,
+                           f"key {key!a} has the character U+{ord(found[0]):04X}")
             if not text.strip():
                 report.add("TEXT_EMPTY", name, f"key '{key}' is empty")
 
@@ -457,6 +513,14 @@ def check_image(file, head, path, where, report):
         report.add("ASSET_CORRUPT", where, f"'{path}' does not end with a complete IEND chunk")
 
 
+def check_variants(file, path, where, report):
+    """Flutter also bundles 2x/name, 3.0x/name, ... and may show that instead."""
+    for folder in file.parent.iterdir():
+        if re.search(r"\d+(\.\d*)?x\Z", folder.name, re.ASCII) and (folder / file.name).is_file():
+            report.add("ASSET_PATH", where,
+                       f"'{path}' has an unchecked resolution variant in '{folder.name}'")
+
+
 def check_assets(case, root, release, report):
     root = root.resolve()
     sizes = {}
@@ -470,17 +534,28 @@ def check_assets(case, root, release, report):
         if raw.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", raw):
             report.add("ASSET_PATH", where, f"'{raw}' is absolute")
             continue
-        if not parts or ".." in parts or "\\" in raw or "\0" in raw \
-                or not (root / raw).resolve().is_relative_to(root):
-            report.add("ASSET_PATH", where, f"'{raw}' is empty, unsafe or leaves the package")
+        if ".." in parts or "\\" in raw or "\0" in raw:
+            report.add("ASSET_PATH", where, f"'{raw}' is unsafe or leaves the package")
+            continue
+        # Before resolve(), which follows links and may not survive a loop.
+        if link := symlink_in(root, raw):
+            report.add("ASSET_PATH", where, f"'{raw}' goes through the symlink '{link}'")
+            continue
+        if not (root / raw).resolve().is_relative_to(root):
+            report.add("ASSET_PATH", where, f"'{raw}' is unsafe or leaves the package")
+            continue
+        # The app finds a file only under the path exactly as written.
+        if any(part in ("", ".") for part in raw.split("/")):
+            report.add("ASSET_PATH", where, f"'{raw}' has an empty or '.' part")
             continue
         if asset["status"] == "planned":
             add = report.add if release else report.warn
             add("ASSET_PLANNED", where, f"'{raw}' is still planned")
-        elif not (root / raw).is_file():
+        elif not (root / raw).is_file() or not spelled(root, raw):
             report.add("ASSET_MISSING", where, f"'{raw}' is final but the file does not exist")
         else:
             check_media_file(asset, root / raw, where, report)
+            check_variants(root / raw, raw, where, report)
             sizes[(root / raw).resolve()] = (root / raw).stat().st_size
     total = sum(sizes.values())
     if total > MEDIA_BUDGET:
@@ -960,6 +1035,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     package, report = Path(package), Report()
     parse_version(engine)
     case = load_json(package / "case.json", "case.json", report)
+    check_symlinks(package, report)
     if any(f["code"] in BOUND_CODES for f in report.findings):
         return report, None
     check_schema(case, report)

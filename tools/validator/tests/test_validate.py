@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -188,6 +189,137 @@ class ValidatorTest(unittest.TestCase):
             with self.subTest(path):
                 self.case["assets"][0]["path"] = path
                 self.assertCode("ASSET_PATH")
+
+    def test_asset_path_not_in_plain_form(self):
+        # The file exists, but the app looks a path up exactly as written.
+        for path in ("./assets/pic.png", "assets/./pic.png", "assets//pic.png",
+                     "assets/pic.png/"):
+            with self.subTest(path):
+                self.case["assets"][0]["path"] = path
+                self.assertCode("ASSET_PATH")
+
+    def test_asset_with_a_resolution_variant(self):
+        # Flutter bundles these unasked and shows one instead on dense screens.
+        for folder in ("2x", "3.0x"):
+            with self.subTest(folder):
+                (self.root / "assets" / folder).mkdir()
+                variant = self.root / "assets" / folder / "pic.png"
+                variant.write_bytes(b"never checked")
+                self.assertCode("ASSET_PATH")
+                variant.unlink()
+        (self.root / "assets/2x/other.png").write_bytes(b"x")
+        self.assertEqual(self.codes(), [])
+
+    def test_asset_spelling_on_a_disk_that_ignores_case(self):
+        self.case["assets"][0]["path"] = "assets/PIC.png"
+        with mock.patch.object(Path, "is_file", return_value=True):
+            self.assertCode("ASSET_MISSING")
+
+    def test_locale_spelling_on_a_disk_that_ignores_case(self):
+        report = validate.Report()
+        path = self.root / "locales/fa.json"
+        with mock.patch.object(Path, "read_text", return_value="{}"):
+            path.write_text("{}", encoding="utf-8")
+            self.assertEqual(validate.load_json(path, "locales/fa.json", report), {})
+            # As on such a disk: only FA.json is listed, yet fa.json opens.
+            path.rename(self.root / "locales/FA.json")
+            with self.assertRaisesRegex(validate.IOProblem, "spelled"):
+                validate.load_json(path, "locales/fa.json", report)
+
+    def test_asset_symlink_leaving_the_package(self):
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / "pic.png"
+            target.write_bytes(picture("PNG"))
+            (self.root / "assets/link.png").symlink_to(target)
+            self.case["assets"][0]["path"] = "assets/link.png"
+            self.assertCode("ASSET_PATH")
+
+    def outside(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def link(self, relative, target):
+        """Replaces a part of the written package by a symlink to target."""
+        path = self.root / relative
+        if path.exists():
+            path.rename(self.outside() / "moved")
+        path.symlink_to(target)
+
+    def assertRefusedToRead(self, link):
+        with self.assertRaisesRegex(validate.IOProblem, f"'{link}' is a symlink"):
+            validate.validate(self.root, release=True)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(validate.main([str(self.root), "--release"]), 2)
+        self.assertIn("symlink", err.getvalue())
+
+    def test_package_file_symlinked_outside(self):
+        for relative in ("case.json", "locales/fa.json", "locales"):
+            with self.subTest(relative):
+                self.setUp()
+                self.write()
+                # The target has the very content that was valid in place.
+                target = self.outside() / "target"
+                (self.root / relative).rename(target)
+                (self.root / relative).symlink_to(target)
+                self.assertRefusedToRead(relative)
+
+    def test_package_file_symlinked_inside(self):
+        for relative in ("case.json", "locales/fa.json"):
+            with self.subTest(relative):
+                self.setUp()
+                self.write()
+                (self.root / relative).rename(self.root / "real.json")
+                (self.root / relative).symlink_to(self.root / "real.json")
+                self.assertRefusedToRead(relative)
+
+    def test_package_file_dangling_or_looping_symlink(self):
+        for relative in ("case.json", "locales/fa.json"):
+            for target in ("nowhere", Path(relative).name):
+                with self.subTest(relative, target=target):
+                    self.setUp()
+                    self.write()
+                    self.link(relative, target)
+                    self.assertRefusedToRead(relative)
+
+    def test_asset_symlink_inside_the_package(self):
+        cases = {"assets/link.png": ("assets/link.png", "pic.png"),
+                 "linked/pic.png": ("linked", "assets"),
+                 "assets/gone.png": ("assets/gone.png", "nowhere"),
+                 "assets/loop.png": ("assets/loop.png", "loop.png")}
+        for path, (link, target) in cases.items():
+            for status in ("final", "planned"):
+                with self.subTest(path, status=status):
+                    self.setUp()
+                    (self.root / link).symlink_to(target)
+                    self.case["assets"][0].update(path=path, status=status)
+                    self.assertCode("ASSET_PATH")
+                    self.assertCode("PACKAGE_SYMLINK")
+
+    def test_asset_folder_symlinked_outside(self):
+        target = self.outside() / "assets"
+        (self.root / "assets").rename(target)
+        (self.root / "assets").symlink_to(target)
+        self.case["assets"][0].update(path="assets/pic.png", status="final")
+        self.assertCode("ASSET_PATH", release=True)
+
+    def test_symlink_nothing_refers_to(self):
+        # Flutter bundles a listed folder whole.
+        (self.root / "assets/extra.png").symlink_to(self.outside() / "nowhere")
+        self.assertCode("PACKAGE_SYMLINK")
+
+    def test_package_reached_through_a_symlink(self):
+        self.case["assets"][0].update(path="assets/pic.png", status="final")
+        self.write()
+        parent = self.outside()
+        (parent / "case").symlink_to(self.root)
+        (parent / "above").symlink_to(self.root.parent)
+        for root in (parent / "case", parent / "above" / self.root.name):
+            with self.subTest(str(root)):
+                report, summary = validate.validate(root, release=True)
+                self.assertEqual(report.findings, [])
+                self.assertIsNotNone(summary)
 
     def test_asset_status(self):
         self.case["assets"][0]["path"] = "assets/none.png"

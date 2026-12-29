@@ -13,6 +13,7 @@ export 'src/playthrough.dart';
 export 'src/save.dart' hide crc32;
 export 'src/scenario.dart';
 export 'src/scenario_exception.dart';
+export 'src/strict_json.dart' show findDuplicateKey;
 export 'src/state.dart';
 export 'src/code_normalisation.dart';
 export 'src/version.dart' show engineVersion, schemaVersion;

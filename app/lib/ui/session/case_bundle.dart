@@ -35,17 +35,32 @@ class CaseBundle {
     String prefix = '',
     Set<String> files = const {},
   }) {
-    final texts = jsonDecode(localeJson);
+    final texts = _parseTexts(localeJson);
+    return CaseBundle._(Engine(parseScenario(caseJson)), texts, prefix, files);
+  }
+
+  /// As strict as the engine is with `case.json`: no repeated key, and no half
+  /// of a surrogate pair, which Flutter cannot draw.
+  static Map<String, String> _parseTexts(String json) {
+    final texts = jsonDecode(json);
     if (texts is! Map<String, Object?> ||
         texts.values.any((value) => value is! String)) {
       throw const FormatException('a locale file is an object of strings');
     }
-    return CaseBundle._(
-      Engine(parseScenario(caseJson)),
-      texts.cast<String, String>(),
-      prefix,
-      files,
-    );
+    if (findDuplicateKey(json) case final key?) {
+      throw FormatException("a locale file has the key '$key' twice");
+    }
+    bool broken(String text) =>
+        text.runes.any((c) => c >= 0xD800 && c <= 0xDFFF);
+    for (final MapEntry(:key, :value) in texts.entries) {
+      if (broken(key) || broken(value! as String)) {
+        throw FormatException(
+          'a locale file has half a surrogate pair at the key '
+          "'${broken(key) ? '(unreadable)' : key}'",
+        );
+      }
+    }
+    return texts.cast<String, String>();
   }
 
   /// Every case in [assets]: each dependency that has a `case.json`. Throws

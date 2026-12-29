@@ -8,10 +8,37 @@ Python validator judges them. These tests keep them agreeing.
 | Case 1 plays alike | `scenarios/nilan-folio` | `parity_play_test.dart` |
 | Small packages play alike | 600 seeded random packages | `parity_play_test.dart` |
 | Same packages accepted | `fixtures/packages.json`, both languages | `parity_packages_test.dart`, `test_parity.py` |
+| Same file bytes | `fixtures/text_packages.json` | `app/test/text_parity_test.dart`, `test_parity.py` |
 | Same verdict on damage | About 5,000 damaged copies of a fixture | `parity_packages_test.dart` |
 
 `tools/validator/parity.py` produces the data. To reproduce a random failure,
 run `python3 tools/validator/parity.py scenarios <seed> <seed + 1>`.
+
+## Text and paths
+The validator may refuse more than the engine and the app, never less.
+
+Refused by the validator, accepted by the app:
+
+| Input | Why it is safe, or why it is refused |
+|---|---|
+| One byte order mark | The app drops it and reads the same content |
+| Missing text key, such as one with an invisible character | The app would show a placeholder |
+| Control characters in a text, other than tab and line ends | Never meant in player text |
+| Bidi overrides U+202D, U+202E in a text | They show letters and digits in another order than the file has them. Marks, embeddings, isolates and ZWNJ are normal and kept |
+| Asset with a `2x/`, `3.0x/`, ... variant | Flutter bundles it unasked and shows it on dense screens, and it is never checked |
+| Asset path spelled unlike the file, on a disk that ignores case or Unicode form | The app looks the path up exactly |
+| Any symlink inside a package, wherever it points | Flutter would bundle the target. The package folder itself may be reached through one |
+
+Refused by both: UTF-16, invalid UTF-8, two byte order marks, raw control
+characters in JSON, a repeated key in `case.json` or a locale file, half a
+surrogate pair in a locale key or text, ids and text keys outside ASCII, and
+asset paths that are absolute, have a backslash or a drive letter, or have an empty, `.` or `..`
+part (the app's asset key would not match).
+
+Accepted by both, as written: percent signs, spaces, trailing dots and
+non-ASCII letters in asset paths. Flutter 3.50.4 bundled and loaded such names
+in `flutter test` on Linux. Text is not normalised: NFC and NFD, and Arabic and
+Persian yeh and kaf, stay as authored.
 
 ## Export format
 `parity.py graph <case>` prints JSON.
@@ -54,7 +81,11 @@ For case 1 the validator's verdict uses 984 states. Tracking everything gives
   for every possible package. The random generator is small: at most 8 story
   nodes, three pieces of evidence and two threads.
 - Each damaged copy has one change. Text-level damage is covered only by the
-  `strict_json.json` vectors; a file starting with a byte order mark is not
-  covered (the validator refuses it).
+  `strict_json.json` and `text_packages.json` vectors.
+- Asset names were not tried on a phone or in a Windows or macOS build. The
+  case-blind disk is only simulated.
+- The validator does not read a case's `pubspec.yaml`: a file in a folder that
+  is not listed there is found by `case_bundle_test.dart`, for bundled cases.
+- Code solutions that no keyboard can type are not looked for.
 - A locale table or media file that is missing is noticed by the validator only.
 - Save files, events and the app are outside these tests.
