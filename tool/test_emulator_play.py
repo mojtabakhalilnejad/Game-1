@@ -70,6 +70,9 @@ class FakePhone:
     def check_alive(self):
         pass
 
+    def force_stop(self):
+        self.shell("am", "force-stop", "app")
+
     def new_launch(self):
         pass
 

@@ -46,7 +46,18 @@ not in any installed size. A phone needs room for that download too.
 the device that /proc/mounts gives for /data, not by the mount point.
 
 Cold start is the TotalTime of `am start -W` after a force stop: an emulator
-number, only good for comparing the two variants in one run.
+number, only good for comparing the two variants in one run. Each start waits
+until the stopped app has no process (smoke.Phone.force_stop), so it is a true
+cold start, and counts only if the app then logs its first frame and library
+(smoke.start_app). The times of those two lines, since `main`, are printed next
+to TotalTime. A start that fails is described before anything else is done
+(smoke.collect_start_failure).
+
+One APK, STRESS_APK, is also cold started up to STRESS_STARTS more times at the
+end, while it is still installed, to see how often a start fails: the count, the
+slowest TotalTime and every failure are printed and kept in results.json. It
+stops early after STRESS_SECONDS or STRESS_FAILURES failures, and any failed
+start fails the run. So few starts can show a hang, not rule one out.
 
 Fails on a broken app, unexpected device output or an installed size over the
 limit, never on the times. A failed step is reported at once with what the device
@@ -79,6 +90,11 @@ SAMPLER = (
     "df -k /data | tail -n 1; sleep 0.05; i=$((i+1)); done"
 )
 SETTLE_SECONDS = 10
+# The extra cold starts (see above).
+STRESS_APK = ("myket", "baseline")
+STRESS_STARTS = 20
+STRESS_SECONDS = 50
+STRESS_FAILURES = 3
 # Free space has settled when STABLE_READS readings, one per second, differ by
 # at most STABLE_BYTES.
 STABLE_READS = 4
@@ -611,25 +627,30 @@ def sizes(package, problems, name):
     }
 
 
-def cold_start(phone):
-    smoke.shell("am", "force-stop", phone.package)
+def launch(phone, timeout=120):
+    """One true cold start; returns its TotalTime."""
+    phone.force_stop()
     phone.new_launch()
-    time_ms = ask(
-        total_time,
-        "am", "start", "-W",
-        "-a", "android.intent.action.MAIN",
-        "-c", "android.intent.category.LAUNCHER",
-        "-n", f"{phone.package}/{smoke.ACTIVITY_CLASS}",
-        timeout=120,
-    )  # fmt: skip
+    time_ms = smoke.start_app(phone, "am start", total_time, timeout)
+    print(
+        f"MEASURE start {phone.out.name}: TotalTime {time_ms} ms, "
+        f"{smoke.marks_text(phone.attempt.marks)}",
+        flush=True,
+    )
+    return time_ms
+
+
+def cold_start(phone):
+    time_ms = launch(phone)
     phone.wait_for(HOME_LABEL)
     return time_ms
 
 
-def cold_starts(phone, times):
+def cold_starts(phone, times, marks):
     """Five launches, then a pause after which the app must still be there."""
     for _ in range(5):
         times.append(cold_start(phone))
+        marks.append(phone.attempt.marks)
     time.sleep(SETTLE_SECONDS)
     phone.check_alive()
     if not smoke.find_center(phone.dump(), HOME_LABEL):
@@ -642,7 +663,36 @@ def start_once(phone):
     phone.check_alive()
 
 
-def measure(phone, apk, out, device, result, problems):
+def stress_line(label, found):
+    slowest = found["slowest_ms"]
+    return (
+        f"MEASURE stress {label}: {found['starts']} of {STRESS_STARTS} extra cold "
+        f"starts, {len(found['failed'])} failed, slowest ok TotalTime "
+        f"{'none' if slowest is None else f'{slowest} ms'}"
+    )
+
+
+def stress(phone, result, problems):
+    """Many cold starts of the installed app, without looking at its screen."""
+    found = result["stress"] = {"starts": 0, "slowest_ms": None, "failed": []}
+    began = time.monotonic()
+    while (
+        found["starts"] < STRESS_STARTS
+        and len(found["failed"]) < STRESS_FAILURES
+        and time.monotonic() - began < STRESS_SECONDS
+    ):
+        found["starts"] += 1
+        what = f"stress start {found['starts']}"
+        before = len(problems)
+        time_ms = attempt(problems, what, launch, phone, timeout=30)
+        if time_ms is not None:
+            found["slowest_ms"] = max(time_ms, found["slowest_ms"] or 0)
+            attempt(problems, what, phone.check_alive)
+        found["failed"] += problems[before:]
+    print(stress_line(phone.out.name, found), flush=True)
+
+
+def measure(phone, apk, out, device, result, problems, stressed=False):
     """One APK on a clean phone, filling result as far as it gets."""
     result["download"] = apk.stat().st_size
     result["install"] = attempt(
@@ -651,7 +701,8 @@ def measure(phone, apk, out, device, result, problems):
     if result["install"] is None:
         return
     times = result["cold_start_ms"] = []
-    attempt(problems, "cold start", cold_starts, phone, times)
+    marks = result["cold_start_marks_ms"] = []
+    attempt(problems, "cold start", cold_starts, phone, times, marks)
     if len(times) == 5:
         result["cold_start_median_ms"] = statistics.median(times)
     else:
@@ -673,6 +724,9 @@ def measure(phone, apk, out, device, result, problems):
         return
     attempt(problems, "start after update", start_once, phone)
     result["size_after_update"] = sizes(phone.package, problems, "size after update")
+    # Last, so that it cannot change any number above.
+    if stressed:
+        stress(phone, result, problems)
 
 
 def problems_of(variant, result):
@@ -706,7 +760,8 @@ def run_variant(flavor, variant, apk, out, device):
             logcat = subprocess.Popen(
                 smoke.command("logcat", "-v", "threadtime"), stdout=log
             )
-        measure(phone, apk, out, device, result, problems)
+        stressed = (flavor, variant) == STRESS_APK
+        measure(phone, apk, out, device, result, problems, stressed)
     except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
         problems.append(str(failure))
     finally:
@@ -796,6 +851,13 @@ def table(api, results):
             times = (by_variant.get(v) or {}).get("cold_start_ms")
             if times:
                 lines.append(f"MEASURE   cold starts, {v}: {times}")
+            marks = (by_variant.get(v) or {}).get("cold_start_marks_ms")
+            for step in smoke.NEEDED_MARKS if marks else ():
+                found = [start[step] for start in marks]
+                lines.append(f"MEASURE   STARTUP {step} since main, {v}: {found}")
+            found = (by_variant.get(v) or {}).get("stress")
+            if found:
+                lines.append(stress_line(f"{flavor}-{v}", found))
     if any("distorted" in line.split() for line in lines):
         lines.append(
             "MEASURE distorted: files held since earlier installs were released "
