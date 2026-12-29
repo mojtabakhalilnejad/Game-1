@@ -13,6 +13,7 @@ library;
 
 import 'dart:convert';
 
+import 'integrity.dart';
 import 'scenario.dart';
 import 'state.dart';
 import 'version.dart';
@@ -227,66 +228,52 @@ bool _loads(String package, String saved) =>
 int _major(String version) => int.parse(version.split('.').first);
 
 /// Checks [json] against the package and fills in what a newer package added:
-/// new flags at their initial values and new initially unlocked threads.
+/// new flags at their initial values and new initially unlocked threads. What
+/// [checkState] does not cover is whether the state has a possible history.
 GameState _checked(Map<String, Object?> json, Scenario scenario) {
   final upgraded = json['case_version'] != scenario.info.version;
-  final GameState read;
+  final GameState saved;
   try {
-    read = GameState.fromJson(json);
+    saved = GameState.fromJson(json);
   } on FormatException catch (error) {
     _refuse(SaveProblem.invalidState, error.message);
   }
 
-  void known(List<String> ids, Map<String, Object?> pool, String name) {
-    if (ids.toSet().length != ids.length) {
-      _refuse(SaveProblem.invalidState, 'repeated entry in $name');
-    }
-    for (final id in ids) {
-      if (!pool.containsKey(id)) {
-        _refuse(SaveProblem.unknownId, "'$id' in $name");
-      }
-    }
+  final added = [
+    for (final thread in scenario.threads.values)
+      if (thread.initiallyUnlocked &&
+          !saved.unlockedThreads.contains(thread.id))
+        thread.id,
+  ];
+  if (!upgraded && added.isNotEmpty) {
+    _refuse(SaveProblem.invalidState, "thread '${added.first}' is locked");
   }
+  final state = !upgraded
+      ? saved
+      : GameState.fromJson({
+          ...saved.toJson(),
+          'case_version': scenario.info.version,
+          'flags': {...scenario.flags, ...saved.flags},
+          'threads': [...saved.unlockedThreads, ...added],
+        });
+  if (checkState(state, scenario) case final found?) {
+    _refuse(switch (found.problem) {
+      StateProblem.otherCase => SaveProblem.otherCase,
+      StateProblem.unknownId => SaveProblem.unknownId,
+      StateProblem.otherVersion ||
+      StateProblem.invalid => SaveProblem.invalidState,
+    }, found.detail);
+  }
+  _checkHistory(state, scenario);
+  return state;
+}
 
-  known(read.evidence, scenario.evidence, 'evidence');
-  known(read.timeline, scenario.timeline, 'timeline');
-  known(read.unlockedThreads, scenario.threads, 'threads');
-  known(read.visited, scenario.nodes, 'visited');
-  known(read.solvedPuzzles, scenario.puzzles, 'solved_puzzles');
-  known(read.hintsUsed.keys.toList(), scenario.puzzles, 'hints');
-  known(read.flags.keys.toList(), scenario.flags, 'flags');
-  known([read.chapterId], scenario.chapters, 'chapter');
-  known([read.nodeId], scenario.nodes, 'node');
-
-  for (final MapEntry(key: id, value: initial) in scenario.flags.entries) {
-    final value = read.flags[id];
-    if (value == null ? !upgraded : value.runtimeType != initial.runtimeType) {
-      _refuse(SaveProblem.invalidState, "flag '$id' is missing or mistyped");
-    }
-  }
-  final threads = read.unlockedThreads.toList();
-  for (final thread in scenario.threads.values) {
-    if (thread.initiallyUnlocked && !threads.contains(thread.id)) {
-      if (!upgraded) {
-        _refuse(SaveProblem.invalidState, "thread '${thread.id}' is locked");
-      }
-      threads.add(thread.id);
-    }
-  }
-
-  final visited = read.visited.toSet();
-  if (read.usedOptions.toSet().length != read.usedOptions.length) {
-    _refuse(SaveProblem.invalidState, 'repeated entry in used_options');
-  }
-  for (final used in read.usedOptions) {
-    final parts = used.split('/');
-    final node = parts.length == 2 ? scenario.nodes[parts[0]] : null;
-    final option = node is ChoiceNode
-        ? node.options.where((o) => o.id == parts[1]).firstOrNull
-        : null;
-    if (option == null) _refuse(SaveProblem.unknownId, "option '$used'");
-    if (!option.once || !visited.contains(parts[0])) {
-      _refuse(SaveProblem.invalidState, "option '$used' cannot be used up");
+/// [state] has passed [checkState].
+void _checkHistory(GameState state, Scenario scenario) {
+  final visited = state.visited.toSet();
+  for (final used in state.usedOptions) {
+    if (!visited.contains(used.split('/').first)) {
+      _refuse(SaveProblem.invalidState, "option '$used' was never offered");
     }
   }
 
@@ -295,37 +282,22 @@ GameState _checked(Map<String, Object?> json, Scenario scenario) {
     for (final id in visited)
       if (scenario.nodes[id] case PuzzleNode(:final puzzle)) puzzle,
   };
-  for (final puzzle in [...read.solvedPuzzles, ...read.hintsUsed.keys]) {
+  for (final puzzle in [...state.solvedPuzzles, ...state.hintsUsed.keys]) {
     if (!opened.contains(puzzle)) {
       _refuse(SaveProblem.invalidState, "puzzle '$puzzle' was never opened");
     }
   }
-  for (final MapEntry(key: id, value: count) in read.hintsUsed.entries) {
-    if (count > scenario.puzzles[id]!.hints.length) {
-      _refuse(SaveProblem.invalidState, "too many hints for '$id'");
-    }
-  }
 
-  final resting = switch (scenario.nodes[read.nodeId]!) {
+  final open = switch (scenario.nodes[state.nodeId]!) {
     MessageNode(:final thread) ||
-    ChoiceNode(:final thread) => threads.contains(thread),
-    PuzzleNode(:final puzzle) => !read.solvedPuzzles.contains(puzzle),
+    ChoiceNode(:final thread) => state.unlockedThreads.contains(thread),
+    PuzzleNode(:final puzzle) => !state.solvedPuzzles.contains(puzzle),
     CallNode() || EndingNode() => true,
     BranchNode() => false,
   };
-  if (!resting || !visited.contains(read.nodeId)) {
-    _refuse(SaveProblem.invalidState, "cannot rest on '${read.nodeId}'");
+  if (!open || !visited.contains(state.nodeId)) {
+    _refuse(SaveProblem.invalidState, "cannot rest on '${state.nodeId}'");
   }
-  if (read.actionCount < 0) {
-    _refuse(SaveProblem.invalidState, 'negative action count');
-  }
-
-  return GameState.fromJson({
-    ...read.toJson(),
-    'case_version': scenario.info.version,
-    'flags': {...scenario.flags, ...read.flags},
-    'threads': threads,
-  });
 }
 
 Map<String, Object?> _object(Object? value, SaveProblem problem, String name) =>
