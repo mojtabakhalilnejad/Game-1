@@ -1,13 +1,42 @@
 import contextlib
 import io
 import json
+import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
+
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import validate  # noqa: E402
+
+
+def picture(kind, size=(64, 64), frames=1):
+    """A real image file, noisy so that its pixel data is most of it."""
+    images = [Image.effect_noise(size, 40 + i).convert("RGB") for i in range(frames)]
+    out = io.BytesIO()
+    extra = {"save_all": True, "append_images": images[1:]} if frames > 1 else {}
+    images[0].save(out, kind, **extra)
+    return out.getvalue()
+
+
+def png_header(width, height):
+    """A PNG that declares a size and holds almost no pixel data."""
+    def chunk(name, data):
+        return (struct.pack(">I", len(data)) + name + data
+                + struct.pack(">I", zlib.crc32(name + data)))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"\0" * 8)) + chunk(b"IEND", b""))
+
+
+def webp_header(width, height):
+    body = (b"WEBPVP8X" + struct.pack("<I", 10) + bytes(4)
+            + (width - 1).to_bytes(3, "little") + (height - 1).to_bytes(3, "little"))
+    return b"RIFF" + struct.pack("<I", len(body)) + body
 
 
 def fixture():
@@ -74,7 +103,7 @@ class ValidatorTest(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "locales").mkdir()
         (self.root / "assets").mkdir()
-        (self.root / "assets/pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (self.root / "assets/pic.png").write_bytes(picture("PNG"))
         self.case, self.texts = fixture(), dict(TEXTS)
 
     def write(self):
@@ -175,6 +204,83 @@ class ValidatorTest(unittest.TestCase):
         (self.root / "assets/pic.gif").write_bytes(b"GIF89a")
         self.case["assets"][0]["path"] = "assets/pic.gif"
         self.assertCode("ASSET_FORMAT")
+
+    def use_image(self, name, data):
+        (self.root / "assets" / name).write_bytes(data)
+        self.case["assets"][0]["path"] = f"assets/{name}"
+
+    def image_codes(self):
+        report, _ = self.run_it()
+        return {f["code"] for f in report.findings}
+
+    def test_valid_images(self):
+        lossless, alpha = io.BytesIO(), io.BytesIO()
+        Image.new("RGB", (64, 64)).save(lossless, "WEBP", lossless=True)
+        Image.new("RGBA", (64, 64), (1, 2, 3, 4)).save(alpha, "WEBP")  # VP8X
+        for name, data in (("a.png", picture("PNG")), ("a.webp", picture("WEBP")),
+                           ("a.jpg", picture("JPEG")), ("a.jpeg", picture("JPEG")),
+                           ("l.webp", lossless.getvalue()), ("x.webp", alpha.getvalue()),
+                           ("max.png", picture("PNG", (validate.MAX_IMAGE_SIDE, 1))),
+                           ("max.webp", picture("WEBP", (1, validate.MAX_IMAGE_SIDE)))):
+            with self.subTest(name):
+                self.use_image(name, data)
+                self.assertEqual(self.image_codes(), set())
+
+    def test_truncated_images(self):
+        for kind, name in (("PNG", "a.png"), ("WEBP", "a.webp"), ("JPEG", "a.jpg")):
+            data = picture(kind)
+            # Only the start, the middle of the pixel data, and almost all of it.
+            for length in (16, 40, len(data) // 2, len(data) - 8, len(data) - 1):
+                with self.subTest(kind=kind, length=length):
+                    self.use_image(name, data[:length])
+                    self.assertCode("ASSET_CORRUPT")
+
+    def test_corrupt_png_pixel_data(self):
+        data = bytearray(picture("PNG"))
+        data[len(data) // 2] ^= 0xFF
+        self.use_image("a.png", bytes(data))
+        self.assertCode("ASSET_CORRUPT")
+
+    def test_wrong_suffix(self):
+        for name, kind in (("a.webp", "PNG"), ("a.png", "WEBP"), ("a.png", "JPEG"),
+                           ("a.jpg", "PNG")):
+            with self.subTest(name=name, kind=kind):
+                self.use_image(name, picture(kind))
+                self.assertCode("ASSET_FORMAT")
+
+    def test_oversized_images(self):
+        over = validate.MAX_IMAGE_SIDE + 1
+        for name, data in (("a.png", png_header(over, 1)),
+                           ("a.png", png_header(20_000, 20_000)),
+                           ("a.png", png_header(2**31 - 1, 2**31 - 1)),
+                           ("a.webp", webp_header(1, over)),
+                           ("a.webp", webp_header(16_383, 16_383)),
+                           ("a.webp", picture("WEBP", (over, 1))),
+                           ("a.jpg", picture("JPEG", (1, over)))):
+            with self.subTest(name=name, size=len(data)):
+                self.use_image(name, data)
+                self.assertCode("ASSET_DIMENSIONS")
+
+    def test_animated_images(self):
+        for name, kind in (("a.webp", "WEBP"), ("a.png", "PNG")):
+            with self.subTest(name):
+                self.use_image(name, picture(kind, frames=3))
+                self.assertCode("ASSET_ANIMATED")
+
+    def test_garbage_after_a_signature_is_reported(self):
+        for name, start in (("a.png", b"\x89PNG\r\n\x1a\n"), ("a.jpg", b"\xff\xd8\xff"),
+                            ("a.webp", b"RIFF\x40\0\0\0WEBPVP8 "),
+                            ("a.webp", b"RIFF\x40\0\0\0WEBPVP8L"),
+                            ("a.webp", b"RIFF\x40\0\0\0WEBPJUNK")):
+            for tail in (b"", b"\xff" * 64, bytes(64)):
+                with self.subTest(name=name, start=start, tail=len(tail)):
+                    self.use_image(name, start + tail)
+                    self.assertCode("ASSET_CORRUPT")
+
+    def test_case_one_passes_release(self):
+        case = Path(__file__).resolve().parents[3] / "scenarios/nilan-folio"
+        report, _ = validate.validate(case, release=True)
+        self.assertEqual(report.findings, [])
 
     def test_asset_budget(self):
         png = b"\x89PNG\r\n\x1a\n"

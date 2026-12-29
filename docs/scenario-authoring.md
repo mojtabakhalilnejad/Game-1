@@ -66,7 +66,7 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 ## Validator
 `python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.0]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
 
-It checks the schema, ids, references, text keys, media paths, the format of each finished media file (by its first bytes) and their total size (600,000 bytes a case), reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens (all compared images, or a contradiction's solution), solutions, hints that state a code, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
+It checks the schema, ids, references, text keys, media paths, the format of each finished media file, that every picture is still, decodes fully and is at most 2048 pixels a side, and their total size (600,000 bytes a case), reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens (all compared images, or a contradiction's solution), solutions, hints that state a code, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
 
 It cannot judge whether a puzzle is fair, fun or well written. That needs people.
 

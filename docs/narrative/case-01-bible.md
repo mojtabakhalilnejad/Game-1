@@ -45,7 +45,7 @@ made on every route to `end_truth` (`e_t2`).
 2. `ev_outage_notice` SMS: zone 3 outage 21:40 to 22:20, streets listed include Chenar and Senobar
 3. `ev_lock_log` lock log, opened by a code puzzle
 4. `ev_camera_still` still from Norouzi's camera, 21:58, flat portfolio case (the text also lists 21:46, 21:52 and 22:11)
-5. `ev_laleh_voice` voice message 22:05
+5. `ev_laleh_voice` voice message 22:05, text only: a transcript, with no sound file
 6. `ev_photo_before` photo before restoration (5 Azar): small wormhole through the blue border, lower left
 7. `ev_photo_after` photo after restoration (17 Azar): the wormhole is *printed*: the same shape, flat, no shadow. Other differences are normal restoration. A flat dark mark alone could also be a filled hole; the restoration report (`r_13`, "the wormhole was not filled") rules that out. Both texts describe the same five places in the same order and draw no conclusion; the player compares them
 8. `ev_kiumars_receipt` café receipt 21:35 to 22:30 for two people, plus the café owner's forwarded message that he never left the table; the café is about 20 minutes on foot from Chenar Alley, each way

@@ -20,11 +20,13 @@ import itertools
 import json
 import re
 import sys
+import warnings
 from collections import Counter, deque
 from pathlib import Path, PurePosixPath
 
 from jsonschema import Draft202012Validator, validators
 from jsonschema.exceptions import ValidationError, best_match
+from PIL import Image
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / "scenario.schema.json"
 DEFAULT_CAP = 200_000
@@ -361,6 +363,14 @@ SIGNATURES = {
     ".ogg": ((0, b"OggS"),),
 }
 IMAGE_SUFFIXES = (".webp", ".png", ".jpg", ".jpeg")
+PIL_FORMATS = {".webp": "WEBP", ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}
+PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
+# The one place this limit is set. A decoded picture takes width x height x 4
+# bytes (RGBA) whatever the file weighs: 16 MiB at 2048 x 2048, 32 MiB for two
+# compared pictures, which is modest on a 2 GB Android phone and well inside
+# Flutter's 100 MiB image cache. Case 1's largest (960x720, 720x1012) take under
+# 3 MiB, so there is room for sharper art. Not measured on a device.
+MAX_IMAGE_SIDE = 2048
 
 
 def check_media_file(asset, file, where, report):
@@ -368,10 +378,83 @@ def check_media_file(asset, file, where, report):
     if asset["kind"] == "image" and suffix not in IMAGE_SUFFIXES:
         report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a WebP, PNG or JPEG name")
         return
-    with file.open("rb") as handle:
-        head = handle.read(16)
-    if not all(head[at:at + len(magic)] == magic for at, magic in SIGNATURES.get(suffix, ())):
-        report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a {suffix[1:]} file")
+    try:
+        with file.open("rb") as handle:
+            head = handle.read(32)
+        if not all(head[at:at + len(magic)] == magic
+                   for at, magic in SIGNATURES.get(suffix, ())):
+            report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a {suffix[1:]} file")
+        elif asset["kind"] == "image":
+            check_image(file, head, asset["path"], where, report)
+    # A decoder can fail in many ways; bad input is a finding, never a crash.
+    except Exception as exc:
+        report.add("ASSET_CORRUPT", where,
+                   f"'{asset['path']}' cannot be decoded ({type(exc).__name__}: {exc})"[:300])
+
+
+def webp_header(head):
+    """(width, height, animated) from the first chunk of a WebP file, or None.
+
+    Read by hand because Pillow's WebP reader allocates the whole canvas as soon
+    as it opens a file.
+    """
+    chunk = head[12:16]
+    if len(head) < 30:
+        return None
+    if chunk == b"VP8X":
+        return (int.from_bytes(head[24:27], "little") + 1,
+                int.from_bytes(head[27:30], "little") + 1, bool(head[20] & 0x02))
+    if chunk == b"VP8 " and head[23:26] == b"\x9d\x01\x2a":
+        return (int.from_bytes(head[26:28], "little") & 0x3FFF,
+                int.from_bytes(head[28:30], "little") & 0x3FFF, False)
+    if chunk == b"VP8L" and head[20] == 0x2F:
+        bits = int.from_bytes(head[21:25], "little")
+        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1, False
+    return None
+
+
+def check_image(file, head, path, where, report):
+    """Decode every pixel of a still picture, after checking its size."""
+    def too_large(size):
+        report.add("ASSET_DIMENSIONS", where,
+                   f"'{path}' is {size}; no side may exceed {MAX_IMAGE_SIDE} pixels")
+
+    def animated():
+        report.add("ASSET_ANIMATED", where, f"'{path}' is animated or has several frames")
+
+    kind = PIL_FORMATS[file.suffix.lower()]
+    if kind == "WEBP":
+        header = webp_header(head)
+        if header is None:
+            report.add("ASSET_CORRUPT", where, f"'{path}' has no readable WebP header")
+            return
+        width, height, moving = header
+        if max(width, height) > MAX_IMAGE_SIDE:
+            too_large(f"{width}x{height}")
+            return
+        if moving:
+            animated()
+            return
+    with warnings.catch_warnings():
+        # The side limit below is far stricter than Pillow's own warning.
+        warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+        try:
+            with Image.open(file, formats=[kind]) as image:
+                if max(image.size) > MAX_IMAGE_SIDE:
+                    too_large("{}x{}".format(*image.size))
+                    return
+                if getattr(image, "is_animated", False):
+                    animated()
+                    return
+                image.verify()  # PNG chunk checksums, which load() skips
+        except Image.DecompressionBombError:
+            too_large("far too large")
+            return
+        with Image.open(file, formats=[kind]) as image:
+            image.load()
+    # Pillow accepts a PNG that stops inside its end chunk.
+    if kind == "PNG" and not file.read_bytes().endswith(PNG_END):
+        report.add("ASSET_CORRUPT", where, f"'{path}' does not end with a complete IEND chunk")
 
 
 def check_assets(case, root, release, report):
