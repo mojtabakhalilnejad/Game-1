@@ -556,16 +556,8 @@ class Player:
     def launch(self):
         self.phone.new_launch()
         self.fresh = False
-        with smoke.diagnosing_start(self.phone):
-            answer = smoke.shell(
-                "am", "start", "-W",
-                "-a", "android.intent.action.MAIN",
-                "-c", "android.intent.category.LAUNCHER",
-                "-n", smoke.ACTIVITY,
-                timeout=120,
-            )  # fmt: skip
-            if "Status: ok" not in answer.splitlines() or "Error" in answer:
-                self.fail(f"launch failed: {answer}")
+        smoke.start_app(self.phone, f"at {self.step}: launch")
+        print(f"PLAY| start: {smoke.marks_text(self.phone.attempt.marks)}", flush=True)
 
     def restart(self):
         """Closes the app for good, opens it and the case again."""

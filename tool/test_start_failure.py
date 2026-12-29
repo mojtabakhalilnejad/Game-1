@@ -43,6 +43,24 @@ Cmd line: app
 """
 
 
+BEGAN = "2026-12-29 21:45:30"
+
+
+def trace(pid, when, name=PACKAGE, stack="x"):
+    return (
+        f"----- pid {pid} at {when} -----\nCmd line: {name}\n"
+        f"  at {stack}\n----- end {pid} -----\n"
+    )
+
+
+def am(message, pid=1606):
+    return f"12-29 21:45:31.000 {pid:5} {pid:5} E ActivityManager: {message}\n"
+
+
+def flutter(message, pid):
+    return f"12-29 21:45:31.100 {pid:5} {pid:5} I flutter : {message}\n"
+
+
 def done(stdout="", code=0):
     return subprocess.CompletedProcess([], code, stdout.encode(), b"")
 
@@ -51,9 +69,22 @@ class Device:
     """Answers adb commands; `alive` is how many pidof questions still find the
     app after a force stop, None for ever."""
 
-    def __init__(self, alive=0, start=OK, root=True, broken=False):
+    log = None  # The log stream's file, set by Case.
+
+    def __init__(self, alive=0, start=OK, root=True, broken=False, **changes):
         self.alive, self.start, self.root, self.broken = alive, start, root, broken
         self.left, self.calls, self.running = 0, [], False
+        # What the started process (11350) logs, and what else is in /proc.
+        self.marks = changes.get("marks", ("first-frame", "library loaded"))
+        self.marks_pid = changes.get("marks_pid", 11350)
+        self.started = changes.get("started", (11350,))
+        self.cmdline = changes.get("cmdline", PACKAGE.encode() + b"\0\0")
+        self.logged = changes.get("logged", "")
+        self.traces = changes.get("traces", "")
+
+    def write(self, text):
+        with self.log.open("a") as log:
+            log.write(text)
 
     def __call__(self, line, **kwargs):
         assert line[:3] == ["adb", "-s", "emulator-5554"], line
@@ -71,9 +102,24 @@ class Device:
             return done("pidof-exit=1\n")
         if args.startswith("shell am start"):
             self.running = True
+            for pid in self.started:
+                self.write(am(f"Start proc {pid}:{PACKAGE}/u0a65 for activity x"))
+            for ms, mark in enumerate(self.marks, 7):
+                self.write(flutter(f"STARTUP {mark} {ms} ms", self.marks_pid))
+            self.write(self.logged)
             return done(self.start)
-        if self.broken:
+        if self.broken and not args.startswith("shell log -t"):
             raise subprocess.TimeoutExpired("adb", 20)
+        if args.startswith("shell log -t gameone-start "):
+            token = args.split()[4]
+            self.write(f"12-29 21:45:30.000  900  900 I gameone-start: {token}\n")
+            return done(BEGAN.replace(" ", "_") + "\n")
+        if args.endswith("/cmdline"):
+            if self.cmdline is None:
+                return done("", 1)
+            return mock.Mock(returncode=0, stdout=self.cmdline, stderr=b"")
+        if args.startswith("shell f=$(ls -t /data/anr"):
+            return done("/data/anr/traces.txt\n" + self.traces)
         if args == "exec-out screencap -p":
             return mock.Mock(returncode=0, stdout=b"\x89PNG...", stderr=b"")
         if args == "shell id -u":
@@ -106,6 +152,9 @@ class Case(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.phone = smoke.Phone(self.out, PACKAGE)
         self.phone.log.write_text(LOG)
+        patch = mock.patch.object(Device, "log", self.phone.log)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_with(self, device, action):
         """(result or raised SmokeFailure, what was printed)."""
@@ -140,7 +189,8 @@ class ForceStopTest(Case):
 
 class FailedStartTest(Case):
     def test_a_timeout_is_described_before_anything_else_and_still_fails(self):
-        device = Device(start=TIMEOUT)
+        own = flutter("own line", 11350) + am("unrelated", 999)
+        device = Device(start=TIMEOUT, logged=own)
         found, printed = self.run_with(device, lambda: measure.launch(self.phone))
         self.assertIsInstance(found, smoke.SmokeFailure)
         self.assertIn("Status: timeout", str(found))
@@ -156,7 +206,8 @@ class FailedStartTest(Case):
             "shell dumpsys window windows",
         ):
             self.assertIn(expected, after)
-        self.assertIn("a line that does not name the package", printed)
+        self.assertIn("own line", printed)
+        self.assertNotIn("a line that does not name the package", printed)
         self.assertNotIn("unrelated", printed)
         self.assertNotIn("other app", printed)
         self.assertIn("3 of 4 threads shown", printed)
@@ -168,8 +219,9 @@ class FailedStartTest(Case):
         whole = self.out / "start-failure-1-native-11350-all.txt"
         self.assertIn("ioctl-of-binder", whole.read_text())
         startup = (self.out / "start-failure-1-startup.txt").read_text()
-        self.assertIn("STARTUP main 0 ms", startup)
-        self.assertNotIn("first-frame", startup)
+        self.assertIn("STARTUP first-frame 7 ms", startup)
+        # The lines of before this start are not taken.
+        self.assertNotIn("STARTUP main 0 ms", startup)
         for name in ("start-failure-1.png", "start-failure-1-logcat.txt"):
             self.assertTrue((self.out / name).exists(), name)
 
@@ -204,13 +256,119 @@ class FailedStartTest(Case):
         def shell(*args, **kwargs):
             return TIMEOUT if args[:2] == ("am", "start") else ""
 
+        def launch():
+            self.phone.new_launch()
+            player.launch()
+
         with mock.patch.object(self.phone, "force_stop"):
-            for action in (drive, player.launch):
+            for action in (drive, launch):
                 with mock.patch.object(smoke, "collect_start_failure") as collect:
                     device = Device(start=TIMEOUT)
                     found, _ = self.run_with(device, action)
                 self.assertIsInstance(found, smoke.SmokeFailure)
                 collect.assert_called_once_with(self.phone)
+
+
+class GoodStartTest(Case):
+    """A start needs the new process's own first frame and library."""
+
+    def start(self, **changes):
+        self.phone.force_stop = lambda: None
+        device = Device(**changes)
+        found, printed = self.run_with(device, lambda: measure.launch(self.phone))
+        return found, printed, device
+
+    def signals(self, device):
+        return [c for c in device.calls if "debuggerd" in c or "kill" in c]
+
+    def test_success_prints_the_marks_next_to_total_time(self):
+        found, printed, device = self.start()
+        self.assertEqual(found, 400)
+        self.assertIn(
+            "TotalTime 400 ms, STARTUP first-frame 7 ms, "
+            "STARTUP library loaded 8 ms",
+            printed,
+        )
+        self.assertEqual(self.phone.launches, [{11350}])
+        self.assertEqual(self.phone.start_failures, 0)
+
+    def test_markers_of_another_pid_do_not_count(self):
+        found, _, device = self.start(marks_pid=11111)
+        self.assertIn("pid 11350 did not log STARTUP first-frame", str(found))
+        self.assertEqual(self.phone.start_failures, 1)
+        self.assertEqual(sum("am start" in c for c in device.calls), 1)
+
+    def test_a_missing_first_frame_fails_after_the_bound_with_evidence(self):
+        found, printed, device = self.start(marks=("library loaded",))
+        self.assertIn("did not log STARTUP first-frame,", str(found))
+        self.assertGreaterEqual(self.clock, smoke.MARKER_SECONDS)
+        self.assertLess(self.clock, smoke.MARKER_SECONDS + 10)
+        self.assertIn("shell debuggerd -b 11350", device.calls)
+        self.assertEqual(sum("am start" in c for c in device.calls), 1)
+
+    def test_a_failed_library_fails_at_once(self):
+        found, _, _ = self.start(marks=("first-frame", "library failed"))
+        self.assertIn("library failed", str(found))
+        # Only the collection's own pauses passed.
+        self.assertLess(self.clock, 10)
+
+    def test_no_new_process_leaves_the_old_start_proc_alone(self):
+        self.phone.log.write_text(LOG.replace("11350", "555"))
+        found, printed, device = self.start(started=())
+        self.assertIn("no 'Start proc'", str(found))
+        self.assertIn("[11350]", printed)  # From pidof only.
+        self.assertFalse([c for c in device.calls if "/555" in c or " 555" in c])
+
+    def test_two_processes_in_one_start_fail(self):
+        found, _, _ = self.start(started=(11350, 11360))
+        self.assertIn("more than one process", str(found))
+
+    def test_a_dead_pid_is_not_signalled(self):
+        _, printed, device = self.start(start=TIMEOUT, cmdline=None)
+        self.assertEqual(self.signals(device), [])
+        self.assertIn("not signalled: its cmdline cannot be read", printed)
+
+    def test_a_foreign_or_longer_cmdline_is_not_signalled(self):
+        for name in (b"com.other\0", f"{PACKAGE}.mock\0".encode(), b"\0\0"):
+            _, printed, device = self.start(start=TIMEOUT, cmdline=name)
+            self.assertEqual(self.signals(device), [], name)
+            self.assertIn("not signalled: it is another process", printed)
+
+    def test_a_pid_reused_during_debuggerd_is_not_killed(self):
+        device = Device(start=TIMEOUT)
+
+        def reusing(line, **kwargs):
+            answer = device(line, **kwargs)
+            if "debuggerd" in line:
+                device.cmdline = b"com.other\0"
+            return answer
+
+        self.phone.force_stop = lambda: None
+        self.run_with(reusing, lambda: measure.launch(self.phone))
+        self.assertEqual(self.signals(device), ["shell debuggerd -b 11350"])
+
+    def test_only_an_anr_of_this_start_and_pid_is_reported(self):
+        old = am(f"ANR in {PACKAGE} (x)") + am("PID: 11350") + am("Reason: old")
+        self.phone.log.write_text(LOG + old)
+        other = am(f"ANR in {PACKAGE} (x)") + am("PID: 999") + am("Reason: other")
+        traces = trace(11350, "2026-12-29 20:00:00", stack="stale") + trace(
+            999, BEGAN, stack="foreign"
+        )
+        _, printed, _ = self.start(start=TIMEOUT, logged=other, traces=traces)
+        self.assertNotIn("START-DIAG ANR of", printed)
+        self.assertIn("no trace of pid 11350 written since this start", printed)
+        for absent in ("Reason: old", "stale", "foreign"):
+            section = printed.split("--- START-DIAG logcat")[0]
+            self.assertNotIn(absent, section)
+        self.assertNotIn("Reason: old", printed)
+
+        new = am(f"ANR in {PACKAGE} (x)") + am("PID: 11350") + am("Reason: new")
+        traces += trace(11350, "2026-12-29 21:45:41", stack="fresh")
+        _, printed, _ = self.start(start=TIMEOUT, logged=new, traces=traces)
+        self.assertIn("START-DIAG ANR of 11350 during this start", printed)
+        self.assertIn("Reason: new", printed)
+        self.assertIn("at fresh", printed)
+        self.assertNotIn("at stale", printed)
 
 
 class StressTest(Case):

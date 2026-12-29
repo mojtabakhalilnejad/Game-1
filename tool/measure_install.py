@@ -48,8 +48,10 @@ the device that /proc/mounts gives for /data, not by the mount point.
 Cold start is the TotalTime of `am start -W` after a force stop: an emulator
 number, only good for comparing the two variants in one run. Each start waits
 until the stopped app has no process (smoke.Phone.force_stop), so it is a true
-cold start. A start that is not "Status: ok" is described before anything else
-is done (smoke.collect_start_failure).
+cold start, and counts only if the app then logs its first frame and library
+(smoke.start_app). The times of those two lines, since `main`, are printed next
+to TotalTime. A start that fails is described before anything else is done
+(smoke.collect_start_failure).
 
 One APK, STRESS_APK, is also cold started up to STRESS_STARTS more times at the
 end, while it is still installed, to see how often a start fails: the count, the
@@ -629,15 +631,13 @@ def launch(phone, timeout=120):
     """One true cold start; returns its TotalTime."""
     phone.force_stop()
     phone.new_launch()
-    with smoke.diagnosing_start(phone):
-        return ask(
-            total_time,
-            "am", "start", "-W",
-            "-a", "android.intent.action.MAIN",
-            "-c", "android.intent.category.LAUNCHER",
-            "-n", f"{phone.package}/{smoke.ACTIVITY_CLASS}",
-            timeout=timeout,
-        )  # fmt: skip
+    time_ms = smoke.start_app(phone, "am start", total_time, timeout)
+    print(
+        f"MEASURE start {phone.out.name}: TotalTime {time_ms} ms, "
+        f"{smoke.marks_text(phone.attempt.marks)}",
+        flush=True,
+    )
+    return time_ms
 
 
 def cold_start(phone):
@@ -646,10 +646,11 @@ def cold_start(phone):
     return time_ms
 
 
-def cold_starts(phone, times):
+def cold_starts(phone, times, marks):
     """Five launches, then a pause after which the app must still be there."""
     for _ in range(5):
         times.append(cold_start(phone))
+        marks.append(phone.attempt.marks)
     time.sleep(SETTLE_SECONDS)
     phone.check_alive()
     if not smoke.find_center(phone.dump(), HOME_LABEL):
@@ -700,7 +701,8 @@ def measure(phone, apk, out, device, result, problems, stressed=False):
     if result["install"] is None:
         return
     times = result["cold_start_ms"] = []
-    attempt(problems, "cold start", cold_starts, phone, times)
+    marks = result["cold_start_marks_ms"] = []
+    attempt(problems, "cold start", cold_starts, phone, times, marks)
     if len(times) == 5:
         result["cold_start_median_ms"] = statistics.median(times)
     else:
@@ -849,6 +851,10 @@ def table(api, results):
             times = (by_variant.get(v) or {}).get("cold_start_ms")
             if times:
                 lines.append(f"MEASURE   cold starts, {v}: {times}")
+            marks = (by_variant.get(v) or {}).get("cold_start_marks_ms")
+            for step in smoke.NEEDED_MARKS if marks else ():
+                found = [start[step] for start in marks]
+                lines.append(f"MEASURE   STARTUP {step} since main, {v}: {found}")
             found = (by_variant.get(v) or {}).get("stress")
             if found:
                 lines.append(stress_line(f"{flavor}-{v}", found))
