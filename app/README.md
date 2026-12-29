@@ -1,7 +1,22 @@
 # game_app
 
-Technology proof for the client (see `docs/adr/0001-client-technology.md`).
-All text in it is invented sample text.
+The game client. So far: the theme, the reusable right-to-left components and,
+in the mock flavor only, the technology proof of
+`docs/adr/0001-client-technology.md`. All sample text is invented.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `lib/ui/theme/` | Colour, spacing, radius, type and motion tokens; the theme |
+| `lib/ui/components/` | Components, fed by parameters; no story text or ids |
+| `lib/ui/strings.dart` | Every interface label |
+| `lib/ui/display_text.dart`, `content_text.dart` | Persian digits, mixed-direction text |
+| `lib/proof/` | Benchmark, report, cold start and component gallery; mock flavor only |
+| `assets/fonts/SOURCES.md` | Font origin, hashes and licences |
+
+Show authored text with `ContentText` and numbers through `toPersianDigits`.
+Incoming bubbles are on the right, the player's on the left.
 
 ## Toolchain
 
@@ -34,11 +49,12 @@ maven.myket.ir. No flavor makes a purchase or holds a store key. Release
 builds use the throwaway debug key; a real key never goes in the repository.
 
 Golden images: after an intended visual change, run
-`flutter test --update-goldens test/golden_test.dart` and look at the PNGs.
+`flutter test --update-goldens` and look at the PNGs in `test/goldens/`.
+`gallery/` holds every component at 320 and 480 dp, at 100% and 130% text.
 
 A date or phone number with hyphens (2026-12-29) after Persian letters is
 reversed by the standard Unicode direction rule. Message bubbles fix this only
-when drawing (`lib/display_text.dart`); stored text is unchanged. Other screens
+when drawing (`lib/ui/display_text.dart`); stored text is unchanged. Other screens
 must call the same helper.
 
 CI also installs the mock APK on emulators (API 24 and 27), cold starts it five
@@ -58,7 +74,8 @@ expected.
 1. Install the app (steps under **Install** below). Most current phones need the
    `arm64-v8a` file.
 2. Open **Game One**. The home screen should appear without a crash.
-3. Tap «باز کردن گفت‌وگو» and read some messages. Persian letters should be
+3. In the mock build, tap «ابزار توسعه», then «باز کردن گفت‌وگو», and read some
+   messages. Persian letters should be
    joined, and numbers, times and English words in the right order.
 4. Tap «شروع آزمون سرعت» and do not touch the phone for about 35 seconds.
 5. On the report screen tap «کپی گزارش», paste it into a message and send it,
@@ -88,9 +105,10 @@ apps and wait a minute.
 
 1. Close the app completely: phone Settings, Apps, Game One, **Force stop**.
 2. Open Game One from its icon in the app list.
-3. Wait until the home screen shows «راه‌اندازی‌های ثبت‌شده». The number there
-   should grow by one each time.
-4. Repeat steps 1 to 3 until it shows «۵ از ۵». Only the last five count.
+3. Wait until the home screen shows the button «ابزار توسعه». Each cold start is
+   recorded at that moment.
+4. Repeat steps 1 to 3 five times, then tap «ابزار توسعه»: it must show «۵ از ۵»
+   recorded starts. Only the last five count. If it shows fewer, do more.
 
 «این بار راه‌اندازی سرد نبود» means the app was not fully closed: force stop
 again. «(نامطمئن)» means the phone started the app unusually slowly or in an
@@ -99,7 +117,7 @@ tell us that it happened.
 
 **Benchmark** (right after the fifth start)
 
-1. Tap «باز کردن گفت‌وگو», then «شروع آزمون سرعت».
+1. On that screen tap «باز کردن گفت‌وگو», then «شروع آزمون سرعت».
 2. Do not touch the phone for about 35 seconds. The list scrolls by itself.
    Do not leave the app or let the screen turn off. If you do, the app says the
    run is invalid: start it again.

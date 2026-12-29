@@ -2,35 +2,50 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'home_screen.dart';
-import 'platform_info.dart';
-import 'strings.dart';
-import 'theme.dart';
+import 'proof/developer_entry.dart';
+import 'proof/platform_info.dart';
+import 'ui/game_app.dart';
+import 'ui/home_screen.dart';
+
+/// Developer tools exist in the mock flavor only. A constant, so the compiler
+/// leaves them out of the store builds.
+const isMockBuild = appFlavor == 'mock';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  LicenseRegistry.addLicense(() async* {
-    final text = await rootBundle.loadString('assets/fonts/OFL.txt');
-    yield LicenseEntryWithLineBreaks(['Vazirmatn'], text);
-  });
+  registerFontLicenses();
   runApp(const MainApp());
 }
 
+void registerFontLicenses() {
+  LicenseRegistry.addLicense(() async* {
+    for (final (name, file) in const [
+      ('Vazirmatn', 'OFL.txt'),
+      ('Lalezar', 'OFL-Lalezar.txt'),
+      ('Gulzar', 'OFL-Gulzar.txt'),
+    ]) {
+      final text = await rootBundle.loadString('assets/fonts/$file');
+      yield LicenseEntryWithLineBreaks([name], text);
+    }
+  });
+}
+
 class MainApp extends StatelessWidget {
-  const MainApp({super.key, this.platform = const ChannelPlatformInfo()});
+  const MainApp({
+    super.key,
+    this.platform = const ChannelPlatformInfo(),
+    this.developerTools = isMockBuild,
+  });
 
   final PlatformInfo platform;
+  final bool developerTools;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: Strings.appTitle,
-      debugShowCheckedModeBanner: false,
-      theme: buildInkTheme(),
-      // The whole app is Persian, so it is right-to-left on every device.
-      builder: (context, child) =>
-          Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: HomeScreen(platform: platform),
+    return GameApp(
+      home: HomeScreen(
+        footer: developerTools ? DeveloperEntry(platform: platform) : null,
+      ),
     );
   }
 }

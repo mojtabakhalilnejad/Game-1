@@ -3,8 +3,8 @@
 
 Usage: emulator_smoke.py --apk APK --sha COMMIT --out DIR
 
-Installs the app, cold starts it five times, runs the benchmark and keeps the
-log, screenshots and report in DIR. It fails on a broken app, never on slow
+Installs the app, cold starts it five times, opens the developer tools, runs
+the benchmark and keeps the log, screenshots and report in DIR. It fails on a broken app, never on slow
 numbers: an emulator cannot measure performance.
 """
 
@@ -19,7 +19,8 @@ import xml.etree.ElementTree as ET
 PACKAGE = "ir.gameone.game_app.mock"
 ACTIVITY = PACKAGE + "/ir.gameone.game_app.MainActivity"
 
-# Labels from app/lib/strings.dart (checked by test_emulator_smoke.py).
+# Labels from app/lib/ui/strings.dart (checked by test_emulator_smoke.py).
+DEVELOPER_TOOLS = "ابزار توسعه"
 OPEN_CHAT = "باز کردن گفت\u200cوگو"
 START_BENCHMARK = "شروع آزمون سرعت"
 COPY_REPORT = "کپی گزارش"
@@ -208,9 +209,12 @@ def drive(phone, apk):
         print(f"Cold start {start}:\n{answer}", flush=True)
         if "Status: ok" not in answer or "Error" in answer:
             raise SmokeFailure(f"launch {start} failed")
-        open_chat = phone.wait_for(OPEN_CHAT)
+        developer_tools = phone.wait_for(DEVELOPER_TOOLS)
 
     phone.screenshot("home.png")
+    phone.tap(developer_tools)
+    open_chat = phone.wait_for(OPEN_CHAT)
+    phone.screenshot("proof.png")
     phone.tap(open_chat)
     start_button = phone.wait_for(START_BENCHMARK)
     phone.screenshot("chat.png")

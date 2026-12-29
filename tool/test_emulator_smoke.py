@@ -84,10 +84,15 @@ class UiTest(unittest.TestCase):
 
     def test_labels_match_the_app(self):
         root = pathlib.Path(__file__).resolve().parent.parent
-        strings = (root / "app/lib/strings.dart").read_text(encoding="utf-8")
-        for label in (smoke.OPEN_CHAT, smoke.START_BENCHMARK, smoke.COPY_REPORT):
+        strings = (root / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
+        for label in (
+            smoke.DEVELOPER_TOOLS,
+            smoke.OPEN_CHAT,
+            smoke.START_BENCHMARK,
+            smoke.COPY_REPORT,
+        ):
             self.assertIn(f"'{label}'", strings)
-        report_dart = (root / "app/lib/report.dart").read_text(encoding="utf-8")
+        report_dart = (root / "app/lib/proof/report.dart").read_text(encoding="utf-8")
         self.assertIn(f"'{smoke.PREFIX.strip()}'", report_dart)
 
 

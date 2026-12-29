@@ -21,3 +21,24 @@ String isolateDigitRuns(String text) => text.replaceAllMapped(_hyphenated, (m) {
   final afterPersian = last >= 0 && before.codeUnitAt(last) >= 0x0600;
   return open == 0 && afterPersian ? '\u2066${m[0]}\u2069' : m[0]!;
 });
+
+final _asciiDigit = RegExp('[0-9]');
+final _arabicDigit = RegExp('[\u0660-\u0669]');
+
+/// Every digit shown by the interface goes through this.
+String toPersianDigits(String text) => text
+    .replaceAllMapped(
+      _asciiDigit,
+      (m) => String.fromCharCode(0x06F0 + m[0]!.codeUnitAt(0) - 0x30),
+    )
+    .replaceAllMapped(
+      _arabicDigit,
+      (m) => String.fromCharCode(0x06F0 + m[0]!.codeUnitAt(0) - 0x0660),
+    );
+
+/// Direction of the first strong letter, so an English message keeps its
+/// punctuation at the right end. Digits and punctuation are skipped.
+bool startsLeftToRight(String text) {
+  final strong = _strong.firstMatch(text);
+  return strong != null && strong[0]!.codeUnitAt(0) < 0x0600;
+}

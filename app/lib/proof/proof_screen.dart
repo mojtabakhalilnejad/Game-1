@@ -3,20 +3,20 @@ import 'package:material_ui/material_ui.dart';
 import 'benchmark_stats.dart';
 import 'chat_screen.dart';
 import 'platform_info.dart';
-import 'sample_messages.dart';
-import 'strings.dart';
-import 'theme.dart';
+import '../ui/display_text.dart';
+import '../ui/strings.dart';
+import '../ui/theme/theme.dart';
 
-class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.platform});
+class ProofScreen extends StatefulWidget {
+  const ProofScreen({super.key, required this.platform});
 
   final PlatformInfo platform;
 
   @override
-  State<HomeScreen> createState() => _HomeScreenState();
+  State<ProofScreen> createState() => _ProofScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _ProofScreenState extends State<ProofScreen> {
   String? _store;
   bool? _linked;
   ColdStartInfo? _coldStart;
@@ -54,7 +54,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final recorded = toPersianDigits('${info?.recent.length ?? 0}');
     final total = toPersianDigits('${Limits.coldStartRuns}');
     return Scaffold(
-      appBar: AppBar(title: const Text(Strings.appTitle)),
+      appBar: AppBar(title: const Text(Strings.proofTitle)),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
@@ -69,14 +69,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 style: const TextStyle(
                   fontSize: 32,
                   fontWeight: FontWeight.w700,
-                  color: inkAmber,
+                  color: AppColors.amber,
                 ),
               ),
               if (_linked != null)
                 Text(
                   _linked! ? Strings.sdkLinked : Strings.sdkNotLinked,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: inkTurquoise),
+                  style: const TextStyle(color: AppColors.turquoise),
                 ),
               const SizedBox(height: 24),
               Text(
@@ -90,7 +90,10 @@ class _HomeScreenState extends State<HomeScreen> {
               Text(
                 '${Strings.commit}: ${isCommitSha(gitSha) ? gitSha.substring(0, 7) : Strings.unavailable}',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 12, color: inkTurquoise),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.turquoise,
+                ),
               ),
               const SizedBox(height: 24),
               FilledButton(

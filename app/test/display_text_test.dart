@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:game_app/display_text.dart';
+import 'package:game_app/ui/display_text.dart';
 
 String iso(String s) => '\u2066$s\u2069';
 
