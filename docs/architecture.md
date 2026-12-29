@@ -76,7 +76,7 @@ A package declares the engine range it supports. The app refuses a package outsi
 
 ## Delivery
 - The free case ships inside the APK. Paid cases download as signed archives with a hash check.
-- **This repository is public.** Case 1 is public by decision ([ADR 0002](adr/0002-public-repository.md)). Every later case, free or paid, lives in private storage from its first commit.
+- **This repository is public.** Case 1 is public by decision ([ADR 0002](adr/0002-public-repository.md)). Every later case, free or paid, lives in private storage from its first commit. How it builds and is tested against this repository: [private cases](private-cases.md).
 - Large media stays out of Git; choose storage when the first real media exists.
 
 ## New games from the same engine
@@ -86,6 +86,7 @@ A game = app configuration (name, id, store products) + theme + list of scenario
 ```
 app/                 Flutter app: screens, themes, flavors           (Phase 1)
 packages/engine/     Pure Dart engine and save migrations            (Phase 1)
+packages/bundled_cases/  List of the cases a build bundles           (Phase 1)
 packages/billing/    Port, mock, Bazaar and Myket adapters           (mock in Phase 1)
 packages/analytics/  Port and no-op implementation                   (Phase 3)
 scenarios/<case>/    case.json, locales/, assets/ (case 1 only; later cases are private)

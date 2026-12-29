@@ -1,0 +1,14 @@
+# The list of the cases a build bundles. Data only; no Dart code. The app finds
+# every bundled case.json in the asset manifest, so no code names a case.
+# A private checkout replaces this whole package without changing this file:
+# docs/private-cases.md.
+name: bundled_cases
+description: The cases bundled with the app, one data-only package per line.
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  case_nilan_folio:
+    path: ../../scenarios/nilan-folio

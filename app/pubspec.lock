@@ -17,8 +17,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.2"
-  case_nilan_folio:
+  bundled_cases:
     dependency: "direct main"
+    description:
+      path: "../packages/bundled_cases"
+      relative: true
+    source: path
+    version: "0.0.0"
+  case_nilan_folio:
+    dependency: transitive
     description:
       path: "../scenarios/nilan-folio"
       relative: true

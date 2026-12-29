@@ -5,7 +5,7 @@ Python validator judges them. These tests keep them agreeing.
 
 | Check | Input | Test |
 |---|---|---|
-| Case 1 plays alike | `scenarios/nilan-folio` | `parity_play_test.dart` |
+| One case plays alike, every ending reached | `scenarios/nilan-folio`, or the folder in `CASE_DIR` | `parity_play_test.dart` |
 | Small packages play alike | 600 seeded random packages | `parity_play_test.dart` |
 | Same packages accepted | `fixtures/packages.json`, both languages | `parity_packages_test.dart`, `test_parity.py` |
 | Same file bytes | `fixtures/text_packages.json` | `app/test/text_parity_test.dart`, `test_parity.py` |
@@ -25,11 +25,15 @@ Refused by the validator, accepted by the app:
 | Missing text key, such as one with an invisible character | The app would show a placeholder |
 | Control characters in a text, other than tab and line ends | Never meant in player text |
 | Bidi overrides U+202D, U+202E in a text | They show letters and digits in another order than the file has them. Marks, embeddings, isolates and ZWNJ are normal and kept |
+| Any file the case does not name (`pubspec.yaml`, `case.json`, its locales, its asset paths are named) | Flutter bundles whole folders and the file is never checked. Validator only: the engine gets texts, not a folder |
 | Asset with a `2x/`, `3.0x/`, ... variant | Flutter bundles it unasked and shows it on dense screens, and it is never checked |
+| A `planned` asset whose file exists | Flutter bundles it and it is never checked. Validator only: the engine has no files |
 | Asset path spelled unlike the file, on a disk that ignores case or Unicode form | The app looks the path up exactly |
 | Any symlink inside a package, wherever it points | Flutter would bundle the target. The package folder itself may be reached through one |
 
-Refused by both: UTF-16, invalid UTF-8, two byte order marks, raw control
+Refused by both: a finished asset that is not `kind: image` with a lower case
+`.webp`, `.png`, `.jpg` or `.jpeg` suffix (audio and video cannot ship for now;
+the private packaging check accepts the same suffixes), UTF-16, invalid UTF-8, two byte order marks, raw control
 characters in JSON, a repeated key in `case.json` or a locale file, half a
 surrogate pair in a locale key or text, ids and text keys outside ASCII, and
 asset paths that are absolute, have a backslash or a drive letter, or have an empty, `.` or `..`

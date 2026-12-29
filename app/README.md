@@ -27,8 +27,10 @@ Incoming bubbles are on the right, the player's on the left.
 
 ## Cases and saves
 
-A case is bundled by depending on its folder in `pubspec.yaml`; the folder's own
-data-only `pubspec.yaml` lists the files. The app finds every bundled `case.json`
+A case is bundled by listing its folder in
+`packages/bundled_cases/pubspec.yaml`; the folder's own data-only `pubspec.yaml`
+lists the files. Cases that may not be public are added from outside
+([private cases](../docs/private-cases.md)). The app finds every bundled `case.json`
 in the asset manifest, so no code names a case. Add each media folder to the
 case's `pubspec.yaml` when its first file exists (a test fails otherwise).
 

@@ -1,0 +1,407 @@
+#!/usr/bin/env python3
+"""Tests a private checkout of cases against this repository, unchanged.
+
+Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
+
+PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
+checked out in PRIVATE_DIR/engine at the commit named in engine.sha. The private
+side is data only: anything else is refused before any tool reads it. Needs git,
+flutter and dart on PATH and tools/validator/requirements.txt installed.
+--target-platform (android-arm, android-arm64 or android-x64) builds one APK
+in place of three.
+
+Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
+
+The output names private cases. Never run this where logs are public.
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+
+OVERRIDES = "app/pubspec_overrides.yaml"
+LOCK = "app/pubspec.lock"
+LIST_PACKAGE = "bundled_cases"
+# The only override there is. Written here; a private one is never read.
+OVERRIDE_TEXT = """dependency_overrides:
+  bundled_cases:
+    path: ../../bundled_cases
+"""
+CASE_ONE = ("case_nilan_folio", "../engine/scenarios/nilan-folio")
+FOLDER = r"[a-z0-9]+([_-][a-z0-9]+)*"
+# One part of a file or asset path: no leading dot, space, '%' or backslash.
+PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
+# The suffixes of SIGNATURES in tools/validator/validate.py, in lower case only.
+MEDIA = (".webp", ".png", ".jpg", ".jpeg")
+# Bytes of one APK file, as .github/workflows/android.yml.
+DOWNLOAD_LIMIT = 20_000_000
+
+
+class Failed(Exception):
+    pass
+
+
+def run(args, cwd, env=None):
+    print(f"$ {' '.join(map(str, args))}", flush=True)
+    if subprocess.run(args, cwd=cwd, env=env).returncode != 0:
+        raise Failed(f"'{args[0]} {args[1]}' failed")
+
+
+def git(engine, *args):
+    return subprocess.run(
+        ["git", "-C", str(engine), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def read_yaml(path):
+    """A pubspec.yaml written in a small part of YAML, or Failed.
+
+    Only nested mappings, lists of plain scalars, plain scalars and comments:
+    no quotes, flow collections, anchors, aliases, tags, multiline values or
+    repeated keys. So there is nothing Dart could read differently.
+    """
+    def refuse(why):
+        raise Failed(f"{path}: {why}")
+
+    text = path.read_bytes().decode("ascii", "replace")
+    if re.search(r"[^\n\r\x20-\x7e]", text):
+        refuse("only printable ASCII is allowed")
+    lines = []
+    for line in text.splitlines():
+        line = re.sub(r"(^| )#.*", "", line).rstrip()
+        if line:
+            lines.append((len(line) - len(line.lstrip()), line.lstrip()))
+
+    def scalar(value):
+        if not re.fullmatch(r"[A-Za-z0-9^./][^:#]*", value):
+            refuse(f"not a plain value: {value}")
+        return value
+
+    def block(at, indent):
+        """The mapping or list starting at line [at], and the line after it."""
+        items = lines[at][1].startswith("- ")
+        result = [] if items else {}
+        while at < len(lines) and lines[at][0] >= indent:
+            depth, line = lines[at]
+            at += 1
+            if depth != indent or line.startswith("- ") != items:
+                refuse(f"unexpected line: {line}")
+            if items:
+                result.append(scalar(line[2:].strip()))
+                continue
+            match = re.fullmatch(r"([A-Za-z0-9_]+):( +(.*))?", line)
+            if not match:
+                refuse(f"not 'key: value': {line}")
+            key, value = match[1], match[3]
+            if key in result:
+                refuse(f"key '{key}' is repeated")
+            if value:
+                result[key] = scalar(value)
+            elif at < len(lines) and lines[at][0] > indent:
+                result[key], at = block(at, lines[at][0])
+            else:
+                refuse(f"key '{key}' has no value")
+        return result, at
+
+    if not lines:
+        refuse("empty")
+    result, end = block(0, 0)
+    if end != len(lines) or not isinstance(result, dict):
+        refuse("not a mapping")
+    return result
+
+
+def data_files(folder, under=""):
+    """Every file and folder in [folder], as relative paths. No symlinks."""
+    found = {}
+    for entry in sorted(os.scandir(folder), key=lambda e: e.name):
+        name = under + entry.name
+        if entry.is_symlink():
+            raise Failed(f"{entry.path} is a symlink")
+        if entry.is_dir():
+            found[name + "/"] = entry.path
+            found.update(data_files(entry.path, name + "/"))
+        elif entry.is_file():
+            found[name] = entry.path
+        else:
+            raise Failed(f"{entry.path} is not a file or folder")
+    return found
+
+
+def allowed_in_case(name):
+    """Whether a case folder may hold [name]; a folder's name ends in '/'."""
+    if name in ("pubspec.yaml", "case.json", "locales/", "assets/"):
+        return True
+    if re.fullmatch(r"locales/[A-Za-z0-9_-]+\.json", name):
+        return True
+    if not re.fullmatch(rf"assets/({PART}/)*({PART})?", name):
+        return False
+    return name.endswith("/") or name.endswith(MEDIA)
+
+
+def check_keys(path, data, required, optional=()):
+    extra = sorted(data.keys() - set(required) - set(optional))
+    missing = sorted(set(required) - data.keys())
+    if extra or missing:
+        raise Failed(f"{path}: keys not allowed {extra}, missing {missing}")
+
+
+def check_pubspec(path, name, own_key):
+    """The parts every private pubspec.yaml has; returns the value of [own_key]."""
+    data = read_yaml(path)
+    check_keys(path, data, ("name", "publish_to", "environment", own_key), ("description",))
+    if data["name"] != name:
+        raise Failed(f"{path}: the name must be {name}")
+    if data["publish_to"] != "none":
+        raise Failed(f"{path}: publish_to must be none")
+    environment = data["environment"]
+    if not (isinstance(environment, dict) and environment.keys() == {"sdk"}
+            and isinstance(environment["sdk"], str)
+            and re.fullmatch(r"\^\d+\.\d+\.\d+", environment["sdk"])):
+        raise Failed(f"{path}: environment must be only 'sdk: ^x.y.z'")
+    return data[own_key]
+
+
+def check_case(folder):
+    """Fails unless [folder] is a data-only package; returns its name."""
+    if not re.fullmatch(FOLDER, folder.name):
+        raise Failed(f"{folder}: not a valid case folder name")
+    name = "case_" + folder.name.replace("-", "_")
+    found = data_files(folder)
+    for entry in found:
+        if not allowed_in_case(entry):
+            raise Failed(f"{folder / entry}: not case data")
+    for needed in ("pubspec.yaml", "case.json"):
+        if needed not in found:
+            raise Failed(f"{folder}: no {needed}")
+    flutter = check_pubspec(folder / "pubspec.yaml", name, "flutter")
+    if not (isinstance(flutter, dict) and flutter.keys() == {"assets"}
+            and isinstance(flutter["assets"], list)):
+        raise Failed(f"{folder}: flutter must hold only a list of assets")
+    for asset in flutter["assets"]:
+        # A key of [found] is inside the package and spelled as on disk.
+        if asset == "pubspec.yaml" or asset not in found:
+            raise Failed(f"{folder}: asset '{asset}' is not a data path of the case")
+    return name
+
+
+def check_data(private):
+    """Fails unless the private side is data only; returns name -> case folder.
+
+    Reads files and starts nothing, so it comes before any tool.
+    """
+    for name in ("engine", "cases", "bundled_cases"):
+        if (private / name).is_symlink() or not (private / name).is_dir():
+            raise Failed(f"{name}/ is not a folder")
+    for folder in (private, private / "bundled_cases"):
+        if os.path.lexists(folder / "pubspec_overrides.yaml"):
+            raise Failed(f"{folder / 'pubspec_overrides.yaml'}: not allowed; "
+                         "the script writes the override itself")
+    cases = {}
+    for folder in sorted((private / "cases").iterdir()):
+        if folder.is_symlink() or not folder.is_dir():
+            raise Failed(f"{folder}: cases/ holds only case folders")
+        name = check_case(folder)
+        if name in cases or name == CASE_ONE[0]:
+            raise Failed(f"{folder}: the package name {name} is taken")
+        cases[name] = folder
+    if not cases:
+        raise Failed("no case in cases/")
+
+    listed = private / "bundled_cases"
+    if list(data_files(listed)) != ["pubspec.yaml"]:
+        raise Failed("bundled_cases/ must hold only pubspec.yaml")
+    dependencies = check_pubspec(listed / "pubspec.yaml", LIST_PACKAGE, "dependencies")
+    expected = {CASE_ONE[0]: {"path": CASE_ONE[1]}}
+    for name, folder in cases.items():
+        expected[name] = {"path": f"../cases/{folder.name}"}
+    if dependencies != expected:
+        if not isinstance(dependencies, dict):
+            raise Failed("bundled_cases: dependencies is not a mapping")
+        wrong = sorted(
+            n for n in expected.keys() | dependencies.keys()
+            if expected.get(n) != dependencies.get(n)
+        )
+        raise Failed(f"bundled_cases must list case 1 and every folder of cases/, "
+                     f"each by its path; wrong: {', '.join(wrong)}")
+    return cases
+
+
+def lock_parts(text):
+    """(package name -> its lines, every other line) of a pubspec.lock."""
+    packages, rest, inside, name = {}, [], False, None
+    for line in text.splitlines():
+        if not line.startswith(" "):
+            inside, name = line == "packages:", None
+            rest.append(line)
+        elif inside and re.fullmatch(r"  \S+:", line):
+            name = line.strip()[:-1]
+            packages[name] = []
+        elif inside and name:
+            packages[name].append(line.strip())
+        else:
+            rest.append(line)
+    return packages, rest
+
+
+def lock_problems(old, new, cases):
+    """What changed in a pubspec.lock beyond adding [cases] (name -> folder)."""
+    before, before_rest = lock_parts(old)
+    after, after_rest = lock_parts(new)
+    problems = [] if before_rest == after_rest else ["lines outside 'packages'"]
+    expected = {name: f"../../cases/{folder}" for name, folder in cases.items()}
+    expected[LIST_PACKAGE] = "../../bundled_cases"
+    for name in sorted(before.keys() | after.keys() | expected.keys()):
+        entry = after.get(name, [])
+        if name not in expected:
+            if before.get(name) != after.get(name):
+                problems.append(f"{name}: changed, added or removed")
+        elif not {f'path: "{expected[name]}"', "relative: true",
+                  "source: path"} <= set(entry):
+            problems.append(f"{name}: not the path package at {expected[name]}")
+    return problems
+
+
+def check_tree(engine, allowed=(), cases=None):
+    """Fails unless the only changes in [engine] are to [allowed] files.
+
+    With [cases], the lock file must also add exactly those.
+    """
+    status = git(engine, "status", "--porcelain", "--untracked-files=all")
+    # "XY path"; a rename has both names and so never matches.
+    changed = [line[3:] for line in status.splitlines()]
+    extra = [path for path in changed if path not in allowed]
+    if extra:
+        raise Failed(f"the public tree has other changes: {', '.join(extra)}")
+    if cases is not None:
+        problems = lock_problems(
+            git(engine, "show", f"HEAD:{LOCK}"),
+            (engine / LOCK).read_text(encoding="utf-8"),
+            cases,
+        )
+        if problems:
+            raise Failed(f"{LOCK} changed: {'; '.join(problems)}")
+
+
+def check_pin(private, engine):
+    pin = (private / "engine.sha").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", pin):
+        raise Failed("engine.sha is not a full commit SHA")
+    if git(engine, "rev-parse", "HEAD").strip() != pin:
+        raise Failed("engine/ is not at the commit in engine.sha")
+    return pin
+
+
+def case_id(folder):
+    case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+    return case["case"]["id"]
+
+
+def pub_get(command, cwd, *options):
+    """From the cache if it can, so that a rerun needs no network."""
+    try:
+        run([command, "pub", "get", "--offline", *options], cwd)
+    except Failed:
+        run([command, "pub", "get", *options], cwd)
+
+
+def check_apks(engine, app, cases, count):
+    """The limits and checks of the public CI, on the [count] mock APKs."""
+    apks = sorted(app.glob("build/app/outputs/flutter-apk/app-*-mock-release.apk"))
+    if len(apks) != count:
+        raise Failed(f"expected {count} mock APKs, found {len(apks)}")
+    for path in apks:
+        size = path.stat().st_size
+        print(f"{path.name}: {size} bytes, download limit {DOWNLOAD_LIMIT}")
+        if size > DOWNLOAD_LIMIT:
+            raise Failed(f"{path.name} is over the download limit")
+    run([sys.executable, engine / "tool/check_apk_billing.py", "mock", *apks], app)
+    # 16 KB page alignment and computed installed size.
+    run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
+         *apks], app)
+    # Every bundled case asset is one its case names, and none is missing.
+    folders = [part for case in cases for part in ("--case", case)]
+    run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
+
+
+def verify(private, apk=False, platform=None):
+    private = private.resolve()
+    engine = private / "engine"
+    found = check_data(private)  # first: nothing has run on private content yet
+    cases = list(found.values())
+    packages = {name: folder.name for name, folder in found.items()}
+    pin = check_pin(private, engine)
+    check_tree(engine)
+    (engine / OVERRIDES).unlink(missing_ok=True)  # never write through a link
+    (engine / OVERRIDES).write_text(OVERRIDE_TEXT, encoding="utf-8")
+    allowed = (OVERRIDES, LOCK)
+
+    env = dict(os.environ)
+    if sys.prefix != sys.base_prefix:  # the engine tests call python3
+        env["PATH"] = f"{os.path.dirname(sys.executable)}{os.pathsep}{env['PATH']}"
+    for case in cases:
+        validator = engine / "tools/validator/validate.py"
+        run([sys.executable, validator, "--release", case], engine, env)
+
+    # The engine plays every route of each case and reaches every ending.
+    package = engine / "packages/engine"
+    pub_get("dart", package, "--enforce-lockfile")
+    for case in cases:
+        run(
+            ["dart", "test", "test/parity_play_test.dart",
+             "--plain-name", "the case has the same states"],
+            package,
+            {**env, "CASE_DIR": str(case)},
+        )
+
+    app = engine / "app"
+    pub_get("flutter", app)
+    check_tree(engine, allowed, packages)
+    bundled = [engine / "scenarios/nilan-folio", *cases]
+    ids = [case_id(p) for p in bundled]
+    run(
+        ["flutter", "test", "--no-pub", "test/case_bundle_test.dart"],
+        app,
+        {**env, "EXPECTED_CASE_IDS": ",".join(ids)},
+    )
+
+    if apk:
+        run(
+            ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
+             "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
+             *(["--target-platform", platform] if platform else []),
+             f"--dart-define=GIT_SHA={pin}"],
+            app,
+        )
+        check_apks(engine, app, bundled, 1 if platform else 3)
+    check_tree(engine, allowed, packages)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Test a private checkout of cases.")
+    parser.add_argument("private", type=pathlib.Path)
+    parser.add_argument("--apk", action="store_true", help="also build the mock APK")
+    parser.add_argument("--target-platform",
+                        choices=("android-arm", "android-arm64", "android-x64"),
+                        help="with --apk, build the APK of one ABI only")
+    args = parser.parse_args(argv)
+    if args.target_platform and not args.apk:
+        parser.error("--target-platform needs --apk")
+    try:
+        verify(args.private, args.apk, args.target_platform)
+    except Failed as error:
+        print(f"FAIL: {error}")
+        return 1
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    print("PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

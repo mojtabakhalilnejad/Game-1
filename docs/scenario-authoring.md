@@ -6,7 +6,7 @@ A case is data. Writing one never requires an engine change.
 scenarios/<case>/
   case.json          structure, against schema/scenario.schema.json
   locales/fa.json    every player-visible string, by key
-  assets/            images, audio, video
+  assets/            pictures
 ```
 
 ## Steps
@@ -56,9 +56,12 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 - A puzzle opens only when its required evidence is collected: every compared item of an `image_compare`, the solution of a `contradiction`. Other candidates may be missing; the player is offered only the collected ones.
 - Every piece of evidence an `image_compare` lists is listed once and has an asset of kind `image` (planned is enough).
 - One action passes through fewer than 1000 branches and solved puzzles; the validator reports `AUTOMATIC_CHAIN_TOO_LONG`.
+- A finished (not `planned`) asset is `kind: image` and its path ends in `.webp`, `.png`, `.jpg` or `.jpeg`, in lower case. **Audio and video cannot ship for now:** nothing here decodes or plays them, so they may be listed only as `planned`, which `--release` refuses. They return with a decoder check and a real playback test.
+- A `planned` asset has no file: one that exists would be bundled unchecked, so it is an error (`ASSET_PLANNED`), with or without `--release`.
 - An asset path is relative, stays inside the package and names a file. It is written exactly as on disk, including upper and lower case, with no `.` or empty parts (`./a.webp` and `a//b.webp` are refused).
 - A package holds no symlinks, not even one pointing inside it. A linked `case.json` or locale file cannot be read (exit 2); a linked asset is `ASSET_PATH`, and any link is `PACKAGE_SYMLINK`.
-- Do not add resolution variants such as `2x/a.webp`: Flutter would show them without any check.
+- A package holds only `pubspec.yaml`, `case.json`, the locale files of `case.locales` and the paths in `assets`. Any other file, hidden or nested, is `PACKAGE_UNLISTED_FILE`: Flutter bundles whole folders, and an unnamed file is never checked.
+- Do not add resolution variants such as `2x/a.webp`, even listed in `assets`: Flutter would show them in place of the named file.
 - Player text may use the half-space (ZWNJ) and direction marks. Control characters other than tab and line ends, and the overrides U+202D and U+202E, are refused (`TEXT_CHARACTER`).
 - `add_to_flag` may not take a flag beyond +/-9007199254740991; the engine refuses the action and the validator reports `FLAG_OUT_OF_RANGE`.
 - JSON files repeat no key and nest at most 64 objects and arrays. Numbers are integers in that same range, written without a fraction or exponent. `packages/engine/test/fixtures/strict_json.json` holds the test cases for both implementations.

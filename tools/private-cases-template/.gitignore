@@ -1,0 +1,3 @@
+# The public checkout.
+/engine/
+__pycache__/

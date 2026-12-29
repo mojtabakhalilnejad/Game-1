@@ -30,6 +30,6 @@ python -m unittest discover -s tools/validator/tests
 python tools/validator/validate.py scenarios/nilan-folio
 ```
 
-`--release` also rejects media files that are still planned. The first case fails `--release` on purpose until its nine media files exist.
+`--release` also rejects media files that are still planned. Case 1 passes it, and CI requires that.
 
 No license is granted; all rights reserved.

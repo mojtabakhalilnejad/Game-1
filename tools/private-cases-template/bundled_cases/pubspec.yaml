@@ -1,0 +1,14 @@
+# Replaces packages/bundled_cases of the public repository. One line per case.
+name: bundled_cases
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  # Case 1, from the public checkout.
+  case_nilan_folio:
+    path: ../engine/scenarios/nilan-folio
+  # The private cases.
+  case_example:
+    path: ../cases/example

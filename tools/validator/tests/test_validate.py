@@ -207,8 +207,57 @@ class ValidatorTest(unittest.TestCase):
                 variant.write_bytes(b"never checked")
                 self.assertCode("ASSET_PATH")
                 variant.unlink()
-        (self.root / "assets/2x/other.png").write_bytes(b"x")
-        self.assertEqual(self.codes(), [])
+
+    def unlisted(self):
+        report, _ = self.run_it(release=True)
+        return [f["location"] for f in report.findings
+                if f["code"] == "PACKAGE_UNLISTED_FILE"]
+
+    def test_named_files_are_accepted(self):
+        (self.root / "assets/deep/er").mkdir(parents=True)
+        (self.root / "assets/deep/er/two.png").write_bytes(picture("PNG"))
+        self.case["assets"].append({**self.case["assets"][0], "id": "two",
+                                    "path": "assets/deep/er/two.png"})
+        (self.root / "pubspec.yaml").write_text("name: x\n")
+        (self.root / "assets/empty").mkdir()
+        self.assertEqual(self.run_it(release=True)[0].findings, [])
+
+    def test_a_file_the_case_does_not_name(self):
+        # Flutter would bundle these, and nothing else looks into them.
+        for name, data in (
+            ("assets/extra.png", b"not a picture"),
+            ("assets/extra.png", picture("PNG")),
+            ("assets/notes.txt", b"x"),
+            ("assets/2x/pic.png", picture("PNG")),
+            ("assets/2x/other.png", b"x"),
+            ("assets/art3.5x/pic.png", b"x"),
+            ("assets/nested/more/pic.png", picture("PNG")),
+            ("assets/.hidden.png", b"x"),
+            ("assets/.hidden/pic.png", b"x"),
+            ("assets/PIC.PNG", picture("PNG")),
+            ("assets/Pic.png", picture("PNG")),
+            ("Assets/pic.png", b"x"),
+            ("locales/en.json", b"{}"),
+            ("locales/fa.JSON", b"{}"),
+            ("2x/case.json", b"{}"),
+            ("extra.json", b"{}"),
+        ):
+            with self.subTest(name):
+                file = self.root / name
+                made = [p for p in file.parents if not p.exists()]
+                file.parent.mkdir(parents=True, exist_ok=True)
+                if file.exists():
+                    self.skipTest("this disk ignores case")
+                file.write_bytes(data)
+                self.assertEqual(self.unlisted(), [name])
+                file.unlink()
+                for folder in made:
+                    folder.rmdir()
+
+    def test_an_unlisted_symlink(self):
+        (self.root / "assets/link.png").symlink_to("pic.png")
+        self.assertEqual(self.unlisted(), ["assets/link.png"])
+        self.assertCode("PACKAGE_SYMLINK")
 
     def test_asset_spelling_on_a_disk_that_ignores_case(self):
         self.case["assets"][0]["path"] = "assets/PIC.png"
@@ -337,7 +386,26 @@ class ValidatorTest(unittest.TestCase):
         self.case["assets"][0]["path"] = "assets/pic.gif"
         self.assertCode("ASSET_FORMAT")
 
+    def test_a_damaged_file_is_not_accepted_for_its_suffix(self):
+        for kind, name in (("audio", "a.ogg"), ("video", "a.mp4"), ("audio", "a.png"),
+                           ("image", "a.ogg")):
+            with self.subTest(kind=kind, name=name):
+                self.use_image(name, b"OggS damaged")
+                self.case["assets"][0]["kind"] = kind
+                self.assertCode("ASSET_FORMAT")
+
+    def test_upper_case_suffix(self):
+        self.use_image("a.PNG", picture("PNG"))
+        self.assertCode("ASSET_FORMAT")
+
+    def test_planned_file_that_exists(self):
+        for kind in ("image", "audio", "video"):
+            with self.subTest(kind):
+                self.case["assets"][0].update(kind=kind, status="planned")
+                self.assertCode("ASSET_PLANNED")  # an error without --release
+
     def use_image(self, name, data):
+        (self.root / self.case["assets"][0]["path"]).unlink()  # no longer named
         (self.root / "assets" / name).write_bytes(data)
         self.case["assets"][0]["path"] = f"assets/{name}"
 

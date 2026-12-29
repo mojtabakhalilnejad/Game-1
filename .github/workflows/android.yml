@@ -1,10 +1,10 @@
 name: android
 on:
   pull_request:
-    paths: ['app/**', 'tool/**', 'packages/engine/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['app/**', 'tool/**', 'packages/engine/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 concurrency:
@@ -54,6 +54,42 @@ jobs:
           path: app/test/failures/
           if-no-files-found: ignore
           retention-days: 14
+
+  # A private checkout adds cases without changing this repository
+  # (docs/private-cases.md). Only an invented case is used here, in a temporary
+  # copy of this tree. Its APK is checked and thrown away: never uploaded.
+  private-cases:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      # The mock APK job's cache, read only.
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-mock-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics && flutter --version
+      # The script and options a private repository uses, for one ABI.
+      - name: Check the private cases mechanism and its APK
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r tools/validator/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" tool/check_private_mechanism.py \
+            --apk --target-platform android-arm64
 
   apk:
     needs: test
@@ -132,6 +168,8 @@ jobs:
             unzip -v "$apk" 'lib/*'
           done
           python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
+          # The public build holds case 1 and no other case or unnamed file.
+          python3 tool/check_apk_cases.py --case scenarios/nilan-folio "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"

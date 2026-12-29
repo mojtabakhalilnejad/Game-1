@@ -184,6 +184,8 @@ Map<String, T> _byId<T>(List<T> items, String Function(T) id, String path) {
   return Map.unmodifiable(map);
 }
 
+const _imageSuffixes = ['.webp', '.png', '.jpg', '.jpeg'];
+
 class _Loader {
   _Loader(this.engine);
 
@@ -413,13 +415,21 @@ class _Loader {
         "'$path' is not a plain relative path in the package",
       );
     }
-    return Asset(
-      o.id('id'),
-      o.oneOf('kind', const ['image', 'audio', 'video']),
-      path,
-      o.textKey('alt_key'),
-      o.oneOf('status', const ['planned', 'final']),
-    );
+    final id = o.id('id');
+    final kind = o.oneOf('kind', const ['image', 'audio', 'video']);
+    final altKey = o.textKey('alt_key');
+    final status = o.oneOf('status', const ['planned', 'final']);
+    // As in the validator: nothing decodes or plays audio or video yet.
+    if (status != 'planned' &&
+        (kind != 'image' || !_imageSuffixes.any(path.endsWith))) {
+      _fail(
+        ScenarioError.invalidValue,
+        o.at('path'),
+        "'$path' is finished: only kind 'image' ending in "
+        "${_imageSuffixes.join(', ')} can ship",
+      );
+    }
+    return Asset(id, kind, path, altKey, status);
   }
 
   Evidence _evidence(_Obj o) => Evidence(
