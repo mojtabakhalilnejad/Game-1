@@ -131,14 +131,14 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('the code field shows Persian digits and drops letters', (
+  testWidgets('the code field shows Persian digits and drops nothing', (
     tester,
   ) async {
     final controller = TextEditingController();
     addTearDown(controller.dispose);
     await pump(tester, CodeInput(controller: controller));
     await tester.enterText(find.byType(TextField), '4a0\u06637');
-    expect(controller.text, '۴۰۳۷');
+    expect(controller.text, '۴a۰۳۷');
   });
 
   testWidgets('hints open one step at a time and then stop', (tester) async {

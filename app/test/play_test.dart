@@ -20,6 +20,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'case_support.dart';
 import 'play_support.dart';
+import 'puzzle_support.dart';
 import 'support.dart';
 
 /// Every text a screen may show: the locale file, and interface labels, alone
@@ -35,6 +36,9 @@ Set<String> allowedTexts(Game game) {
   final titles = [
     for (final t in scenario.threads.values) game.text(t.titleKey),
   ];
+  final accusation = scenario.puzzles.values
+      .whereType<AccusationPuzzle>()
+      .single;
   return {
     for (final text in locale) ...[
       text,
@@ -53,7 +57,13 @@ Set<String> allowedTexts(Game game) {
       Strings.newMessageIn(title),
       Strings.continueIn(title),
     ],
+    for (final puzzle in scenario.puzzles.values.whereType<OrderPuzzle>())
+      for (final item in puzzle.items)
+        for (var i = 1; i <= puzzle.items.length; i++)
+          Strings.movedTo(game.text(item.labelKey), i),
     for (var i = 1; i < 99; i++) toPersianDigits('$i'),
+    for (var i = 0; i <= 3; i++) Strings.hintCount(i, 3),
+    for (var i = 1; i <= 3; i++) ...[Strings.hint(i), Strings.showHint(i, 3)],
     Strings.minutes(scenario.info.estimatedMinutes),
     Strings.appTitle,
     Strings.startCase,
@@ -77,26 +87,67 @@ Set<String> allowedTexts(Game game) {
     Strings.seeEnding,
     Strings.returnHome,
     Strings.startOver,
+    Strings.puzzleTitle,
+    Strings.seeEvidence,
+    Strings.submit,
+    Strings.codeLabel,
+    Strings.wrongAnswer,
+    Strings.solved,
+    Strings.reportFiled,
+    Strings.backToChat,
+    Strings.orderHelp,
+    Strings.dragHandle,
+    Strings.allHintsShown,
+    Strings.lastHintQuestion,
+    Strings.lastHintExplain,
+    Strings.showLastHint,
+    Strings.cancel,
+    Strings.accusationQuestion,
+    Strings.reviewReport,
+    Strings.fileReport,
+    for (final kind in [
+      Strings.kindPhoto,
+      Strings.kindMessage,
+      Strings.kindLog,
+      Strings.kindRecording,
+      Strings.kindDocument,
+      Strings.kindObject,
+    ])
+      kind,
+    // The filed report repeats the player's own choices.
+    for (final a in accusation.fields[0].options)
+      for (final b in accusation.fields[1].options)
+        for (final c in accusation.fields[2].options)
+          [
+            for (final (i, option) in [a, b, c].indexed)
+              '${game.text(accusation.fields[i].promptKey)}\n'
+                  '${game.text(option.labelKey)}',
+            Strings.accusationFinal,
+          ].join('\n\n'),
   };
 }
 
-/// Plays through the screens to an ending: messages, choices and calls by
-/// touch, puzzles through the session. Returns every text that was on screen.
+/// Plays through the screens to an ending, by taps and typing only: every
+/// puzzle wrong once and then right. Returns every text that was on screen.
 Future<Set<String>> playThroughUi(
   WidgetTester tester,
   Game game, {
   bool distrust = false,
+  bool hints = false,
   Set<String>? correct,
 }) async {
   setScreen(tester, 420, height: 9000);
   reduceMotion(tester);
   await game.openCase(tester);
   final shown = <String>{};
+  void see() {
+    expect(tester.takeException(), isNull);
+    shown.addAll(textsOnScreen(tester));
+  }
 
   for (var turn = 0; turn < 600; turn++) {
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    shown.addAll(textsOnScreen(tester));
+    see();
     final state = game.session.state;
 
     if (find.byType(CallScreen).evaluate().isNotEmpty) {
@@ -110,21 +161,9 @@ Future<Set<String>> playThroughUi(
 
     final interaction = interactionOf(state.game!);
     if (interaction case AwaitPuzzle(:final puzzle)) {
-      var action = nextAction(state.game!);
-      if (action is SubmitAccusation && correct != null) {
-        final fields = (puzzle as AccusationPuzzle).fields;
-        action = SubmitAccusation({
-          for (final f in fields)
-            f.id: correct.contains(f.id)
-                ? f.solution
-                : f.options.firstWhere((o) => o.id != f.solution).id,
-        });
-      }
-      final result = game.session.apply(
-        action,
-        step: (state as SessionPlaying).step,
-      );
-      expect(result!.rejection, isNull);
+      await tapAndSettle(tester, find.text(Strings.openPuzzle));
+      if (hints) await takeAllHints(tester, puzzle);
+      await solvePuzzle(tester, game, correct: correct, seen: see);
       continue;
     }
 
@@ -170,6 +209,8 @@ void main() {
         game,
         distrust: distrust,
         correct: correct,
+        // Once with every hint.
+        hints: distrust,
       );
       expect((game.session.state as SessionEnded).endingId, ending);
 
@@ -517,7 +558,7 @@ void main() {
     expect(find.text(Strings.continueCase), findsOneWidget);
   });
 
-  testWidgets('a puzzle waits, and its screen says it is not built', (
+  testWidgets('a puzzle waits, and opens from the list and from the chat', (
     tester,
   ) async {
     setScreen(tester, 360);
@@ -525,11 +566,15 @@ void main() {
     await game.save(playUntil(Playthrough.start(game.bundle.engine), atPuzzle));
     await game.openCase(tester);
     expect(find.text(Strings.puzzleWaiting), findsOneWidget);
-    await game.openThread(tester, game.session.threads.first.id);
-    expect(find.text(Strings.puzzleWaiting), findsOneWidget);
     await tester.tap(find.text(Strings.openPuzzle));
     await tester.pumpAndSettle();
-    expect(find.text(Strings.puzzleNotBuiltTitle), findsOneWidget);
+    expect(puzzleScreenFinder, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await game.openThread(tester, game.session.threads.first.id);
+    await tester.tap(find.text(Strings.openPuzzle));
+    await tester.pumpAndSettle();
+    expect(puzzleScreenFinder, findsOneWidget);
   });
 
   testWidgets('back goes chat, other tab, messages, home', (tester) async {
@@ -546,12 +591,12 @@ void main() {
     expect(chatScreen, findsNothing);
     await tester.tap(find.text(Strings.navEvidence));
     await tester.pumpAndSettle();
-    expect(find.text(Strings.evidenceSoonTitle), findsOneWidget);
+    expect(find.text(Strings.noEvidenceTitle), findsOneWidget);
     await tester.tap(find.text(Strings.navNotebook));
     await tester.pumpAndSettle();
-    expect(find.text(Strings.notebookSoonTitle), findsOneWidget);
+    expect(find.text(Strings.currentGoal), findsOneWidget);
     await back();
-    expect(find.text(Strings.notebookSoonTitle), findsNothing);
+    expect(find.text(Strings.currentGoal), findsNothing);
     expect(caseScreen, findsOneWidget);
     await back();
     expect(caseScreen, findsNothing);

@@ -79,6 +79,10 @@ class GameSession extends ChangeNotifier {
   bool get recoveredFromBackup => _recovered;
   bool _recovered = false;
 
+  /// Unsubmitted puzzle answers, by puzzle id, so that leaving a puzzle does
+  /// not lose them. In memory only.
+  final Map<String, Object> drafts = {};
+
   // Read marks live in memory only. What was restored counts as read.
   final Map<String, int> _seen = {};
   int _seenThrough = -1;
@@ -123,6 +127,7 @@ class GameSession extends ChangeNotifier {
     final result = await saves.load(bundle.scenario);
     if (generation != _generation) return;
     _seen.clear();
+    drafts.clear();
     _recovered = false;
     switch (result) {
       case NoSave():
@@ -179,6 +184,7 @@ class GameSession extends ChangeNotifier {
       return false;
     }
     _seen.clear();
+    drafts.clear();
     _seenThrough = -1;
     _recovered = false;
     _showGame(Playthrough.start(bundle.engine));

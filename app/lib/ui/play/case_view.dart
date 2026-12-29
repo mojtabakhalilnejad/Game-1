@@ -6,31 +6,18 @@ import 'dart:async';
 import 'package:detective_engine/detective_engine.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../components/app_bars.dart';
 import '../components/notices.dart';
-import '../components/states.dart';
 import '../session/game_session.dart';
 import '../session/projection.dart';
 import '../strings.dart';
 import 'call_screen.dart';
 import 'case_screen.dart';
 
-/// The screen of the puzzle the player is on. It plays through [GameSession].
+/// The screen of the puzzle the player is on. It plays through the session.
 typedef PuzzleScreenBuilder = Widget Function(
   BuildContext context,
-  GameSession session,
+  CaseView view,
 );
-
-/// The honest stand-in until puzzle screens exist.
-Widget puzzleNotBuilt(BuildContext context, GameSession session) =>
-    const Scaffold(
-      appBar: GameAppBar(title: Strings.puzzleTitle),
-      body: EmptyState(
-        icon: Icons.construction,
-        title: Strings.puzzleNotBuiltTitle,
-        message: Strings.puzzleNotBuiltMessage,
-      ),
-    );
 
 class CaseView {
   CaseView(this.session, this.puzzleBuilder);
@@ -85,7 +72,7 @@ void _push(BuildContext context, WidgetBuilder builder) {
 }
 
 void openPuzzle(BuildContext context, CaseView view) =>
-    _push(context, (context) => view.puzzleBuilder(context, view.session));
+    _push(context, (context) => view.puzzleBuilder(context, view));
 
 /// Opens the call that is waiting, if one is.
 void openPendingCall(BuildContext context, CaseView view) {

@@ -13,6 +13,8 @@ import '../strings.dart';
 import '../theme/theme.dart';
 import 'case_view.dart';
 import 'chat_screen.dart';
+import 'evidence.dart';
+import 'notebook.dart';
 import 'session_notices.dart';
 import 'waiting_cards.dart';
 import 'watches_case.dart';
@@ -83,16 +85,8 @@ class _CaseScreenState extends State<CaseScreen> with WatchesCase {
         appBar: GameAppBar(title: title),
         body: switch (_tab) {
           0 => _ThreadList(view: view),
-          1 => const EmptyState(
-            icon: Icons.folder_outlined,
-            title: Strings.evidenceSoonTitle,
-            message: Strings.soonMessage,
-          ),
-          _ => const EmptyState(
-            icon: Icons.menu_book_outlined,
-            title: Strings.notebookSoonTitle,
-            message: Strings.soonMessage,
-          ),
+          1 => EvidenceList(view: view),
+          _ => Notebook(view: view),
         },
         bottomNavigationBar: GameBottomNav(
           selected: _tab,
