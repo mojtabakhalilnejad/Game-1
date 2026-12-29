@@ -399,20 +399,18 @@ class _Loader {
 
   Asset _asset(_Obj o) {
     final path = o.string('path');
-    if (path.isEmpty ||
-        path.startsWith('/') ||
-        path.contains('\\') ||
+    if (path.contains('\\') ||
         path.contains('\u0000') ||
         // Half a surrogate pair cannot be part of a file name.
         path.runes.any((c) => c >= 0xD800 && c <= 0xDFFF) ||
         RegExp(r'^[A-Za-z]:').hasMatch(path) ||
-        path.split('/').contains('..') ||
-        // Only '.' segments name the package directory itself.
-        path.split('/').every((part) => part.isEmpty || part == '.')) {
+        // The app finds a file only under the path exactly as written. An
+        // empty part also means an empty or absolute path.
+        path.split('/').any(const {'', '.', '..'}.contains)) {
       _fail(
         ScenarioError.invalidValue,
         o.at('path'),
-        "'$path' is empty, absolute or leaves the package",
+        "'$path' is not a plain relative path in the package",
       );
     }
     return Asset(

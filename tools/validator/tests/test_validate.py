@@ -7,6 +7,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -188,6 +189,48 @@ class ValidatorTest(unittest.TestCase):
             with self.subTest(path):
                 self.case["assets"][0]["path"] = path
                 self.assertCode("ASSET_PATH")
+
+    def test_asset_path_not_in_plain_form(self):
+        # The file exists, but the app looks a path up exactly as written.
+        for path in ("./assets/pic.png", "assets/./pic.png", "assets//pic.png",
+                     "assets/pic.png/"):
+            with self.subTest(path):
+                self.case["assets"][0]["path"] = path
+                self.assertCode("ASSET_PATH")
+
+    def test_asset_with_a_resolution_variant(self):
+        # Flutter bundles these unasked and shows one instead on dense screens.
+        for folder in ("2x", "3.0x"):
+            with self.subTest(folder):
+                (self.root / "assets" / folder).mkdir()
+                variant = self.root / "assets" / folder / "pic.png"
+                variant.write_bytes(b"never checked")
+                self.assertCode("ASSET_PATH")
+                variant.unlink()
+        (self.root / "assets/2x/other.png").write_bytes(b"x")
+        self.assertEqual(self.codes(), [])
+
+    def test_asset_spelling_on_a_disk_that_ignores_case(self):
+        self.case["assets"][0]["path"] = "assets/PIC.png"
+        with mock.patch.object(Path, "is_file", return_value=True):
+            self.assertCode("ASSET_MISSING")
+
+    def test_locale_spelling_on_a_disk_that_ignores_case(self):
+        report = validate.Report()
+        (self.root / "locales").mkdir(exist_ok=True)
+        (self.root / "locales/FA.json").write_text("{}", encoding="utf-8")
+        with mock.patch.object(Path, "read_text", return_value="{}"):
+            (self.root / "locales/fa.json").unlink(missing_ok=True)
+            with self.assertRaises(validate.IOProblem):
+                validate.load_json(self.root / "locales/fa.json", "fa", report)
+
+    def test_asset_symlink_leaving_the_package(self):
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / "pic.png"
+            target.write_bytes(picture("PNG"))
+            (self.root / "assets/link.png").symlink_to(target)
+            self.case["assets"][0]["path"] = "assets/link.png"
+            self.assertCode("ASSET_PATH")
 
     def test_asset_status(self):
         self.case["assets"][0]["path"] = "assets/none.png"

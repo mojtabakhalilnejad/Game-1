@@ -28,6 +28,40 @@ class SharedPackagesTest(unittest.TestCase):
                 self.assertEqual(parity.verdict(package, Path(tmp)), case["validator"])
 
 
+class SharedTextTest(unittest.TestCase):
+    """The same bytes as the app's text_parity_test.dart."""
+
+    def files(self, shared, case):
+        found = {"case": (FIXTURES / shared["base"]).read_bytes(),
+                 "locale": shared["locale"].encode("utf-8")}
+        data = found[case.get("file", "locale")]
+        if "at" in case:
+            at = case["at"].encode("utf-8")
+            self.assertIn(at, data)
+            data = data.replace(at, bytes.fromhex(case["put"]), 1)
+        if "utf16" in case:
+            mark = b"\xff\xfe" if case["utf16"] == "le" else b"\xfe\xff"
+            data = mark + data.decode("utf-8").encode("utf-16-" + case["utf16"])
+        found[case.get("file", "locale")] = bytes.fromhex(case.get("prefix", "")) + data
+        return found
+
+    def test_verdicts(self):
+        shared = read("text_packages.json")
+        for case in shared["cases"]:
+            with self.subTest(case["name"]), tempfile.TemporaryDirectory() as tmp:
+                root, files = Path(tmp), self.files(shared, case)
+                (root / "locales").mkdir()
+                (root / "case.json").write_bytes(files["case"])
+                (root / "locales/fa.json").write_bytes(files["locale"])
+                try:
+                    report, _ = test_validate.validate.validate(root)
+                    codes = {f["code"] for f in report.findings if f["severity"] == "error"}
+                except test_validate.validate.IOProblem:
+                    codes = {"unreadable"}
+                expected = set() if case["validator"] == "ok" else {case["validator"]}
+                self.assertEqual(codes, expected)
+
+
 class AutomaticChainTest(test_validate.ValidatorTest):
     """One action passes through at most 1000 nodes in the engine."""
 
@@ -80,7 +114,7 @@ class ExportTest(unittest.TestCase):
 def load_tests(loader, tests, pattern):
     """AutomaticChainTest borrows the helpers of ValidatorTest, not its tests."""
     suite = unittest.TestSuite()
-    for case in (SharedPackagesTest, ExportTest):
+    for case in (SharedPackagesTest, SharedTextTest, ExportTest):
         suite.addTests(loader.loadTestsFromTestCase(case))
     for name in vars(AutomaticChainTest):
         if name.startswith("test_"):

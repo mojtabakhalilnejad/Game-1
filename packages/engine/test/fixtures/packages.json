@@ -1,6 +1,6 @@
 {
   "base": "scenarios/basic.json",
-  "analysis_only": ["ACCUSATION_REENTRY", "ASSET_MISSING", "ASSET_PLANNED", "AUTOMATIC_CHAIN_TOO_LONG", "CASE_NEVER_SELECTED", "CODE_DUPLICATE", "CONDITION_NEVER_TRUE", "DEAD_END", "ENDING_NEVER_REACHED", "EXPLORATION_INCOMPLETE", "FLAG_OUT_OF_RANGE", "HINT_STATES_ANSWER", "LOCALE_FORMAT", "NODE_NEVER_REACHED", "NODE_NO_ENDING", "NODE_UNREACHABLE", "OUTCOME_SHADOWED", "PUZZLE_EVIDENCE_MISSING", "SOFTLOCK", "TEXT_EMPTY", "TEXT_MISSING", "THREAD_LOCKED"],
+  "analysis_only": ["ACCUSATION_REENTRY", "ASSET_MISSING", "ASSET_PLANNED", "AUTOMATIC_CHAIN_TOO_LONG", "CASE_NEVER_SELECTED", "CODE_DUPLICATE", "CONDITION_NEVER_TRUE", "DEAD_END", "ENDING_NEVER_REACHED", "EXPLORATION_INCOMPLETE", "FLAG_OUT_OF_RANGE", "HINT_STATES_ANSWER", "LOCALE_FORMAT", "NODE_NEVER_REACHED", "NODE_NO_ENDING", "NODE_UNREACHABLE", "OUTCOME_SHADOWED", "PUZZLE_EVIDENCE_MISSING", "SOFTLOCK", "TEXT_CHARACTER", "TEXT_EMPTY", "TEXT_MISSING", "THREAD_LOCKED"],
   "cases": [
     {"name": "unchanged", "ops": [], "engine": "ok", "validator": []},
     {"name": "case id ends with a newline", "ops": [["set", ["case", "id"], "fx_case\n"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
@@ -27,6 +27,28 @@
     {"name": "start thread is locked", "ops": [["set", ["threads", 0, "initially_unlocked"], false]], "engine": "cannotStart", "validator": ["THREAD_LOCKED"]},
     {"name": "two equal code solutions", "ops": [["set", ["puzzles", 0, "solutions"], ["42", "\u06f4\u06f2"]]], "engine": "ok", "validator": ["CODE_DUPLICATE"]},
     {"name": "999 automatic nodes in one action", "ops": [["set", ["flags", 2], {"id": "fx_loop", "initial": 0}], ["set", ["nodes", 11], {"id": "n_loop", "type": "branch", "else": "n_back", "cases": [{"when": {"flag": "fx_loop", "op": "gte", "value": 499}, "next": "n_call"}]}], ["set", ["nodes", 12], {"id": "n_back", "type": "branch", "else": "n_loop", "effects": [{"add_to_flag": "fx_loop", "by": 1}], "cases": [{"when": {"visited": "n_back"}, "next": "n_loop"}]}], ["set", ["nodes", 0, "next"], "n_loop"]], "engine": "ok", "validator": [], "actions": [{"type": "continue"}], "rejection": null},
-    {"name": "1000 automatic nodes in one action", "ops": [["set", ["flags", 2], {"id": "fx_loop", "initial": 0}], ["set", ["nodes", 11], {"id": "n_loop", "type": "branch", "else": "n_back", "cases": [{"when": {"flag": "fx_loop", "op": "gte", "value": 499}, "next": "n_call"}]}], ["set", ["nodes", 12], {"id": "n_back", "type": "branch", "else": "n_loop", "effects": [{"add_to_flag": "fx_loop", "by": 1}], "cases": [{"when": {"visited": "n_back"}, "next": "n_loop"}]}], ["set", ["nodes", 13], {"id": "n_pre", "type": "branch", "else": "n_loop", "cases": [{"when": {"visited": "n_pre"}, "next": "n_loop"}]}], ["set", ["nodes", 0, "next"], "n_pre"]], "engine": "ok", "validator": ["AUTOMATIC_CHAIN_TOO_LONG"], "actions": [{"type": "continue"}], "rejection": "automaticChainTooLong"}
+    {"name": "1000 automatic nodes in one action", "ops": [["set", ["flags", 2], {"id": "fx_loop", "initial": 0}], ["set", ["nodes", 11], {"id": "n_loop", "type": "branch", "else": "n_back", "cases": [{"when": {"flag": "fx_loop", "op": "gte", "value": 499}, "next": "n_call"}]}], ["set", ["nodes", 12], {"id": "n_back", "type": "branch", "else": "n_loop", "effects": [{"add_to_flag": "fx_loop", "by": 1}], "cases": [{"when": {"visited": "n_back"}, "next": "n_loop"}]}], ["set", ["nodes", 13], {"id": "n_pre", "type": "branch", "else": "n_loop", "cases": [{"when": {"visited": "n_pre"}, "next": "n_loop"}]}], ["set", ["nodes", 0, "next"], "n_pre"]], "engine": "ok", "validator": ["AUTOMATIC_CHAIN_TOO_LONG"], "actions": [{"type": "continue"}], "rejection": "automaticChainTooLong"},
+    {"name": "case id with a zero width non-joiner", "ops": [["set", ["case", "id"], "fx\u200c_case"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "case id with a right-to-left mark", "ops": [["set", ["case", "id"], "fx_case\u200f"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "node id with a bidi override", "ops": [["set", ["nodes", 0, "id"], "n_\u202eintro"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "theme id with an accent in decomposed form", "ops": [["set", ["case", "theme"], "cafe\u0301"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "theme id with an accent in composed form", "ops": [["set", ["case", "theme"], "caf\u00e9"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "text key with an Arabic kaf", "ops": [["set", ["case", "title_key"], "t.\u0643"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "text key with a Persian ke", "ops": [["set", ["case", "title_key"], "t.\u06a9"]], "engine": "invalidValue", "validator": ["SCHEMA"]},
+    {"name": "locale name with a zero width non-joiner", "ops": [["set", ["case", "locales"], ["fa", "f\u200ca"]]], "engine": "invalidValue", "validator": ["CANNOT_READ"]},
+    {"name": "asset path starts with ./", "ops": [["set", ["assets", 0, "path"], "./assets/one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has a . segment", "ops": [["set", ["assets", 0, "path"], "assets/./one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has a double slash", "ops": [["set", ["assets", 0, "path"], "assets//one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path ends with a slash", "ops": [["set", ["assets", 0, "path"], "assets/one.png/"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path is absolute", "ops": [["set", ["assets", 0, "path"], "/assets/one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has a drive letter", "ops": [["set", ["assets", 0, "path"], "C:/one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has a backslash", "ops": [["set", ["assets", 0, "path"], "assets\\one.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has a NUL", "ops": [["set", ["assets", 0, "path"], "assets/one\u0000.png"]], "engine": "invalidValue", "validator": ["ASSET_PATH"]},
+    {"name": "asset path has percent-encoded dots", "ops": [["set", ["assets", 0, "path"], "assets/%2e%2e/one.png"]], "engine": "ok", "validator": []},
+    {"name": "asset path ends with a space", "ops": [["set", ["assets", 0, "path"], "assets/one.png "]], "engine": "ok", "validator": []},
+    {"name": "asset path ends with a dot", "ops": [["set", ["assets", 0, "path"], "assets/one.png."]], "engine": "ok", "validator": []},
+    {"name": "asset path has three dots as a segment", "ops": [["set", ["assets", 0, "path"], "assets/.../one.png"]], "engine": "ok", "validator": []},
+    {"name": "asset path is in Persian", "ops": [["set", ["assets", 0, "path"], "assets/\u062a\u0635\u0648\u06cc\u0631.png"]], "engine": "ok", "validator": []},
+    {"name": "asset path differs in case", "ops": [["set", ["assets", 0, "path"], "Assets/One.PNG"]], "engine": "ok", "validator": []}
   ]
 }
