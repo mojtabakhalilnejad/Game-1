@@ -146,6 +146,10 @@ isolate only copies the playthrough to it. Consequences:
   `readFailed` for a file being checked), and nothing is written. If the newest
   save could not be checked, `load` does not fall back to the older backup.
 
+`SaveFiles(worker:)` replaces `Isolate.run`. It exists for tests with a faked
+clock, such as Flutter widget tests, where an isolate never answers; an app
+leaves it alone.
+
 Longest time the calling isolate could not run a 1 ms timer, AOT build on a
 Linux development machine with 4 cores. **Not measured on a phone**, which may
 be several times slower:

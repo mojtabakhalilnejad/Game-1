@@ -14,6 +14,11 @@ import 'package:material_ui/material_ui.dart';
 import 'case_support.dart';
 import 'support.dart';
 
+/// The save jobs on the spot: a widget test's faked clock never gets the answer
+/// of a worker isolate. `session_test.dart` and one test of `play_test.dart`
+/// keep the real worker.
+Future<R> runHere<R>(R Function() job) async => job();
+
 /// Saves in memory: real disk futures do not finish in a widget test.
 class MemoryFileSystem extends SaveFileSystem {
   final Map<String, List<int>> saved = {};
@@ -43,9 +48,13 @@ class MemoryFileSystem extends SaveFileSystem {
 
 /// Case 1 read from disk, played through the whole app.
 class Game {
-  Game({MemoryFileSystem? files, CaseBundle? bundle})
+  /// [saveDirectory] gives the app's own saves instead: the real disk and the
+  /// real worker. Waiting for those takes `tester.runAsync`.
+  Game({MemoryFileSystem? files, CaseBundle? bundle, this.saveDirectory})
     : files = files ?? MemoryFileSystem(),
       bundle = bundle ?? caseBundle();
+
+  final String? saveDirectory;
 
   final MemoryFileSystem files;
   final CaseBundle bundle;
@@ -53,16 +62,21 @@ class Game {
 
   String path(String name) => 'root/${bundle.scenario.info.id}/$name';
 
+  SaveFiles _saves() => switch (saveDirectory) {
+    final directory? => SaveFiles(directory),
+    null => SaveFiles('root', files: files, worker: runHere),
+  };
+
   String text(String? key) => bundle.text(key);
   String get title => text(bundle.scenario.info.titleKey);
 
   /// Writes a save before the app starts.
   Future<void> save(Playthrough game) async {
-    await SaveFiles('root', files: files).save(bundle.scenario, game);
+    await _saves().save(bundle.scenario, game);
   }
 
   Widget app() {
-    final saves = SaveFiles('root', files: files);
+    final saves = _saves();
     return MainApp(
       // A new key: the app starts again, as after being closed.
       key: UniqueKey(),
