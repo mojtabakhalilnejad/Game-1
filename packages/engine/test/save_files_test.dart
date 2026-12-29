@@ -22,6 +22,9 @@ class KillingFileSystem extends SaveFileSystem {
   int changes = 0;
   bool dead = false;
 
+  /// Whether it died in a write, the one change [partial] makes a difference to.
+  bool diedWriting = false;
+
   Future<void> _change(
     Future<void> Function() run, [
     Future<void> Function()? half,
@@ -29,6 +32,7 @@ class KillingFileSystem extends SaveFileSystem {
     if (dead) throw Killed();
     if (changes++ == killAt) {
       dead = true;
+      diedWriting = half != null;
       await half?.call();
       throw Killed();
     }
@@ -118,36 +122,40 @@ void main() {
   }
 
   /// Runs [action] on a copy of [from] once for every point it can be killed,
-  /// and hands each resulting directory to [check].
+  /// and hands each resulting directory to [check]. A write is killed with each
+  /// of [partials]; the other points leave one directory, so are run once.
   Future<int> killEverywhere(
     String from,
     Future<void> Function(SaveFiles store) action,
     Future<void> Function(String root) check,
   ) async {
     var kills = 0;
-    for (final partial in partials) {
-      for (var at = 0; ; at++) {
-        final root = temp.createTempSync('kill').path;
-        for (final MapEntry(key: name, value: bytes) in snapshot(
-          from,
-        ).entries) {
-          File('$root$name')
-            ..createSync(recursive: true)
-            ..writeAsBytesSync(bytes);
-        }
-        final files = KillingFileSystem(at, partial: partial);
-        try {
-          await action(SaveFiles(root, files: files));
-        } on Killed {
-          // The process is gone; only the directory is left.
-        }
-        await check(root);
-        Directory(root).deleteSync(recursive: true);
-        if (!files.dead) break;
-        kills++;
+    var at = 0;
+    var next = 0; // index into partials
+    while (true) {
+      final root = temp.createTempSync('kill').path;
+      for (final MapEntry(key: name, value: bytes) in snapshot(from).entries) {
+        File('$root$name')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(bytes);
+      }
+      final files = KillingFileSystem(at, partial: partials[next]);
+      try {
+        await action(SaveFiles(root, files: files));
+      } on Killed {
+        // The process is gone; only the directory is left.
+      }
+      await check(root);
+      Directory(root).deleteSync(recursive: true);
+      if (!files.dead) return kills;
+      kills++;
+      if (files.diedWriting && next + 1 < partials.length) {
+        next++;
+      } else {
+        next = 0;
+        at++;
       }
     }
-    return kills;
   }
 
   test('nothing saved', () async {
@@ -208,7 +216,8 @@ void main() {
       );
       await expectSaved(SaveFiles(real), s, steps[i]);
     }
-    expect(kills, greaterThan(steps.length * partials.length * 2));
+    // Every save dies at least in each partial write and in the final rename.
+    expect(kills, greaterThan(steps.length * partials.length));
     Directory(real).deleteSync(recursive: true);
   }
 

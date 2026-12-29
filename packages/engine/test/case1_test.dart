@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
+import 'package:detective_engine/src/reachability.dart';
 import 'package:test/test.dart';
 
 import 'case1_support.dart';
@@ -21,6 +22,17 @@ void main() {
   test('every ending in the package can be reached', () {
     expect(engine.scenario.endings, hasLength(3));
     expect(routes.keys.toSet(), engine.scenario.endings.keys.toSet());
+  });
+
+  // What restoring after an update asks; a no here would refuse a good save.
+  test('an ending is found from every step of the longest route', () {
+    for (final step in case1Steps(engine)) {
+      expect(
+        searchEnding(engine, step.state),
+        EndingSearch.reachable,
+        reason: step.state.nodeId,
+      );
+    }
   });
 
   test('the validator reaches the same endings', () {

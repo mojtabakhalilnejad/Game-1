@@ -8,6 +8,9 @@
 /// `save_version` and that checksum rule, so an old engine can tell a newer
 /// save from a broken one.
 ///
+/// A save written by another case or engine version is not replayed, so it is
+/// also searched for a way to an ending before it is accepted.
+///
 /// The CRC32 detects accidents such as a cut or flipped file. It is not a
 /// signature: anyone can edit a save and compute a new one.
 library;
@@ -17,6 +20,7 @@ import 'dart:convert';
 import 'engine.dart';
 import 'integrity.dart';
 import 'playthrough.dart';
+import 'reachability.dart';
 import 'scenario.dart';
 import 'state.dart';
 import 'version.dart';
@@ -34,8 +38,12 @@ typedef SaveMigration = Map<String, Object?> Function(
 /// Append only. Empty while version 1 is the only format there has been.
 const List<SaveMigration> saveMigrations = [];
 
-/// Carries a state over a package change that would otherwise be refused: a
-/// different major version, or a package older than the save.
+/// Carries a state over a package change: to a newer version whose saves would
+/// otherwise be refused or stuck, or back to an older package.
+///
+/// It runs on every save of [fromMajor] older than [toVersion], and on every
+/// save the package cannot load. So it must leave a state that needs no change
+/// as playable as it was.
 class CaseMigration {
   const CaseMigration({
     required this.caseId,
@@ -64,6 +72,9 @@ enum SaveProblem {
   newerSaveFormat,
   formatMigrationFailed,
 
+  /// Written by a newer engine than this one.
+  newerEngine,
+
   /// A save of another case.
   otherCase,
 
@@ -77,6 +88,13 @@ enum SaveProblem {
 
   /// Readable, but not a state play can be in with this package.
   invalidState,
+
+  /// After a version change: no ending can be reached from the state.
+  noEndingReachable,
+
+  /// After a version change: the search for an ending gave up, so it is not
+  /// known whether the case can be finished.
+  endingSearchTooLarge,
 
   /// The journal cannot be read, or does not lead to the saved state.
   invalidHistory,
@@ -156,16 +174,41 @@ class SaveCodec {
     final sameVersions =
         body['case_version'] == scenario.info.version &&
         body['engine_version'] == engineVersion;
-    final state = _checked(_stateJson(body, scenario), scenario);
+    final upgraded = body['case_version'] != scenario.info.version;
+    final state = _checked(
+      _stateJson(body, scenario),
+      scenario,
+      upgraded: upgraded,
+    );
+    final engine = Engine(scenario);
+    final Playthrough playthrough;
     try {
-      return Playthrough.restore(
-        Engine(scenario),
+      playthrough = Playthrough.restore(
+        engine,
         state,
         body['journal'],
         replay: sameVersions,
       );
     } on FormatException catch (error) {
       _refuse(SaveProblem.invalidHistory, error.message);
+    }
+    if (!sameVersions) _requireFinishable(engine, state);
+    return playthrough;
+  }
+
+  /// Fitting the package is not enough: an update can leave a state from which
+  /// every way is blocked.
+  void _requireFinishable(Engine engine, GameState state) {
+    switch (searchEnding(engine, state)) {
+      case EndingSearch.reachable:
+        return;
+      case EndingSearch.unreachable:
+        _refuse(SaveProblem.noEndingReachable, "stuck at '${state.nodeId}'");
+      case EndingSearch.tooLarge:
+        _refuse(
+          SaveProblem.endingSearchTooLarge,
+          'over $maxSearchStates states from ${state.nodeId}',
+        );
     }
   }
 
@@ -217,10 +260,15 @@ class SaveCodec {
     Scenario scenario,
   ) {
     final state = _object(body['state'], SaveProblem.corrupt, 'state');
-    if (body['engine_version'] is! String ||
+    final engine = body['engine_version'];
+    if (engine is! String ||
+        !isVersion(engine) ||
         body['case_id'] != state['case_id'] ||
         body['case_version'] != state['case_version']) {
       _refuse(SaveProblem.corrupt, 'envelope and state disagree');
+    }
+    if (compareVersions(engine, engineVersion) > 0) {
+      _refuse(SaveProblem.newerEngine, 'save $engine, engine $engineVersion');
     }
     if (state['case_id'] != scenario.info.id) {
       _refuse(SaveProblem.otherCase, '${state['case_id']}');
@@ -228,8 +276,10 @@ class SaveCodec {
     return _migrateCase(state, scenario.info);
   }
 
-  /// Applies case migrations until the package accepts the version. Each step
-  /// must end there or at a higher major, so this cannot loop.
+  /// Applies case migrations until the package accepts the version and no
+  /// step is newer than it. A step either raises the major, ends at a version
+  /// the package loads from one it does not, or goes up within those, so this
+  /// cannot loop.
   Map<String, Object?> _migrateCase(Map<String, Object?> state, CaseInfo info) {
     var current = state;
     while (true) {
@@ -237,17 +287,25 @@ class SaveCodec {
       if (version is! String || !isVersion(version)) {
         _refuse(SaveProblem.corrupt, 'case version $version');
       }
-      if (_loads(info.version, version)) return current;
-      final step = caseMigrations
-          .where(
-            (m) =>
-                m.caseId == info.id &&
-                m.fromMajor == _major(version) &&
-                (_loads(info.version, m.toVersion) ||
-                    _major(m.toVersion) > m.fromMajor),
-          )
-          .firstOrNull;
+      final loads = _loads(info.version, version);
+      final steps = caseMigrations.where(
+        (m) =>
+            m.caseId == info.id &&
+            m.fromMajor == _major(version) &&
+            (loads
+                ? _loads(info.version, m.toVersion) &&
+                      compareVersions(m.toVersion, version) > 0
+                : _loads(info.version, m.toVersion) ||
+                      _major(m.toVersion) > m.fromMajor),
+      );
+      // The nearest first, so that no step is skipped.
+      final step = steps.isEmpty
+          ? null
+          : steps.reduce(
+              (a, b) => compareVersions(a.toVersion, b.toVersion) <= 0 ? a : b,
+            );
       if (step == null) {
+        if (loads) return current;
         _refuse(
           _major(version) == _major(info.version)
               ? SaveProblem.packageOlderThanSave
@@ -274,8 +332,11 @@ int _major(String version) => int.parse(version.split('.').first);
 /// Checks [json] against the package and fills in what a newer package added:
 /// new flags at their initial values and new initially unlocked threads. What
 /// [checkState] does not cover is whether the state has a possible history.
-GameState _checked(Map<String, Object?> json, Scenario scenario) {
-  final upgraded = json['case_version'] != scenario.info.version;
+GameState _checked(
+  Map<String, Object?> json,
+  Scenario scenario, {
+  required bool upgraded,
+}) {
   final GameState saved;
   try {
     saved = GameState.fromJson(json);
