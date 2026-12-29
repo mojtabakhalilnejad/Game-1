@@ -66,7 +66,9 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | History limit fix | 61,179 |
 | Engine and validator parity | 167,931 |
 | Theme and components | 191,621 |
-| **Total** | **1,462,592** |
+| App session layer | 128,210 |
+| Chat and call screens | 199,264 |
+| **Total** | **1,790,066** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 

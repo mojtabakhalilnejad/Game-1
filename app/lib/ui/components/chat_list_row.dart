@@ -15,6 +15,7 @@ class ChatListRow extends StatelessWidget {
     this.time,
     this.lastSeen,
     this.unread = 0,
+    this.waiting = false,
   });
 
   final String name;
@@ -27,6 +28,9 @@ class ChatListRow extends StatelessWidget {
   /// Clock time or date for the "last seen" line.
   final String? lastSeen;
   final int unread;
+
+  /// The story goes on here when the player answers or reads on.
+  final bool waiting;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +74,13 @@ class ChatListRow extends StatelessWidget {
                         Text(
                           Strings.lastSeen(lastSeen!),
                           style: TextStyles.caption.merge(muted),
+                        ),
+                      if (waiting)
+                        Text(
+                          Strings.waitingForYou,
+                          style: TextStyles.caption.copyWith(
+                            color: AppColors.turquoise,
+                          ),
                         ),
                       Row(
                         children: [

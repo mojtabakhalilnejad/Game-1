@@ -91,8 +91,11 @@ class GameSession extends ChangeNotifier {
   /// Completes when every save asked for so far is done.
   Future<void> get saved => _saving;
 
-  /// The chat threads of the current playthrough.
-  List<ThreadView> get threads {
+  /// The chat threads of the current playthrough. Worked out once per change.
+  List<ThreadView> get threads => _threads ??= _project();
+  List<ThreadView>? _threads;
+
+  List<ThreadView> _project() {
     final game = _state.game;
     return game == null
         ? const []
@@ -210,6 +213,7 @@ class GameSession extends ChangeNotifier {
   }
 
   void _notify() {
+    _threads = null;
     if (!_disposed) notifyListeners();
   }
 
