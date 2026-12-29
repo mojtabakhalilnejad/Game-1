@@ -123,6 +123,11 @@ times and runs the benchmark (`tool/emulator_smoke.py`). The `emulator-api...`
 artifact holds the log, screenshots and report. It proves compatibility only,
 not performance.
 
+To run `tool/emulator_smoke.py` or `tool/emulator_play.py` yourself, name the
+emulator: `--serial emulator-5554` (see `adb devices`) or `ANDROID_SERIAL`. They
+change settings, install and, for the playthrough, uninstall the app with its
+saved game, so they stop on anything that is not a verified emulator.
+
 CI stamps each build with its commit: `--dart-define=GIT_SHA=<full SHA>`. A
 build without it can never report PASS.
 
@@ -157,7 +162,8 @@ one must be borrowed before any store release. The exact rules are in ADR 0001.
 3. Most phones need the file with `armeabi-v7a` in its name. Newer 64-bit
    phones use `arm64-v8a`. If one refuses to install, try the other.
 4. Open the file on the phone and allow installing from this source if asked.
-   If an older copy refuses to update, uninstall it first.
+   If an older copy refuses to update, do not uninstall it: that deletes the
+   saved game. See `docs/testing/phone-test.md`.
 
 **Before measuring:** charge above 50%, turn off battery saver, close other
 apps and wait a minute.
