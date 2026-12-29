@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:game_app/benchmark_stats.dart';
 import 'package:game_app/platform_info.dart';
 
 Future<void> loadVazirmatn() async {
@@ -21,10 +22,50 @@ void setScreen(WidgetTester tester, double width, {double textScale = 1}) {
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 }
 
-class FakePlatform implements PlatformInfo {
-  const FakePlatform({this.coldStart = 1234});
+const testSha = '0123456789abcdef0123456789abcdef01234567';
 
-  final int? coldStart;
+/// An eligible phone.
+const testDevice = DeviceInfo(
+  model: 'Test Phone',
+  androidVersion: '8.1.0 (API 27)',
+  sdkInt: 27,
+  osBuild: 'TEST.1',
+  abi: 'armeabi-v7a',
+  isEmulator: false,
+  totalMemoryBytes: 2000000000,
+);
+
+/// [testDevice] with some values changed; passing null means unknown.
+DeviceInfo device({
+  int? sdkInt = 27,
+  String? abi = 'armeabi-v7a',
+  bool? isEmulator = false,
+  int? totalMemoryBytes = 2000000000,
+}) => DeviceInfo(
+  sdkInt: sdkInt,
+  abi: abi,
+  isEmulator: isEmulator,
+  totalMemoryBytes: totalMemoryBytes,
+);
+
+class FakePlatform implements PlatformInfo {
+  const FakePlatform({
+    this.coldStartInfo = const ColdStartInfo(
+      status: ColdStartStatus.measured,
+      ms: 1234,
+      recent: [ColdStartAttempt(1500), ColdStartAttempt(1234)],
+    ),
+    this.refreshRates = const [60, 60],
+  });
+
+  final ColdStartInfo? coldStartInfo;
+  final List<double> refreshRates;
+
+  @override
+  Future<void> startRefreshRateWatch() async {}
+
+  @override
+  Future<List<double>> stopRefreshRateWatch() async => refreshRates;
 
   @override
   Future<String?> storeName() async => 'mock';
@@ -33,17 +74,11 @@ class FakePlatform implements PlatformInfo {
   Future<bool?> isSdkLinked() async => false;
 
   @override
-  Future<int?> coldStartMs() async => coldStart;
+  Future<ColdStartInfo?> coldStart(String commit) async => coldStartInfo;
 
   @override
   Future<int?> totalPssKb() async => 100000;
 
   @override
-  Future<DeviceInfo> deviceInfo() async => const DeviceInfo(
-    model: 'Test Phone',
-    androidVersion: '8.1.0 (API 27)',
-    osBuild: 'TEST.1',
-    totalMemoryBytes: 2000000000,
-    refreshRate: 60,
-  );
+  Future<DeviceInfo> deviceInfo() async => testDevice;
 }

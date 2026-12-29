@@ -33,14 +33,35 @@ The game is a text, list, image and audio interface, not a simulation. The decid
 - Both SDKs come from their own Maven servers, each limited to its own package group.
 
 ## Proof required in the first Phase 1 task
+**Status: check 2 is OPEN.** The owner has no Android 7 or 8 phone with 2 GB now. Check 2 must be closed on a borrowed suitable phone before any store release. Meanwhile:
+
+- a smoke test on the owner's current phone (steps in `app/README.md`). Its result will normally be NOT ELIGIBLE, which is expected;
+- a free emulator compatibility test in CI (API 24 and 27, x86_64, 2048 MB): install, five cold starts, one benchmark run, logs and screenshots. It fails on crashes and missing reports, never on speed.
+
+Neither proves performance.
+
 Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release build, model and OS build named in the report. Stop and reopen this decision if any of these fails:
 1. Release APK without media is 20 MB or less per ABI.
-2. Performance on that phone, with a chat of 500 mixed Persian and Latin messages:
+2. Performance on that phone, with a chat of 500 mixed Persian and Latin messages (exact rules below):
    - Automatic scrolling for 30 seconds, frame time as max(build, raster) from Flutter's frame timings: at most 5% of frames over 16.7 ms, at most 1% over 33 ms, none over 100 ms.
-   - Cold start to a usable home screen: median of 5 runs at most 3 seconds.
+   - Cadence in the same run: at most 5% of refreshes lost, at most 1% of gaps losing two or more, no gap over 100 ms.
+   - Cold start to a usable home screen: median of the last 5 recorded starts at most 3 seconds.
    - Memory (total PSS) after the scroll: at most 250 MB.
 3. Both store packages compile on the pinned version, each in its own flavor, with no real purchase.
 4. Vazirmatn renders half-spaces, Persian digits, times and mixed-direction text correctly in golden tests.
+
+### Exact rules for check 2
+Constants are in `Limits` (`app/lib/benchmark_stats.dart`). The app applies them and prints one result with reasons. The first that applies wins: INVALID, NOT ELIGIBLE, FAIL, N/A, PASS.
+
+- **Gaps:** differences between the vsync start times of consecutive frames. A gap loses max(0, round(gap x refresh rate) - 1) refreshes. The time from the window start to the first frame (which loses round(gap x rate)) and from the last frame to the window end also count. Total span, vsync start to raster finish, is information only.
+- **Rounding and jitter:** a gap is rounded to the nearest whole number of refreshes, a half rounding up. A gap that differs from a whole number of refreshes by less than half a refresh (8.33 ms at 60 Hz, 5.56 ms at 90 Hz) counts as that number, so such jitter is tolerated; a gap of 1.5 refreshes or more loses one. There is no other tolerance.
+- **Lost share:** lost refreshes over expected refreshes, which are round(measured window x rate), not the number of frames.
+- **Refresh rate:** Android's `Display.getRefreshRate`, noted at the start, on every display change and at the end; the start value is used for the cadence. Flutter's `View.of(context).display.refreshRate` is not used: in the pinned engine it is resent only at start and on a configuration change, so it can miss a switch.
+- **INVALID:** the app left the resumed state (the run stops and no report is made); the refresh rate changed by more than 0.5 Hz during the run, an unknown (-1), repeated or non-increasing frame number or vsync time; recorded frames span under 95% of 30 s; or timings are missing for more than 5% of the frames the engine began. Frame numbers need not be consecutive: the engine also numbers vsyncs that begin no frame. A frame the app never began is therefore a lost refresh (FAIL), while a begun frame with no timing is missing data.
+- **NOT ELIGIBLE:** not a release build, an emulator (heuristic), not an arm device, not API 24 to 27, more than 2 GiB of usable memory, or no full commit SHA. Unknown counts as not eligible.
+- **Memory ceiling:** Android reports usable memory (`MemoryInfo.totalMem`), which is below the advertised RAM. A 2 GB phone is therefore under 2 GiB, while a 3 GB phone would have to keep about 850 MB (over a quarter) from Android to get under it, far more than we expect of any phone (judgment). The report labels the figure "usable" and asks the tester for the exact model and advertised RAM as a cross-check.
+- **N/A:** unknown refresh rate, no frames, no memory figure, or cold start not decided.
+- **Cold start:** launcher starts of a new process, stored on the phone per commit. A start whose activity follows the application by more than 1 s is stored as uncertain. PASS or FAIL only when the last 5 are all certain; otherwise N/A.
 
 ## Rejected
 - **Godot:** good engine, wrong strengths. We would rebuild a phone UI and both billing plugins.

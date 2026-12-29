@@ -61,6 +61,39 @@ void main() {
     );
   });
 
+  testWidgets('hyphenated numbers in bubbles', (tester) async {
+    setScreen(tester, 360);
+    const texts = [
+      'تاریخ ۲ 2026-12-29',
+      'تاریخ ۱۴۰۵-۱۰-۰۸ است.',
+      'شماره 0912-345-6789 را بگیر.',
+      'دمای -5 درجه، 5 - 3 و پیش-نویس',
+      'Android 2026-12-29 آماده است.',
+      'نشانی https://example.com/2026-12-29 را ببین.',
+    ];
+    await tester.pumpWidget(
+      app(
+        ListView(
+          children: [
+            for (final (i, text) in texts.indexed)
+              MessageBubble(
+                message: SampleMessage(
+                  number: i,
+                  text: text,
+                  time: '۱۰:۰۰',
+                  outgoing: false,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    await expectLater(
+      find.byType(Scaffold),
+      matchesGoldenFile('goldens/bidi_bubbles.png'),
+    );
+  });
+
   testWidgets('chat bubbles', (tester) async {
     setScreen(tester, 360);
     final messages = generateMessages(10);

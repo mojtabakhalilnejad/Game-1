@@ -11,8 +11,11 @@ import 'package:material_ui/material_ui.dart';
 
 import 'support.dart';
 
-Future<void> openChat(WidgetTester tester) async {
-  await tester.pumpWidget(const MainApp(platform: FakePlatform()));
+Future<void> openChat(
+  WidgetTester tester, {
+  PlatformInfo platform = const FakePlatform(),
+}) async {
+  await tester.pumpWidget(MainApp(platform: platform));
   await tester.pumpAndSettle();
   await tester.tap(find.text(Strings.openChat));
   await tester.pumpAndSettle();
@@ -43,6 +46,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('mock'), findsOneWidget);
     expect(find.textContaining('1234 ms'), findsOneWidget);
+    expect(find.textContaining('۲ از ۵'), findsOneWidget);
     expect(
       Directionality.of(tester.element(find.text('mock'))),
       TextDirection.rtl,
@@ -51,10 +55,77 @@ void main() {
 
   testWidgets('a missing cold start is labelled unavailable', (tester) async {
     await tester.pumpWidget(
-      const MainApp(platform: FakePlatform(coldStart: null)),
+      const MainApp(platform: FakePlatform(coldStartInfo: null)),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining(Strings.unavailable), findsOneWidget);
+    expect(
+      find.text('${Strings.coldStart}: ${Strings.unavailable}'),
+      findsOneWidget,
+    );
+  });
+
+  for (final (status, ms, shown) in [
+    (ColdStartStatus.uncertain, 9000, '9000 ms ${Strings.uncertain}'),
+    (ColdStartStatus.notCold, null, Strings.notColdStart),
+  ]) {
+    testWidgets('home labels a ${status.name} start', (tester) async {
+      await tester.pumpWidget(
+        MainApp(
+          platform: FakePlatform(
+            coldStartInfo: ColdStartInfo(status: status, ms: ms),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining(shown), findsOneWidget);
+    });
+  }
+
+  testWidgets('leaving the app stops the run until it is repeated', (
+    tester,
+  ) async {
+    await openChat(tester);
+    final button = find.byKey(const Key('benchmark-button'));
+    await tester.tap(button);
+    await tester.pump(const Duration(seconds: 1));
+    final binding = tester.binding;
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(find.text(Strings.benchmarkInterrupted), findsOneWidget);
+    expect(tester.widget<FilledButton>(button).onPressed, isNotNull);
+    await tester.pump(benchmarkDuration + timingsFlushDelay);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReportScreen), findsNothing);
+
+    await tester.tap(button);
+    await tester.pump();
+    expect(find.text(Strings.benchmarkInterrupted), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('leaving while the report is prepared also stops the run', (
+    tester,
+  ) async {
+    await openChat(tester);
+    await tester.tap(find.byKey(const Key('benchmark-button')));
+    await tester.pump();
+    await tester.pump(benchmarkDuration);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(timingsFlushDelay);
+    await tester.pumpAndSettle();
+    expect(find.byType(ReportScreen), findsNothing);
+    expect(find.text(Strings.benchmarkInterrupted), findsOneWidget);
   });
 
   testWidgets('the list is lazy and scrolls to the oldest message', (
@@ -113,6 +184,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(clipboard, contains('Device: Test Phone'));
     expect(clipboard, contains('Total PSS after scroll: 102.4 MB'));
+    // A widget test is no phone: no frame timings arrive, and it is not a release build.
+    expect(clipboard, contains('Result of this run: INVALID'));
+    expect(clipboard, contains('timings missing for 1 of 1 frames'));
+  });
+
+  testWidgets('a refresh rate change during the run is reported', (
+    tester,
+  ) async {
+    await openChat(
+      tester,
+      platform: const FakePlatform(refreshRates: [90, 60]),
+    );
+    await tester.tap(find.byKey(const Key('benchmark-button')));
+    await tester.pump();
+    await tester.pump(benchmarkDuration);
+    await tester.pump(timingsFlushDelay);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('display refresh rate changed during the run'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('leaving during the benchmark is clean', (tester) async {
@@ -125,11 +217,55 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('channel decodes refresh rates, unreadable ones as unknown', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    var reply = <double>[60, 90];
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      ChannelPlatformInfo.channel,
+      (call) async => reply,
+    );
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        ChannelPlatformInfo.channel,
+        null,
+      ),
+    );
+    const platform = ChannelPlatformInfo();
+    expect(await platform.stopRefreshRateWatch(), [60, 90]);
+    reply = [60, 0];
+    expect(await platform.stopRefreshRateWatch(), isEmpty);
+  });
+
   test('channel without an Android side answers null', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     const platform = ChannelPlatformInfo();
     expect(await platform.storeName(), isNull);
     expect((await platform.deviceInfo()).model, isNull);
+    expect(await platform.coldStart(testSha), isNull);
+    expect(await platform.stopRefreshRateWatch(), isEmpty);
+  });
+
+  test('channel decodes the cold start reply', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      ChannelPlatformInfo.channel,
+      (call) async => {
+        'status': 'uncertain',
+        'ms': 4000,
+        'recent': [
+          {'ms': 4000, 'certain': false},
+        ],
+      },
+    );
+    addTearDown(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        ChannelPlatformInfo.channel,
+        null,
+      ),
+    );
+    final info = await const ChannelPlatformInfo().coldStart(testSha);
+    expect(info!.status, ColdStartStatus.uncertain);
+    expect(info.recent.single.certain, isFalse);
   });
 
   for (final width in [320.0, 480.0]) {

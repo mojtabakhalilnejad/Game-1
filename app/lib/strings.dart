@@ -6,6 +6,12 @@ abstract final class Strings {
   static const sdkNotLinked = 'بدون کتابخانهٔ پرداخت';
   static const coldStart = 'زمان راه‌اندازی سرد';
   static const unavailable = 'در دسترس نیست';
+  static const notColdStart = 'این بار راه‌اندازی سرد نبود';
+  static const uncertain = '(نامطمئن)';
+  static const coldStartsRecorded = 'راه‌اندازی‌های ثبت‌شده';
+  static const commit = 'نسخهٔ کد';
+  static const benchmarkInterrupted =
+      'آزمون نامعتبر شد، چون برنامه از جلوی صفحه کنار رفت. دوباره اجرا کنید.';
   static const openChat = 'باز کردن گفت‌وگو';
   static const chatTitle = 'گفت‌وگوی آزمایشی';
   static const startBenchmark = 'شروع آزمون سرعت';

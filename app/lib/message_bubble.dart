@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'display_text.dart';
 import 'sample_messages.dart';
 import 'theme.dart';
 
@@ -34,7 +35,7 @@ class MessageBubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  message.text,
+                  isolateDigitRuns(message.text),
                   textDirection: startsLeftToRight(message.text)
                       ? TextDirection.ltr
                       : TextDirection.rtl,
