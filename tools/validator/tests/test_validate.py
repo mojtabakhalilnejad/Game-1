@@ -61,6 +61,9 @@ def fixture():
     }
 
 
+VECTORS = (Path(__file__).resolve().parents[3]
+           / "packages/engine/test/fixtures/code_normalisation.json")
+
 TEXTS = {k: "متن" for k in ("t.x", "h.a", "h.b", "h.c")}
 
 
@@ -226,6 +229,62 @@ class ValidatorTest(unittest.TestCase):
         self.assertCode("CODE_DUPLICATE")
         self.assertCode("CODE_EMPTY")
 
+    def test_shared_normalisation_vectors(self):
+        vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
+        self.assertEqual(vectors["max_code_points"], validate.MAX_CODE_LENGTH)
+        for v in vectors["normalize"]:
+            with self.subTest(v):
+                self.assertEqual(validate.normalize_code(v["input"], v["digits"]), v["expected"])
+        for v in vectors["match"]:
+            with self.subTest(v):
+                norm = lambda s: validate.normalize_code(s, v["digits"])
+                self.assertEqual(norm(v["input"]) in map(norm, v["solutions"]), v["accepted"])
+
+    def test_solutions_identical_or_empty_after_normalisation(self):
+        for pair in (["\u0643\u064a", "\u06a9\u06cc"], ["ab", " A\u200cB "]):
+            with self.subTest(pair):
+                self.puzzle()["solutions"] = pair
+                self.assertCode("CODE_DUPLICATE")
+        self.puzzle()["solutions"] = ["\u200c\u0640\u200f"]
+        self.assertCode("CODE_EMPTY")
+
+    def test_solution_length(self):
+        self.puzzle()["solutions"] = ["1" * 256]
+        self.assertEqual(self.codes(), [])
+        self.puzzle()["solutions"] = ["1" * 257]
+        self.assertCode("CODE_TOO_LONG")
+
+    def test_hint_states_answer(self):
+        def found(solution, text):
+            self.puzzle()["solutions"] = [solution]
+            self.texts["h.b"] = text
+            report, _ = self.run_it()
+            return [f["severity"] for f in report.findings if f["code"] == "HINT_STATES_ANSWER"]
+
+        self.assertEqual(found("1297", "it is \u06f1\u06f2\u06f9\u06f7."), ["error"])
+        self.assertEqual(found("open sesame", "say Open  Sesame!"), ["error"])
+        self.assertEqual(found("12", "number 12"), ["warning"])
+        self.assertEqual(found("1297", "number 412970"), ["warning"])
+        self.assertEqual(found("12", "number 4120"), [])
+        self.assertEqual(found("1297", "four digits"), [])
+
+    def test_hint_leak_is_only_checked_for_hints(self):
+        self.texts["t.x"] = "12"
+        self.assertEqual(self.codes(), [])
+
+    def test_contradiction_opens_before_its_evidence(self):
+        for ident in ("photo", "slip"):
+            self.case["evidence"].append(
+                {"id": ident, "kind": "photo", "title_key": "t.x", "body_key": "t.x"})
+        self.case["puzzles"][0] = {
+            "id": "safe", "type": "contradiction", "prompt_key": "t.x",
+            "hints": ["h.a", "h.b", "h.c"], "statement_key": "t.x", "character": "boss",
+            "candidates": ["note", "photo", "slip"], "solution": "photo"}
+        self.assertCode("PUZZLE_EVIDENCE_MISSING")
+        # Only the solution has to be in hand, not the other candidates.
+        self.node("intro")["effects"] = [{"add_evidence": "photo"}]
+        self.assertEqual(self.codes(), [])
+
     def test_outcomes(self):
         self.puzzle(1)["outcomes"] = [
             {"requires_correct": ["who"], "next": "win"},
@@ -338,6 +397,74 @@ class ValidatorTest(unittest.TestCase):
             self.assertEqual(validate.main([str(self.root), "--engine", "9.0.0"]), 1)
             self.assertEqual(validate.main([str(self.root / "missing")]), 2)
 
+
+    def test_contradiction_needs_its_solution_collected(self):
+        self.case["evidence"].append(dict(self.case["evidence"][0], id="late"))
+        self.case["puzzles"][0] = {
+            "id": "safe", "type": "contradiction", "prompt_key": "t.x",
+            "hints": ["h.a", "h.b", "h.c"], "statement_key": "t.x", "character": "boss",
+            "candidates": ["note", "late", "other"], "solution": "late"}
+        self.case["evidence"].append(dict(self.case["evidence"][0], id="other"))
+        self.assertIn("PUZZLE_EVIDENCE_MISSING", self.found())
+
+    def found(self):
+        return {code for code, _ in self.codes()}
+
+    def nest(self, count):
+        """Wraps the branch condition; its leaf is then at level 6 + count."""
+        case = self.node("check")["cases"][0]
+        for _ in range(count):
+            case["when"] = {"not": case["when"]}
+
+    def test_depth_limit(self):
+        self.nest(validate.MAX_JSON_DEPTH - 6)
+        self.assertNotIn("JSON_TOO_DEEP", self.found())  # and no recursion error
+
+    def test_past_depth_limit(self):
+        self.nest(validate.MAX_JSON_DEPTH - 5)
+        self.assertEqual({"JSON_TOO_DEEP"}, self.found())
+
+    def test_unsafe_number_stops_early(self):
+        for value in (validate.MAX_SAFE_INTEGER + 1, 1.0):
+            self.case["case"]["estimated_minutes"] = value
+            self.assertEqual({"NUMBER_NOT_SAFE_INTEGER"}, self.found())
+
+    def test_flag_overflow_on_an_unobserved_flag(self):
+        self.case["flags"].append({"id": "big", "initial": validate.MAX_SAFE_INTEGER})
+        self.node("intro")["effects"] = [{"add_to_flag": "big", "by": 1}]
+        self.assertIn("FLAG_OUT_OF_RANGE", self.found())
+
+    def test_flag_overflow_on_a_compared_flag(self):
+        self.case["flags"][0]["initial"] = validate.MAX_SAFE_INTEGER
+        self.assertIn("FLAG_OUT_OF_RANGE", self.found())
+
+    def test_large_flag_within_range(self):
+        self.case["flags"].append({"id": "big", "initial": validate.MAX_SAFE_INTEGER - 1})
+        self.node("intro")["effects"] = [{"add_to_flag": "big", "by": 1}]
+        self.assertNotIn("FLAG_OUT_OF_RANGE", self.found())
+
+
+class StrictJsonVectorTest(unittest.TestCase):
+    """The same vectors as the engine's strict_json_test.dart."""
+
+    def verdict(self, text):
+        report = validate.Report()
+        try:
+            validate.parse_strict(text, "v", report)
+        except ValueError:
+            return "invalid"
+        names = {"DUPLICATE_KEY": "duplicate_key", "NUMBER_NOT_SAFE_INTEGER": "number",
+                 "JSON_TOO_DEEP": "too_deep"}
+        found = {names[f["code"]] for f in report.findings}
+        return found.pop() if found else "ok"
+
+    def test_vectors(self):
+        path = Path(__file__).resolve().parents[3] / "packages/engine/test/fixtures/strict_json.json"
+        vectors = json.loads(path.read_text(encoding="utf-8"))
+        self.assertGreater(len(vectors), 20)
+        for vector in vectors:
+            with self.subTest(vector["name"]):
+                self.assertEqual(vector["verdict"], self.verdict(vector["text"]))
 
 if __name__ == "__main__":
     unittest.main()

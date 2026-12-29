@@ -1,0 +1,86 @@
+{
+  "schema_version": "0.1.0",
+  "case": {
+    "id": "fx_case",
+    "version": "1.0.0",
+    "engine": {"min": "0.1.0", "max_exclusive": "0.2.0"},
+    "title_key": "t.title",
+    "summary_key": "t.summary",
+    "theme": "fx_theme",
+    "estimated_minutes": 1,
+    "default_locale": "fa",
+    "locales": ["fa"],
+    "access": {"type": "free"},
+    "start_chapter": "ch_one",
+    "start_node": "n_intro"
+  },
+  "characters": [
+    {"id": "fx_player", "name_key": "t.p", "role_key": "t.r", "is_player": true},
+    {"id": "fx_other", "name_key": "t.o", "role_key": "t.r"}
+  ],
+  "assets": [],
+  "flags": [{"id": "fx_count", "initial": 0}, {"id": "fx_on", "initial": false}],
+  "evidence": [
+    {"id": "ev_one", "kind": "document", "title_key": "t.e", "body_key": "t.e"},
+    {"id": "ev_two", "kind": "photo", "title_key": "t.e", "body_key": "t.e"},
+    {"id": "ev_three", "kind": "log", "title_key": "t.e", "body_key": "t.e"}
+  ],
+  "timeline": [{"id": "tl_one", "order": 1, "time_key": "t.time", "text_key": "t.tl"}],
+  "chapters": [
+    {"id": "ch_one", "title_key": "t.c", "goal_key": "t.g"},
+    {"id": "ch_two", "title_key": "t.c", "goal_key": "t.g"}
+  ],
+  "threads": [
+    {"id": "th_open", "title_key": "t.th", "characters": ["fx_other"], "initially_unlocked": true},
+    {"id": "th_locked", "title_key": "t.th", "characters": ["fx_other"], "initially_unlocked": false}
+  ],
+  "nodes": [
+    {"id": "n_intro", "type": "message", "thread": "th_open", "from": "fx_other", "text_key": "t.m", "next": "n_call",
+     "effects": [{"add_evidence": "ev_one"}, {"add_evidence": "ev_one"}, {"add_to_flag": "fx_count", "by": 1}]},
+    {"id": "n_call", "type": "call", "from": "fx_other", "transcript_key": "t.call", "next": "n_hub",
+     "effects": [{"set_flag": "fx_on", "value": true}, {"add_evidence": "ev_two"}, {"unlock_thread": "th_locked"}, {"reveal_timeline": "tl_one"}, {"enter_chapter": "ch_two"}]},
+    {"id": "n_hub", "type": "choice", "thread": "th_locked", "options": [
+      {"id": "opt_code", "text_key": "t.opt", "next": "n_code", "once": true},
+      {"id": "opt_order", "text_key": "t.opt", "next": "n_order", "once": true},
+      {"id": "opt_contra", "text_key": "t.opt", "next": "n_contra", "once": true},
+      {"id": "opt_image", "text_key": "t.opt", "next": "n_image", "effects": [{"add_to_flag": "fx_count", "by": 1}]},
+      {"id": "opt_done", "text_key": "t.opt", "next": "n_branch", "when": {"all": [
+        {"puzzle_solved": "pz_code"}, {"puzzle_solved": "pz_order"}, {"puzzle_solved": "pz_contra"}, {"visited": "n_image"}
+      ]}}
+    ]},
+    {"id": "n_code", "type": "puzzle", "puzzle": "pz_code", "next": "n_hub"},
+    {"id": "n_order", "type": "puzzle", "puzzle": "pz_order", "next": "n_hub"},
+    {"id": "n_contra", "type": "puzzle", "puzzle": "pz_contra", "next": "n_hub"},
+    {"id": "n_image", "type": "puzzle", "puzzle": "pz_image", "next": "n_hub"},
+    {"id": "n_branch", "type": "branch", "cases": [
+      {"when": {"any": [{"flag": "fx_count", "op": "gte", "value": 3}, {"not": {"has_evidence": "ev_three"}}]}, "next": "n_report"}
+    ], "else": "n_end_bad"},
+    {"id": "n_report", "type": "puzzle", "puzzle": "pz_report"},
+    {"id": "n_end_good", "type": "ending", "ending": "end_good"},
+    {"id": "n_end_bad", "type": "ending", "ending": "end_bad"}
+  ],
+  "puzzles": [
+    {"id": "pz_code", "type": "code", "prompt_key": "t.q", "hints": ["t.h1", "t.h2", "t.h3"], "solutions": ["42"],
+     "on_solve": [{"add_to_flag": "fx_count", "by": 1}, {"add_evidence": "ev_two"}]},
+    {"id": "pz_order", "type": "order", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"],
+     "items": [{"id": "it_a", "label_key": "t.i"}, {"id": "it_b", "label_key": "t.i"}, {"id": "it_c", "label_key": "t.i"}],
+     "solution": ["it_b", "it_c", "it_a"]},
+    {"id": "pz_contra", "type": "contradiction", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"],
+     "statement_key": "t.s", "character": "fx_other", "candidates": ["ev_one", "ev_two", "ev_three"], "solution": "ev_two"},
+    {"id": "pz_image", "type": "image_compare", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"],
+     "evidence": ["ev_one", "ev_two"],
+     "regions": [{"id": "rg_a", "label_key": "t.i"}, {"id": "rg_b", "label_key": "t.i"}, {"id": "rg_c", "label_key": "t.i"}],
+     "solution": "rg_c"},
+    {"id": "pz_report", "type": "accusation", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"],
+     "fields": [
+       {"id": "f_one", "prompt_key": "t.f", "options": [{"id": "op_a", "label_key": "t.i"}, {"id": "op_b", "label_key": "t.i"}], "solution": "op_a"},
+       {"id": "f_two", "prompt_key": "t.f", "options": [{"id": "op_a", "label_key": "t.i"}, {"id": "op_b", "label_key": "t.i"}], "solution": "op_b"}
+     ],
+     "on_solve": [{"add_evidence": "ev_three"}],
+     "outcomes": [{"requires_correct": ["f_one", "f_two"], "next": "n_end_good"}, {"requires_correct": [], "next": "n_end_bad"}]}
+  ],
+  "endings": [
+    {"id": "end_good", "kind": "full", "title_key": "t.title", "text_key": "t.summary"},
+    {"id": "end_bad", "kind": "wrong", "title_key": "t.title", "text_key": "t.summary"}
+  ]
+}

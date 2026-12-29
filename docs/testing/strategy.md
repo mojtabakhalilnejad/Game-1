@@ -22,7 +22,7 @@ Rules:
 
 ## Phase 0 results (local, Python 3.13.18)
 - 34 validator tests pass, including a regression test for each defect Dot found in the first review.
-- Case 1: 0 errors, 9 warnings for planned media, 962 play states, all three endings reached.
+- Case 1: 0 errors, 9 warnings for planned media, 984 play states, all three endings reached.
 - Three deliberate breaks (missing target, bad engine range, impossible solution) were each caught.
 - `--release` fails as expected: the nine media files do not exist.
 

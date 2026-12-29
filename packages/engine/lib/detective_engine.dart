@@ -1,0 +1,16 @@
+/// Story-free rules engine for data-only case packages.
+///
+/// Pure Dart: no clock, randomness, network or file access. The same scenario
+/// and action list always give the same states and events.
+library;
+
+export 'src/actions.dart';
+export 'src/engine.dart';
+export 'src/events.dart';
+export 'src/limits.dart' show maxSafeInteger, maxJsonDepth;
+export 'src/loader.dart' show parseScenario, scenarioFromMap;
+export 'src/scenario.dart';
+export 'src/scenario_exception.dart';
+export 'src/state.dart';
+export 'src/code_normalisation.dart';
+export 'src/version.dart';
