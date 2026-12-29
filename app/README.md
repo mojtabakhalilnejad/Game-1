@@ -77,12 +77,31 @@ Run from `app/`. Building needs an Android SDK.
 
 | Store | Run on a phone | Build |
 |---|---|---|
-| mock (default) | `flutter run --flavor mock` | `flutter build apk --release --flavor mock --split-per-abi` |
-| Cafe Bazaar | `flutter run --flavor bazaar` | `flutter build apk --release --flavor bazaar --split-per-abi` |
-| Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi` |
+| mock (default) | `flutter run --flavor mock` | `flutter build apk --release --flavor mock --split-per-abi --split-debug-info=build/symbols` |
+| Cafe Bazaar | `flutter run --flavor bazaar` | `flutter build apk --release --flavor bazaar --split-per-abi --split-debug-info=build/symbols` |
+| Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
 `python3 ../tool/check_apk_billing.py bazaar <apk>`.
+
+## APK size
+
+The limit is 20,000,000 bytes per APK. Release builds use `--split-debug-info`,
+which moves the Dart debug symbols out of the APK. Stack traces from such a build
+are addresses, not names.
+
+To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
+run that built that APK (symbols of any other build do not work), save the whole
+trace, with its `***` header lines, to a file, and pick the file for the
+phone's processor:
+
+    flutter symbolize -i trace.txt -d app.android-arm64.symbols
+
+(`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
+`x86_64`.) GitHub deletes the artifact after 90 days at most: before any store
+release, keep a permanent copy of its symbols.
+
+R8 and resource shrinking are on (the Flutter default for release builds).
 
 The bazaar flavor downloads from jitpack.io and the myket flavor from
 maven.myket.ir. No flavor makes a purchase or holds a store key. Release

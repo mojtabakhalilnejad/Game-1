@@ -100,9 +100,19 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$BUILD_SHA"
           echo "Building commit $BUILD_SHA"
+          # The Dart debug symbols go to build/symbols instead of into the APK.
           flutter build apk --release --no-pub --flavor "$FLAVOR" --split-per-abi \
+            --split-debug-info="$PWD/build/symbols" \
             --dart-define=GIT_SHA="$BUILD_SHA"
         working-directory: app
+      # Only these files can decode a Dart stack trace of these exact APKs, so
+      # they are kept even if a later check fails.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: symbols-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
+          path: app/build/symbols/app.android-*.symbols
+          if-no-files-found: error
+          retention-days: 90
       - name: Check sizes, store SDKs and checksums
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -118,9 +128,15 @@ jobs:
             echo "$(basename "$apk"): $bytes bytes"
             # Limit: 20 MB, with 1 MB = 1,000,000 bytes.
             if [ "$bytes" -gt 20000000 ]; then echo "  over 20 MB"; too_big=1; fi
+            # For the record: native libraries, unpacked and as stored.
+            unzip -v "$apk" 'lib/*'
           done
           python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
           sha256sum "${apks[@]}"
+          symbols=(app/build/symbols/app.android-*.symbols)
+          if [ "${#symbols[@]}" -ne 3 ]; then
+            echo "Expected 3 symbol files, found ${#symbols[@]}"; exit 1
+          fi
           exit "$too_big"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
