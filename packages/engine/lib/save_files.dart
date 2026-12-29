@@ -1,0 +1,278 @@
+/// Saves on disk: one directory per case, written so that a kill at any point
+/// leaves the previous or the new save readable.
+///
+/// The only library of this package that uses `dart:io`.
+///
+/// ```
+/// <root>/<case id>/save.json          the newest save
+///                  save.backup.json   the one before it
+///                  save.tmp           a write in progress; never read
+///                  save.kept-N.json   refused or replaced by starting over
+/// ```
+///
+/// Data is flushed to disk before it is renamed into place. Dart cannot flush a
+/// directory, so after a power cut (not a mere kill) the last renames may be
+/// missing, which normally means an older save.
+library;
+
+import 'dart:io';
+
+import 'detective_engine.dart';
+
+/// The file operations the store uses, so that tests can interrupt them.
+/// Failures are [FileSystemException]s.
+class SaveFileSystem {
+  const SaveFileSystem();
+
+  /// Null if there is no such file. Reads no more than one byte over
+  /// [maxSaveBytes], enough for the codec to refuse a huge file.
+  Future<List<int>?> read(String path) async {
+    if (!await File(path).exists()) return null;
+    final bytes = <int>[];
+    await File(path).openRead(0, maxSaveBytes + 1).forEach(bytes.addAll);
+    return bytes;
+  }
+
+  Future<bool> exists(String path) => File(path).exists();
+
+  Future<void> createDirectory(String path) =>
+      Directory(path).create(recursive: true);
+
+  /// Replaces the content of [path] and waits for it to reach the disk.
+  Future<void> writeFlushed(String path, List<int> bytes) async {
+    final file = await File(path).open(mode: FileMode.write);
+    try {
+      await file.writeFrom(bytes);
+      await file.flush();
+    } finally {
+      await file.close();
+    }
+  }
+
+  /// Atomically replaces [to], which is in the same directory.
+  Future<void> rename(String from, String to) => File(from).rename(to);
+
+  Future<void> delete(String path) => File(path).delete();
+}
+
+enum SaveSource { main, backup }
+
+sealed class LoadResult {
+  const LoadResult();
+}
+
+/// Nothing has been saved, or the player started over.
+final class NoSave extends LoadResult {
+  const NoSave();
+}
+
+final class Loaded extends LoadResult {
+  const Loaded(this.playthrough, this.source, {this.mainRefused});
+  final Playthrough playthrough;
+  GameState get state => playthrough.state;
+  final SaveSource source;
+
+  /// Why the newest save was passed over. Null if it was used, or if an
+  /// interrupted write left none.
+  final RestoreRefused? mainRefused;
+}
+
+/// There are saves and none can be used. They stay where they are, and
+/// [SaveFiles.save] refuses to write until [SaveFiles.startOver].
+final class LoadRefused extends LoadResult {
+  const LoadRefused({this.main, this.backup});
+  final RestoreRefused? main;
+  final RestoreRefused? backup;
+
+  /// What to tell the player.
+  SaveProblem get problem => (main ?? backup)!.problem;
+}
+
+sealed class SaveResult {
+  const SaveResult();
+}
+
+final class SaveDone extends SaveResult {
+  const SaveDone();
+}
+
+/// Nothing usable was overwritten.
+final class SaveRefused extends SaveResult {
+  const SaveRefused(this.problem, this.detail);
+  final SaveProblem problem;
+  final String detail;
+}
+
+/// The saves under one directory. Calls run one at a time, in the order made;
+/// use a single instance per directory.
+class SaveFiles {
+  SaveFiles(
+    this.root, {
+    this.codec = const SaveCodec(),
+    this.files = const SaveFileSystem(),
+  });
+
+  /// A directory of the app's own.
+  final String root;
+  final SaveCodec codec;
+  final SaveFileSystem files;
+
+  Future<void> _queue = Future.value();
+
+  /// The last few contents found good, so that a save does not replay the
+  /// journals of the files already there again. Compared byte for byte.
+  final List<({Scenario scenario, List<int> bytes, Restored result})> _good =
+      [];
+
+  RestoreResult _restore(List<int> bytes, Scenario scenario) {
+    for (final good in _good) {
+      if (identical(good.scenario, scenario) && _same(good.bytes, bytes)) {
+        return good.result;
+      }
+    }
+    final result = codec.restore(bytes, scenario);
+    if (result is Restored) {
+      _good.add((scenario: scenario, bytes: bytes, result: result));
+      if (_good.length > 3) _good.removeAt(0);
+    }
+    return result;
+  }
+
+  Future<T> _inTurn<T>(Future<T> Function() task) {
+    final result = _queue.then((_) => task());
+    _queue = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  /// Changes nothing on disk.
+  Future<LoadResult> load(Scenario scenario) => _inTurn(() async {
+    final paths = _Paths(root, scenario.info.id);
+    final main = await _inspect(paths.main, scenario);
+    if (main?.result case Restored(:final playthrough)) {
+      return Loaded(playthrough, SaveSource.main);
+    }
+    final mainRefused = main?.result as RestoreRefused?;
+    final backup = await _inspect(paths.backup, scenario);
+    return switch (backup?.result) {
+      Restored(:final playthrough) => Loaded(
+        playthrough,
+        SaveSource.backup,
+        mainRefused: mainRefused,
+      ),
+      final RestoreRefused refused => LoadRefused(
+        main: mainRefused,
+        backup: refused,
+      ),
+      null =>
+        mainRefused == null ? const NoSave() : LoadRefused(main: mainRefused),
+    };
+  });
+
+  /// Makes [playthrough] the newest save; the one it replaces becomes the
+  /// backup. Call after every accepted action.
+  Future<SaveResult> save(Scenario scenario, Playthrough playthrough) =>
+      _inTurn(() async {
+        final paths = _Paths(root, scenario.info.id);
+        final bytes = codec.encode(playthrough);
+        // Never write a file that could not be loaded again.
+        if (_restore(bytes, scenario) case final RestoreRefused refused) {
+          return SaveRefused(refused.problem, refused.detail);
+        }
+        try {
+          await files.createDirectory(paths.directory);
+          final main = await _inspect(paths.main, scenario);
+          final backup = await _inspect(paths.backup, scenario);
+          final found = [?main?.result, ?backup?.result];
+          final refused = found.whereType<RestoreRefused>().toList();
+          final unread = refused
+              .where((r) => r.problem == SaveProblem.readFailed)
+              .firstOrNull;
+          if (unread != null ||
+              (found.isNotEmpty && refused.length == found.length)) {
+            final reason = unread ?? refused.first;
+            return SaveRefused(reason.problem, reason.detail);
+          }
+          if (_same(main?.bytes, bytes)) return const SaveDone();
+
+          await files.writeFlushed(paths.temporary, bytes);
+          // A refused file is moved aside, never replaced; so a refused save
+          // never becomes the backup either.
+          if (backup?.result is RestoreRefused) {
+            await _keep(paths, paths.backup);
+          }
+          if (main?.result is RestoreRefused) {
+            await _keep(paths, paths.main);
+          } else if (main != null) {
+            await files.rename(paths.main, paths.backup);
+          }
+          await files.rename(paths.temporary, paths.main);
+          return const SaveDone();
+        } on FileSystemException catch (error) {
+          return SaveRefused(SaveProblem.writeFailed, '$error');
+        }
+      });
+
+  /// Sets every save of the case aside, so that [load] finds none. Nothing is
+  /// deleted but an unfinished write.
+  Future<SaveResult> startOver(String caseId) => _inTurn(() async {
+    final paths = _Paths(root, caseId);
+    try {
+      if (await files.exists(paths.temporary)) {
+        await files.delete(paths.temporary);
+      }
+      // Backup first: a kill in between must not bring back older progress.
+      for (final path in [paths.backup, paths.main]) {
+        if (await files.exists(path)) await _keep(paths, path);
+      }
+      return const SaveDone();
+    } on FileSystemException catch (error) {
+      return SaveRefused(SaveProblem.writeFailed, '$error');
+    }
+  });
+
+  Future<({List<int>? bytes, RestoreResult result})?> _inspect(
+    String path,
+    Scenario scenario,
+  ) async {
+    try {
+      final bytes = await files.read(path);
+      return bytes == null
+          ? null
+          : (bytes: bytes, result: _restore(bytes, scenario));
+    } on FileSystemException catch (error) {
+      return (
+        bytes: null,
+        result: RestoreRefused(SaveProblem.readFailed, '$error'),
+      );
+    }
+  }
+
+  /// Renames [path] to the first free `save.kept-N.json`.
+  Future<void> _keep(_Paths paths, String path) async {
+    var n = 1;
+    while (await files.exists(paths.kept(n))) {
+      n++;
+    }
+    await files.rename(path, paths.kept(n));
+  }
+}
+
+bool _same(List<int>? a, List<int> b) =>
+    a != null &&
+    a.length == b.length &&
+    Iterable<int>.generate(b.length).every((i) => a[i] == b[i]);
+
+class _Paths {
+  _Paths(String root, String caseId) : directory = '$root/$caseId' {
+    // The loader's id format; keeps the id from leaving the root.
+    if (!RegExp(r'^[a-z][a-z0-9_]{1,63}$').hasMatch(caseId)) {
+      throw ArgumentError.value(caseId, 'caseId', 'not a case id');
+    }
+  }
+  final String directory;
+
+  String get main => '$directory/save.json';
+  String get backup => '$directory/save.backup.json';
+  String get temporary => '$directory/save.tmp';
+  String kept(int n) => '$directory/save.kept-$n.json';
+}

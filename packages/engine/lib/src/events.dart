@@ -2,6 +2,51 @@
 sealed class GameEvent {
   const GameEvent();
 
+  /// Reads [toJson] output, for a saved history. Throws [FormatException] on
+  /// any other shape.
+  factory GameEvent.fromJson(Object? json) {
+    T read<T>(Object? value) =>
+        value is T ? value : throw FormatException('expected $T in an event');
+    final map = read<Map<String, Object?>>(json);
+    String text(String key) => read<String>(map[key]);
+    final event = switch (map['type']) {
+      'message' => MessageShown(
+        nodeId: text('node'),
+        threadId: text('thread'),
+        from: text('from'),
+        textKey: text('text_key'),
+        assetId: read<String?>(map['asset']),
+      ),
+      'call' => CallReceived(
+        nodeId: text('node'),
+        from: text('from'),
+        transcriptKey: text('transcript_key'),
+        assetId: read<String?>(map['asset']),
+      ),
+      'choice' => ChoiceOffered(text('node'), text('thread'), [
+        for (final id in read<List<Object?>>(map['options'])) read<String>(id),
+      ]),
+      'puzzle' => PuzzleOpened(text('node'), text('puzzle')),
+      'hint' => HintRevealed(
+        text('puzzle'),
+        read(map['number']),
+        text('text_key'),
+      ),
+      'answer_incorrect' => AnswerIncorrect(text('puzzle')),
+      'puzzle_solved' => PuzzleSolved(text('puzzle')),
+      'evidence_added' => EvidenceAdded(text('evidence')),
+      'timeline_revealed' => TimelineRevealed(text('entry')),
+      'thread_unlocked' => ThreadUnlocked(text('thread')),
+      'chapter' => ChapterEntered(text('chapter')),
+      'ending' => EndingReached(text('node'), text('ending')),
+      final type => throw FormatException("unknown event type '$type'"),
+    };
+    if (map.length != event.toJson().length) {
+      throw const FormatException('unknown field in an event');
+    }
+    return event;
+  }
+
   Map<String, Object> toJson();
 
   @override

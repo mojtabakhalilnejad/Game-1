@@ -1,7 +1,8 @@
 # detective_engine
 
 Plays a data-only case package. Pure Dart: no Flutter, clock, randomness,
-network or file access, and no story in the code.
+network access, and no story in the code. The one exception to "no file access" is
+the save store, a separate library.
 
 ## API
 ```dart
@@ -21,6 +22,7 @@ if (step.rejection != null) { /* refused; step.state is unchanged */ }
 | `GameAction` | `Continue`, `ChooseOption`, `SubmitCode`, `SubmitOrder`, `SubmitEvidence`, `SubmitRegion`, `SubmitAccusation`, `RequestHint` |
 | `GameEvent` | What to present |
 | `GameState` | Immutable and comparable; `toJson` / `fromJson` |
+| `Playthrough` | State plus ordered history; what the app plays with and saves |
 | `Rejection`, `ScenarioError` | Why an action or a package was refused |
 
 Actions, events and state have a plain JSON form. Event lists cannot be changed.
@@ -52,7 +54,146 @@ locale files or prove a case solvable; run `tools/validator` for that.
   it in `GameState.hintsUsed`; after the last it is refused (`noMoreHints`).
   Hints are free here and no condition can read the count.
 
-Not here yet: save files and migrations.
+## Saves
+```dart
+import 'package:detective_engine/save_files.dart'; // the only dart:io library
+
+var game = Playthrough.start(engine);       // history holds the opening
+final turn = game.apply(const Continue());  // turn.result: state + live events
+game = turn.playthrough;                    // unchanged if refused
+
+final saves = SaveFiles(appDirectory);      // one instance per directory
+await saves.save(scenario, game);           // after every accepted action
+final result = await saves.load(scenario);  // NoSave, Loaded or LoadRefused
+await saves.startOver(scenario.info.id);    // only when the player asks
+```
+
+| Item | Purpose |
+|---|---|
+| `SaveCodec.encode`, `SaveCodec.restore` | Pure playthrough to bytes and back; `Restored` or `RestoreRefused` with a `SaveProblem` |
+| `Loaded.source`, `Loaded.mainRefused` | Whether the backup was used, and why |
+| `SaveRefused` | Nothing was written: no usable save exists, a read or write failed, or the state does not fit the package |
+| `saveMigrations`, `CaseMigration` | Change of the save format, and of a case |
+
+- A refused save is never overwritten or deleted. With one good copy, the next
+  write moves the bad file to `save.kept-N.json`; with none, writing is refused
+  until `startOver`, which keeps the files too.
+- The checksum is CRC32. It detects accidents, not tampering. The text must be
+  exactly as written, so a reformatted file is refused.
+- Restore checks ids, types, repeats, that play can rest on the node and the
+  journal as below. Someone editing a file can still write a consistent one.
+- Writes flush the file, but Dart cannot flush a directory: after a power cut,
+  unlike a kill, the last writes may be lost.
+
+### History
+`Playthrough.history` is the opening and then every accepted action, oldest
+first. Each `HistoryStep` has the `action`, the `nodeId` it was taken on, the
+`choiceTextKey` of a chosen option and the `events` it showed: ids and text
+keys, never story text. Draw a restored chat from this; it is not a stream of
+new events. Refused actions are not recorded; wrong answers and hints are.
+
+The state and this journal are in one file under one checksum. On restore:
+
+- written by the same case and engine version: the journal is played again and
+  must show the same and end in exactly the saved state, else `invalidHistory`;
+- after an update of either: nothing is replayed. The history is kept as it was
+  written, the state is migrated as below, and that state is saved as the base
+  from which later steps are verified.
+
+**Limit:** replay only proves the steps already played. A package or engine
+changed without a new version is noticed only if one of those steps now shows
+or does something else. A change further on, for example one that blocks the
+rest of the case, loads without a word and without the ending check below. So
+every change to a package needs a new case version, and every change to engine
+behaviour a new engine version; nothing here enforces that.
+
+So an update cannot break a save by replaying differently. What is lost: steps
+before the base are trusted like any stored data and no longer reproduce the
+state under the new package, and after a major migration they may name ids the
+package no longer has. The UI must tolerate a missing id or text key.
+
+A playthrough holds at most 10000 actions (`maxHistorySteps`), then refuses
+with `historyFull`; only `startOver` gets past that.
+
+A save at the limit, written by the same case and engine version, is valid: it
+loads and its history can be shown, but `apply` returns
+`Rejection.historyFull`. The app should then say that this playthrough has
+reached its length limit and cannot continue, keep the history readable, and
+offer to start over. Call `startOver` only when the player chooses it; the old
+save is kept as `save.kept-N.json`.
+
+After an update the ending check counts the actions left, so a save at or near
+the limit can be refused with `SaveProblem.historyFull`. Its history cannot be
+shown through `load` then. The app should say the same and offer the same; the
+files stay as they are until the player chooses, and a later package with a
+short enough route would load them.
+
+A file over 8 MiB
+(`maxSaveBytes`) is refused and not read in full. Each save rewrites the whole
+file. Measured in the Dart VM on a Linux development machine, not on a phone:
+
+| Playthrough | File | Per save |
+|---|---|---|
+| Case 1, longest of the shortest routes with a hint per puzzle, 126 actions | 23 KB | median 7 to 9 ms, about 12 ms near the end, worst 27 ms |
+| At the limit (wrong code answers) | 1.1 MB | 0.3 to 0.5 s; loading about 0.3 s |
+
+A new save format adds one function to `saveMigrations` and a fixture in
+`test/fixtures/saves/`; keep the older fixtures.
+
+### Engine versions
+`engine_version` must be `major.minor.patch`, else the save is `corrupt`. One
+newer than the installed engine is refused (`newerEngine`). An older one loads,
+without replay and with the ending check. An engine change that alters the
+meaning of stored state must ship a `SaveMigration` (a new save format), which
+can read the old `engine_version` from the envelope.
+
+### Newer packages
+A save loads under the same major with the same or a higher version. Then:
+
+- new flags take their initial values, and new `initially_unlocked` threads open;
+- new nodes, options, evidence, timeline entries and puzzles are just not yet
+  seen;
+- effects added to places the player already passed are not applied, so added
+  content must not require them;
+- anything removed, or a changed node or option that no longer fits the state,
+  refuses the save: that needs a `CaseMigration` (and a new major);
+- a state that fits but cannot reach an ending is refused too (below).
+
+A `CaseMigration` runs on every save of its `fromMajor` older than its
+`toVersion`, nearest first, also within one major; so it must not harm a save
+that needed no change. It also runs where the package could not load the save
+at all. It changes the state only, never the history or the action count.
+
+### Ending check
+When the case or engine version differs from the save's, after migration, the
+engine searches from the state for any ending: open options, right answers and
+one report per outcome, breadth first. It changes neither state nor history.
+A route counts only if it fits in `maxHistorySteps`; an ending reached by the
+last allowed action counts.
+
+| Result | Refusal |
+|---|---|
+| No ending can be reached, including a current node with no accepted action | `noEndingReachable` |
+| No ending within the actions left, and the search stopped at the limit | `historyFull` |
+| More than 20000 different states (`maxSearchStates`) | `endingSearchTooLarge` |
+
+States that no condition can tell apart count once. A counter that only rises,
+or only falls, is merged beyond the numbers it is compared with; one that moves
+both ways without limit ends at the state cap or at the action limit. A refused file stays as it is; the
+usual backup and `startOver` rules apply, and a later `CaseMigration` can still
+repair it.
+
+The check asks whether *some* way to an ending is left, not every way: a player
+can still walk into a blocked route that the new package has. It runs on the
+first load after the update; once saved under the new version it is not
+repeated.
+
+On case 1, in the Dart VM on the development machine (not a phone): at most 882
+states and about 18 ms from the start (worst run 33 ms), 7 ms a quarter in,
+2 ms from the middle on, under 0.5 ms near the end. Reaching the cap on the
+test fixture takes about 0.3 s.
+
+The scenario schema has no way yet for a retired node to point to a replacement.
 
 ## Behaviour fixtures
 `test/fixtures/behaviour/*.json` hold a scenario path, actions, and the expected

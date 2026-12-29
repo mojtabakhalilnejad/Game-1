@@ -34,6 +34,10 @@ enum Rejection {
   /// Every hint of this puzzle is already revealed.
   noMoreHints,
 
+  /// The playthrough holds as many actions as a save may. Only `Playthrough`
+  /// refuses with this.
+  historyFull,
+
   // The rest mean the package has an authoring error on this route.
   accusationAlreadySubmitted,
   threadLocked,
@@ -51,6 +55,10 @@ enum Rejection {
 class StepResult {
   StepResult._(this.state, List<GameEvent> events, this.rejection)
     : events = List.unmodifiable(events);
+
+  /// Nothing happened, for [rejection].
+  StepResult.refused(GameState state, Rejection rejection)
+    : this._(state, const [], rejection);
 
   final GameState state;
   final List<GameEvent> events;
