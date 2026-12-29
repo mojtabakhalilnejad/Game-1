@@ -25,7 +25,7 @@ tools=$sdk/cmdline-tools/latest/bin
 image="system-images;android-$api;default;x86_64"
 
 # The licences are already accepted on GitHub's runner; a prompt fails the run.
-timeout 900 "$tools/sdkmanager" --install "$image" </dev/null
+timeout 900 "$tools/sdkmanager" --install emulator "$image" </dev/null
 properties=$sdk/system-images/android-$api/default/x86_64/source.properties
 if ! grep -Eq "^Pkg\.Revision=$image_revision[[:space:]]*$" "$properties"; then
   echo "Expected revision $image_revision of $image:" >&2
@@ -33,15 +33,17 @@ if ! grep -Eq "^Pkg\.Revision=$image_revision[[:space:]]*$" "$properties"; then
   exit 1
 fi
 
-# After sdkmanager, which may have installed a newer emulator as a dependency.
+mkdir -p "${ANDROID_AVD_HOME:?}" "$(dirname "$log")"
+echo no | timeout 120 "$tools/avdmanager" create avd --force -n smoke -k "$image"
+
+# Swap in the pinned emulator last: avdmanager needs the one sdkmanager installed,
+# because the archive has no package.xml.
 curl -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/$emulator_zip" \
   "https://dl.google.com/android/repository/$emulator_zip"
 echo "$emulator_sha1  $RUNNER_TEMP/$emulator_zip" | sha1sum -c -
 rm -rf "$sdk/emulator"
 unzip -q "$RUNNER_TEMP/$emulator_zip" -d "$sdk"
 
-mkdir -p "${ANDROID_AVD_HOME:?}" "$(dirname "$log")"
-echo no | timeout 120 "$tools/avdmanager" create avd --force -n smoke -k "$image"
 config=$ANDROID_AVD_HOME/smoke.avd/config.ini
 sed -i -E '/^(hw\.ramSize|hw\.lcd\.(width|height|density))[[:space:]]*=/d' "$config"
 printf '%s\n' hw.ramSize=2048 hw.lcd.width=720 hw.lcd.height=1280 \
