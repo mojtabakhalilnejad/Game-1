@@ -16,7 +16,18 @@ def size(installed=26_000_000, so_files=3):
 
 
 def result(**kwargs):
-    install = {"peak": 2, "kept": 1, "samples": 9, "seconds": 1.5}
+    look = {"left_bytes": 0, "held_bytes": None}
+    install = {
+        "peak": 2,
+        "kept": 1,
+        "kept_settled": 0,
+        "stable": "yes",
+        "settle_seconds": 3.0,
+        "look_right_after": look,
+        "look_settled": look,
+        "samples": 9,
+        "seconds": 1.5,
+    }
     return {
         "download": 10,
         "install": install,
@@ -225,11 +236,13 @@ class InstallTest(unittest.TestCase):
             mock.patch.object(measure.smoke, "shell"),
             mock.patch.object(measure, "ask", return_value=True),
             mock.patch.object(measure, "read_free", side_effect=free),
+            mock.patch.object(measure, "settle", return_value=(900 * 1024, True, 3)),
+            mock.patch.object(measure, "look", return_value={}),
             mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
             contextlib.redirect_stderr(io.StringIO()),
         ):
             found = measure.install(
-                "a.apk", pathlib.Path(out), self.DEVICE, problems, update=True
+                "a.apk", pathlib.Path(out), self.DEVICE, "p", problems, update=True
             )
         return found, problems
 
@@ -242,6 +255,8 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(found["peak"], 600 * 1024)
         self.assertEqual(found["kept"], 300 * 1024)
+        self.assertEqual(found["kept_settled"], 100 * 1024)
+        self.assertEqual(found["stable"], "yes")
         self.assertEqual(found["samples"], 2)
 
     def test_a_bad_sample_fails_but_the_app_stays_installed(self):
@@ -250,6 +265,119 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(found["kept"], 0)
         self.assertEqual(len(problems), 1)
         self.assertIn("junk", problems[0])
+
+
+class SettleTest(unittest.TestCase):
+    def settle(self, readings):
+        clock = [0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(measure.time, "sleep", side_effect=sleep),
+            mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
+            mock.patch.object(measure, "read_free", side_effect=readings),
+        ):
+            return measure.settle("/dev/a", 0)
+
+    def test_waits_for_readings_that_stay_together(self):
+        step = 10 * measure.STABLE_BYTES
+        self.assertEqual(self.settle([step, step, step, step]), (step, True, 4))
+
+    def test_gives_up_at_the_limit(self):
+        readings = [n * 1_000_000 for n in range(1, 30)]
+        free, stable, waited = self.settle(readings)
+        self.assertFalse(stable)
+        self.assertEqual((free, waited), (15_000_000, measure.SETTLE_LIMIT))
+
+
+OLD = f"{measure.APPS}/p-1/base.apk"
+# What LOOK prints: two processes hold the old base.apk, one of them twice.
+LOOKED = f"""\
+17000\t{CODE}
+8\t/data/app/vmdl7.tmp
+FD-OK
+F 600 42 1000 {OLD} (deleted)
+N 600 system_server\0\0
+MAPS-OK
+M 600 42 ? {OLD} (deleted)
+N 600 system_server\0\0
+M 900 42 ? {OLD} (deleted)
+N 900 com.android.launcher3\0
+M 900 42 ? {OLD} (deleted)
+N 900 com.android.launcher3\0
+END
+"""
+
+
+class LookTest(unittest.TestCase):
+    def look(self, stdout, stderr="", code=CODE):
+        def adb(args, **kwargs):
+            if args[2:4] == ["pm", "path"]:
+                return done(f"package:{code}/base.apk\n")
+            return done(stdout, 0, stderr)
+
+        printed = io.StringIO()
+        with (
+            mock.patch.object(measure.subprocess, "run", side_effect=adb),
+            contextlib.redirect_stdout(printed),
+        ):
+            found = measure.look("p", "x")
+        return found, printed.getvalue()
+
+    def test_leftovers_and_held_files_with_their_process(self):
+        gone = "ls: /proc/77/fd: No such file or directory\n"
+        found, printed = self.look(LOOKED, gone)
+        self.assertEqual(found["left"], [(8192, "/data/app/vmdl7.tmp")])
+        self.assertEqual(found["left_bytes"], 8192)
+        # One inode, counted once.
+        self.assertEqual(found["held_bytes"], 1000)
+        self.assertEqual(
+            [(e["process"], e["how"], e["bytes"]) for e in found["held"]],
+            [
+                ("system_server", "open", 1000),
+                ("system_server", "mapped", None),
+                ("com.android.launcher3", "mapped", None),
+            ],
+        )
+        self.assertIn("by com.android.launcher3 (pid 900", printed)
+
+    def test_nothing_found_is_zero(self):
+        found, _ = self.look(f"4\t{CODE}\nFD-OK\nMAPS-OK\nEND\n")
+        self.assertEqual((found["left_bytes"], found["held_bytes"]), (0, 0))
+
+    def test_unreadable_is_unknown_not_zero(self):
+        denied = "ls: /proc/600/fd: Permission denied\n"
+        for stdout, stderr in (
+            ("", ""),
+            ("END\n", ""),
+            (f"4\t{CODE}\nMAPS-OK\nEND\n", ""),
+            (f"4\t{CODE}\nFD-OK\nMAPS-OK\n", ""),
+            (f"4\t{CODE}\nFD-OK\nMAPS-OK\nEND\n", denied),
+        ):
+            found, printed = self.look(stdout, stderr)
+            self.assertIsNone(found["held_bytes"], stdout)
+            self.assertIn("deleted but open or mapped: unknown", printed)
+        # The current code folder must be listed.
+        found, printed = self.look("FD-OK\nMAPS-OK\nEND\n")
+        self.assertIsNone(found["left_bytes"])
+        self.assertIn("left in /data/app: unknown", printed)
+
+    def test_a_held_file_of_unknown_size_is_not_zero(self):
+        only_mapped = f"FD-OK\nMAPS-OK\nM 9 42 ? {OLD} (deleted)\nN 9 x\nEND\n"
+        found, _ = self.look(only_mapped)
+        self.assertEqual(len(found["held"]), 1)
+        self.assertIsNone(found["held_bytes"])
+
+    def test_adb_timeout_is_unknown(self):
+        expired = subprocess.TimeoutExpired("adb", 60)
+        with (
+            mock.patch.object(measure.subprocess, "run", side_effect=expired),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            found = measure.look("p", "x")
+        self.assertEqual((found["left"], found["held"]), (None, None))
 
 
 class ContinueTest(unittest.TestCase):

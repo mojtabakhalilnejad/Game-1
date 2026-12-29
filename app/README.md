@@ -108,8 +108,10 @@ limit; they depend on the Android version and are reported separately.
 - The `emulator` jobs (API 24 and 27, `x86_64`) measure it on the device for
   every flavor, next to an uncompressed baseline of the same commit
   (`UNCOMPRESSED_NATIVE_LIBS=1`, built for comparison only, never released).
-  They also report the peak free space used by an install and by an update, and
-  the median of five cold starts. See the `MEASURE` lines in the job log, and
+  They also report the free space used at the peak of an install and of an
+  update (at least that much: it is sampled), the free space still used after
+  each, and the median of five cold starts. See the `MEASURE` lines in the job
+  log, and
   `tool/measure_install.py` for how each number is taken and its limits.
 
 ### Measured
@@ -122,10 +124,10 @@ Compressed APK plus libraries: mock 26,144,768, bazaar 26,116,096, myket
 |---|---|---|
 | Download | 19,331,923 | 9,294,379 |
 | APK + libraries | 19,341,312 | 26,759,168 |
-| Peak use during install, API 24 | 20,860,928 | 28,278,784 |
-| Peak use during install, API 27 | 20,779,008 | 28,188,672 |
-| Peak extra use during update, API 24 | 20,553,728 | 27,971,584 |
-| Peak extra use during update, API 27 | 20,672,512 | 28,090,368 |
+| Peak use during install, API 24, at least | 20,860,928 | 28,278,784 |
+| Peak use during install, API 27, at least | 20,779,008 | 28,188,672 |
+| Peak extra use during update, API 24, at least | 20,553,728 | 27,971,584 |
+| Peak extra use during update, API 27, at least | 20,672,512 | 28,090,368 |
 | Cold start median, API 24, ms | 407 | 386 |
 | Cold start median, API 27, ms | 510 | 498 |
 
@@ -133,6 +135,21 @@ The mock flavor was slower compressed (API 24: 410 to 503 ms, API 27: 550 to
 604 ms). With five starts each the noise is large, and emulators are not phones.
 That run reported the baseline APKs as failed because the script counted the
 empty `lib` folders as unpacked libraries; it now counts `.so` files.
+
+**Open question, until the next run:** how much space an update with the same
+APK leaves in use. In the run above it was about zero on API 24 (-53,248 to -57,344), but
+on API 27 almost exactly one `base.apk`:
+
+| API 27, kept after update | Baseline | Compressed |
+|---|---|---|
+| mock | 18,644,992 | 8,564,736 |
+| bazaar | 18,649,088 | 8,617,984 |
+| myket | 19,283,968 | 9,248,768 |
+
+The cause is not known. That run read the free space only once, right after the
+update. The script now also reads it after it settles, and lists what is left
+in `/data/app` and which deleted files are still open or mapped, by which
+process (`MEASURE-DIAG` lines).
 
 ### 16 KB page size
 

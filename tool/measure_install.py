@@ -15,13 +15,28 @@ Sizes are blocks in use on the device (`du`, as root), not sums of ZIP entries.
 "installed" is base.apk plus the lib folder; "all" adds compiled code and app
 data. Directory blocks count in these sizes, so an app with no unpacked library
 still has a lib folder of a few KiB. Whether libraries are unpacked is therefore
-decided by counting the .so files in the app's code folder, not from a size. Peak use is the free space of /data before `pm install` minus the
-least free space seen during it. The APK to install is copied to the device
-before, so a phone also needs room for the download itself. The samples are
-taken one after another with a short pause, so a brief peak can be missed, and
-anything else writing to /data is counted too. `df -k /data` may name a bind
-mount of /data instead, so its row is matched by the device that /proc/mounts
-gives for /data, not by the mount point.
+decided by counting the .so files in the app's code folder, not from a size.
+
+Peak use is the free space of /data before `pm install` minus the least free
+space seen during it. The samples are taken one after another with a short
+pause, so a brief peak can be missed: the number is a lower bound ("at least").
+Anything else writing to /data is counted too.
+
+"Kept" is the free space before minus the free space after: once right after the
+install, and once "settled", when the last readings (each after a `sync`) stay
+together for a few seconds, or after about 15 s. A release later than that is
+not seen. At both moments the script also lists what is in /data/app besides the
+current code folder, and the deleted files of /data/app that a process still has
+open or mapped. These diagnostics say "unknown" when they cannot be read and do
+not fail the run. In their sizes, "left" is blocks in use and "deleted but open"
+is the length of each file, counted once.
+
+The APK to install is copied to /data/local/tmp before the first reading and
+removed after the last one, so it cancels out of peak use and "kept", and it is
+not in any installed size. A phone needs room for that download too.
+
+`df -k /data` may name a bind mount of /data instead, so its row is matched by
+the device that /proc/mounts gives for /data, not by the mount point.
 
 Cold start is the TotalTime of `am start -W` after a force stop: an emulator
 number, only good for comparing the two variants in one run.
@@ -57,6 +72,42 @@ SAMPLER = (
     "df -k /data | tail -n 1; sleep 0.05; i=$((i+1)); done"
 )
 SETTLE_SECONDS = 10
+# Free space has settled when STABLE_READS readings, one per second, differ by
+# at most STABLE_BYTES.
+STABLE_READS = 4
+STABLE_BYTES = 64 * 1024
+SETTLE_LIMIT = 15
+APPS = "/data/app"
+# One `adb shell` command for what may still hold space: the entries of
+# /data/app (du lines), then the deleted files there that are open (F) or mapped
+# (M) as "pid inode bytes path", each with the process name (N). FD-OK, MAPS-OK
+# and END show that the lookups could be made at all.
+LOOK = f"""
+for e in {APPS}/* {APPS}/.[!.]*; do
+  if [ -e "$e" ]; then du -s -k "$e"; fi
+done
+name() {{ echo -n "N $1 "; cat /proc/$1/cmdline; echo; }}
+ls -l /proc/1/fd >/dev/null && echo FD-OK
+ls -l /proc/[0-9]*/fd | grep -e '^/proc/' -e ' -> {APPS}/.*(deleted)$' |
+while read -r line; do
+  case $line in
+    /proc/*:) d=${{line%:}} ;;
+    *) left=${{line%% -> *}}; p=${{d#/proc/}}; p=${{p%/fd}}
+       s=$(stat -L -c '%i %s' $d/${{left##* }}) || s='? ?'
+       echo "F $p $s ${{line#* -> }}"; name $p ;;
+  esac
+done
+grep -q . /proc/1/maps && echo MAPS-OK
+grep -H '{APPS}/.*(deleted)$' /proc/[0-9]*/maps |
+while read -r where perms offset dev inode path; do
+  p=${{where#/proc/}}; p=${{p%%/*}}
+  s=$(stat -L -c %s /proc/$p/map_files/${{where##*:}}) || s='?'
+  echo "M $p $inode $s $path"; name $p
+done
+echo END
+"""
+# A process that ends while it is being looked at is not a failed lookup.
+GONE = ("No such file or directory", "No such process")
 DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
 
 
@@ -226,6 +277,144 @@ def read_free(device):
     return ask(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
 
 
+def settle(device, first):
+    """(free bytes, whether they were stable, seconds waited)."""
+    seen = [first]
+    start = time.monotonic()
+    while True:
+        last = seen[-STABLE_READS:]
+        stable = len(last) == STABLE_READS and max(last) - min(last) <= STABLE_BYTES
+        waited = time.monotonic() - start
+        if stable or waited >= SETTLE_LIMIT:
+            return seen[-1], stable, round(waited, 1)
+        time.sleep(1)
+        seen.append(read_free(device))
+
+
+def leftovers(output, code):
+    """(bytes, path) of /data/app other than code, or None if unreadable.
+
+    code must be in the listing, so that an unreadable /data/app cannot pass for
+    an empty one.
+    """
+    rows = du_rows("\n".join(x for x in output.splitlines() if x[:1].isdigit()))
+    if code is None or rows is None or code not in [path for _, path in rows]:
+        return None
+    return [(size, path) for size, path in rows if path != code]
+
+
+def held_files(output):
+    """The deleted files that are open or mapped, or None if unreadable."""
+    lines = output.splitlines()
+    if not {"FD-OK", "MAPS-OK", "END"} <= set(lines):
+        return None
+    names = {}
+    for line in lines:
+        if line.startswith("N "):
+            pid, _, command = line[2:].partition(" ")
+            names[pid] = command.split("\0")[0].strip()
+    found = {}
+    for line in lines:
+        if line[:2] not in ("F ", "M "):
+            continue
+        match = re.fullmatch(r"([FM]) (\d+) (\d+|\?) (\d+|\?) (/.+) \(deleted\)", line)
+        if not match:
+            return None
+        how, pid, inode, size, path = match.groups()
+        entry = {
+            "process": names.get(pid) or "unknown",
+            "pid": int(pid),
+            "how": "open" if how == "F" else "mapped",
+            "inode": None if inode == "?" else int(inode),
+            "bytes": None if size == "?" else int(size),
+            "path": path,
+        }
+        # One line per process, file and way of holding it.
+        found[pid, inode, path, how] = entry
+    return list(found.values())
+
+
+def held_bytes(held):
+    """The length of the held files, each inode once, or None if unknown."""
+    if held is None or any(entry["inode"] is None for entry in held):
+        return None
+    sizes_of = {}
+    for entry in held:
+        if entry["bytes"] is not None:
+            sizes_of[entry["inode"]] = entry["bytes"]
+    if any(entry["inode"] not in sizes_of for entry in held):
+        return None
+    return sum(sizes_of.values())
+
+
+def look(package, label):
+    """What is left in /data/app and held though deleted; never fails the run."""
+    reasons = []
+
+    def read(action):
+        try:
+            return action()
+        except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
+            reasons.append(str(failure))
+            return None
+
+    code = read(lambda: ask(apk_folder, "pm", "path", package))
+    done = read(
+        lambda: subprocess.run(
+            ["adb", "shell", LOOK], capture_output=True, timeout=60, check=False
+        )
+    )
+    left = held = None
+    partial = []
+    if done is not None:
+        output = done.stdout.decode(errors="replace")
+        errors = [
+            line
+            for line in done.stderr.decode(errors="replace").splitlines()
+            if line.strip() and not line.strip().endswith(GONE)
+        ]
+        # du only speaks of /data/app, the rest only of /proc.
+        if not any(APPS in line and "/proc/" not in line for line in errors):
+            left = leftovers(output, code)
+        # A mapped file whose size cannot be read is still listed, as unknown.
+        if not any("/proc/" in line and "/map_files/" not in line for line in errors):
+            held = held_files(output)
+        if held is None:
+            # What was seen is still worth printing, without a total.
+            partial = [x for x in output.splitlines() if x[:2] in ("F ", "M ")]
+        if left is None or held is None:
+            reasons.append(
+                f"exit {done.returncode}, stderr {errors[:5]!r}, "
+                f"stdout {output[-1000:]!r}"
+            )
+    lines = []
+    if left is None:
+        lines.append("left in /data/app: unknown")
+    else:
+        lines += [f"left in /data/app: {size} {path}" for size, path in left]
+        lines.append(f"left in /data/app: {len(left)} entries")
+    if held is None:
+        lines.append("deleted but open or mapped: unknown")
+        lines += [f"seen in an incomplete lookup: {x}" for x in partial[:20]]
+    else:
+        for e in held:
+            size = "unknown" if e["bytes"] is None else e["bytes"]
+            lines.append(
+                f"deleted but {e['how']}: {size} {e['path']} "
+                f"by {e['process']} (pid {e['pid']}, inode {e['inode']})"
+            )
+        lines.append(f"deleted but open or mapped: {len(held)} holds")
+    lines += [f"unknown because: {reason}" for reason in reasons]
+    for line in lines:
+        print(f"MEASURE-DIAG {label}: {line}", flush=True)
+    return {
+        "left": left,
+        "left_bytes": None if left is None else sum(size for size, _ in left),
+        "held": held,
+        "held_bytes": held_bytes(held),
+    }
+
+
 def wait_for_sample(sampler, samples_file):
     deadline = time.monotonic() + 30
     while not samples_file.stat().st_size:
@@ -250,7 +439,7 @@ def read_samples(samples_file, device):
     return seen
 
 
-def install(apk, out, device, problems, update=False):
+def install(apk, out, device, package, problems, update=False):
     """Installs apk while sampling the free space of /data.
 
     Raises if the app did not get installed. A failed space measurement is only
@@ -281,12 +470,26 @@ def install(apk, out, device, problems, update=False):
                 sampler.kill()
                 sampler.wait()
     after = attempt(problems, f"{name}, free space after", read_free, device)
+    right_after = look(package, f"{out.name} {name}, right after")
+    settled = stable = waited = None
+    if after is not None:
+        try:
+            settled, stable, waited = settle(device, after)
+        except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
+            print(f"MEASURE-DIAG {out.name} {name}: settled unknown: {failure}")
+    later = look(package, f"{out.name} {name}, settled")
+    # Only now: the copy is in every free space reading above, so it cancels out.
     smoke.shell("rm", "-f", REMOTE_APK, STOP)
     seen = attempt(problems, f"{name}, samples", read_samples, samples_file, device)
     complete = None not in (before, after, seen)
     return {
         "peak": before - min([*seen, after]) if complete else None,
         "kept": None if None in (before, after) else before - after,
+        "kept_settled": None if None in (before, settled) else before - settled,
+        "stable": None if stable is None else "yes" if stable else "no",
+        "settle_seconds": waited,
+        "look_right_after": right_after,
+        "look_settled": later,
         "samples": None if seen is None else len(seen),
         "seconds": round(seconds, 1),
     }
@@ -359,7 +562,7 @@ def measure(phone, apk, out, device, result, problems):
     """One APK on a clean phone, filling result as far as it gets."""
     result["download"] = apk.stat().st_size
     result["install"] = attempt(
-        problems, "install", install, apk, out, device, problems
+        problems, "install", install, apk, out, device, phone.package, problems
     )
     if result["install"] is None:
         return
@@ -372,7 +575,15 @@ def measure(phone, apk, out, device, result, problems):
     attempt(problems, "force stop", smoke.shell, "am", "force-stop", phone.package)
     result["size"] = sizes(phone.package, problems, "size")
     result["update"] = attempt(
-        problems, "update", install, apk, out, device, problems, update=True
+        problems,
+        "update",
+        install,
+        apk,
+        out,
+        device,
+        phone.package,
+        problems,
+        update=True,
     )
     if result["update"] is None:
         return
@@ -426,6 +637,34 @@ def run_variant(flavor, variant, apk, out, device):
     return result, problems + problems_of(variant, result)
 
 
+def space_rows(step):
+    """Table rows for the free space around an install or update."""
+
+    def diag(key):
+        # A diagnostic that could not be read is "unknown", not "failed".
+        def value(result):
+            found = result[step]
+            for part in key:
+                found = found[part]
+            return "unknown" if found is None else found
+
+        return value
+
+    return (
+        (f"{step}: peak use, at least", lambda r: r[step]["peak"]),
+        (f"{step}: kept, right after", lambda r: r[step]["kept"]),
+        (f"{step}: kept, settled", diag(["kept_settled"])),
+        (f"{step}: settled, stable", diag(["stable"])),
+        (f"{step}: settle seconds", diag(["settle_seconds"])),
+        (f"{step}: left, right after", diag(["look_right_after", "left_bytes"])),
+        (f"{step}: left, settled", diag(["look_settled", "left_bytes"])),
+        (f"{step}: deleted but open, first", diag(["look_right_after", "held_bytes"])),
+        (f"{step}: deleted but open, later", diag(["look_settled", "held_bytes"])),
+        (f"{step}: samples", lambda r: r[step]["samples"]),
+        (f"{step}: seconds", lambda r: r[step]["seconds"]),
+    )
+
+
 ROWS = (
     ("download (APK file)", lambda r: r["download"]),
     ("installed: base.apk", lambda r: r["size"]["apk"]),
@@ -436,14 +675,8 @@ ROWS = (
     ("installed: app data", lambda r: r["size"]["data"]),
     ("installed: all", lambda r: r["size"]["all"]),
     ("installed: all, after update", lambda r: r["size_after_update"]["all"]),
-    ("install: peak use", lambda r: r["install"]["peak"]),
-    ("install: kept", lambda r: r["install"]["kept"]),
-    ("install: samples", lambda r: r["install"]["samples"]),
-    ("install: seconds", lambda r: r["install"]["seconds"]),
-    ("update: peak use", lambda r: r["update"]["peak"]),
-    ("update: kept", lambda r: r["update"]["kept"]),
-    ("update: samples", lambda r: r["update"]["samples"]),
-    ("update: seconds", lambda r: r["update"]["seconds"]),
+    *space_rows("install"),
+    *space_rows("update"),
     ("cold start median, ms", lambda r: r["cold_start_median_ms"]),
 )
 
@@ -460,10 +693,10 @@ def table(api, results):
     lines = [f"MEASURE API {api}, x86_64 emulator, bytes unless said otherwise"]
     for flavor, by_variant in results.items():
         head = "".join(f"{v:>14}" for v in VARIANTS)
-        lines.append(f"MEASURE {flavor:<30}{head}")
+        lines.append(f"MEASURE {flavor:<36}{head}")
         for title, value in ROWS:
             cells = "".join(f"{cell(by_variant.get(v), value):>14}" for v in VARIANTS)
-            lines.append(f"MEASURE   {title:<28}{cells}")
+            lines.append(f"MEASURE   {title:<34}{cells}")
         for v in VARIANTS:
             times = (by_variant.get(v) or {}).get("cold_start_ms")
             if times:
