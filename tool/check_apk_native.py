@@ -24,10 +24,10 @@ import zipfile
 
 PAGE = 16384
 ABIS_64 = ("arm64-v8a", "x86_64")
-# Bytes (1 MB = 1,000,000), for one APK plus its unpacked libraries. PROVISIONAL:
-# proposed from a local estimate (x86_64 about 26.8 MB, arm64-v8a 25.2 MB) with
-# about 8 MB of room; to be set again from the first CI measurement.
-INSTALLED_LIMIT = 35_000_000
+# Bytes (1 MB = 1,000,000), for one APK plus its unpacked libraries. Proposed,
+# awaiting the reviewer: about 12% above the largest measurement (myket x86_64,
+# 26,759,168 on API 24 and 27; CI run on commit e69c153).
+INSTALLED_LIMIT = 30_000_000
 PT_LOAD = 1
 
 

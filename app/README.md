@@ -98,11 +98,11 @@ The limit is 20,000,000 bytes per APK. Two settings keep the app under it:
 
 ### Installed size
 
-The APK plus the libraries unpacked from it must not exceed 35,000,000 bytes
-(`INSTALLED_LIMIT` in `tool/check_apk_native.py`). This is **provisional**, from
-a local estimate (about 26.8 MB on `x86_64`, 25.2 MB on `arm64-v8a`), until CI
-has measured a baseline. Compiled code and app data are not in the limit; they
-depend on the Android version and are reported separately.
+The APK plus the libraries unpacked from it must not exceed 30,000,000 bytes
+(`INSTALLED_LIMIT` in `tool/check_apk_native.py`). This is **proposed and awaits
+the reviewer**: about 12% above the largest measured value (26,759,168, myket
+`x86_64`; CI run on commit e69c153). Compiled code and app data are not in the
+limit; they depend on the Android version and are reported separately.
 
 - The `apk` jobs compute it from each APK, for every ABI.
 - The `emulator` jobs (API 24 and 27, `x86_64`) measure it on the device for
@@ -111,6 +111,28 @@ depend on the Android version and are reported separately.
   They also report the peak free space used by an install and by an update, and
   the median of five cold starts. See the `MEASURE` lines in the job log, and
   `tool/measure_install.py` for how each number is taken and its limits.
+
+### Measured
+
+CI run on commit e69c153, `x86_64` emulators, bytes unless said otherwise.
+Compressed APK plus libraries: mock 26,144,768, bazaar 26,116,096, myket
+26,759,168 (the same on API 24 and 27). Myket, the largest:
+
+| myket | Baseline | Compressed |
+|---|---|---|
+| Download | 19,331,923 | 9,294,379 |
+| APK + libraries | 19,341,312 | 26,759,168 |
+| Peak use during install, API 24 | 20,860,928 | 28,278,784 |
+| Peak use during install, API 27 | 20,779,008 | 28,188,672 |
+| Peak extra use during update, API 24 | 20,553,728 | 27,971,584 |
+| Peak extra use during update, API 27 | 20,672,512 | 28,090,368 |
+| Cold start median, API 24, ms | 407 | 386 |
+| Cold start median, API 27, ms | 510 | 498 |
+
+The mock flavor was slower compressed (API 24: 410 to 503 ms, API 27: 550 to
+604 ms). With five starts each the noise is large, and emulators are not phones.
+That run reported the baseline APKs as failed because the script counted the
+empty `lib` folders as unpacked libraries; it now counts `.so` files.
 
 ### 16 KB page size
 

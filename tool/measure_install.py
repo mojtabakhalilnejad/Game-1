@@ -12,8 +12,10 @@ the home screen is usable and the process stays alive, read the sizes, install
 the same APK again as an update, start it once more, uninstall.
 
 Sizes are blocks in use on the device (`du`, as root), not sums of ZIP entries.
-"installed" is base.apk plus the unpacked libraries; "all" adds compiled code
-and app data. Peak use is the free space of /data before `pm install` minus the
+"installed" is base.apk plus the lib folder; "all" adds compiled code and app
+data. Directory blocks count in these sizes, so an app with no unpacked library
+still has a lib folder of a few KiB. Whether libraries are unpacked is therefore
+decided by counting the .so files in the app's code folder, not from a size. Peak use is the free space of /data before `pm install` minus the
 least free space seen during it. The APK to install is copied to the device
 before, so a phone also needs room for the download itself. The samples are
 taken one after another with a short pause, so a brief peak can be missed, and
@@ -199,6 +201,24 @@ def dalvik_cache_bytes(package):
     )
 
 
+def unpacked_libraries(code):
+    """How many .so files there are under code, the app's code folder.
+
+    All files are listed, and base.apk must be among them, so that an empty or
+    partial answer cannot pass for "no libraries".
+    """
+
+    def parse(output):
+        paths = [line for line in output.splitlines() if line.strip()]
+        if f"{code}/base.apk" not in paths or any(
+            not path.startswith(f"{code}/") for path in paths
+        ):
+            return None
+        return sum(path.endswith(".so") for path in paths)
+
+    return ask(parse, "find", code, "-type", "f")
+
+
 def read_free(device):
     if device is None:
         raise smoke.SmokeFailure("the device of /data is unknown, see above")
@@ -285,15 +305,17 @@ def sizes(package, problems, name):
 
     cache = part("dalvik-cache", dalvik_cache_bytes, package)
     data = part("data", du, f"/data/data/{package}")
-    apk = lib = oat = code_dir = None
+    apk = lib = so_files = oat = code_dir = None
     if code is not None:
         apk = part("base.apk", du, f"{code}/base.apk")
         lib = part("lib", du_if_there, f"{code}/lib")
+        so_files = part("unpacked .so files", unpacked_libraries, code)
         oat = part("oat", du_if_there, f"{code}/oat")
         code_dir = part("code folder", du, code)
     return {
         "apk": apk,
         "lib": lib,
+        "so_files": so_files,
         "oat": total(oat, cache),
         "code_dir": code_dir,
         "data": data,
@@ -366,9 +388,9 @@ def problems_of(variant, result):
         if not size:
             continue
         # Shows that the two builds really differ as intended.
-        lib = size["lib"]
-        if lib is not None and (variant == "compressed") != (lib > 0):
-            problems.append(f"{name}: unpacked libraries take {lib} bytes")
+        files = size["so_files"]
+        if files is not None and (variant == "compressed") != (files > 0):
+            problems.append(f"{name}: {files} unpacked .so files")
         limit = check_apk_native.INSTALLED_LIMIT
         installed = size["installed"]
         if variant == "compressed" and installed is not None and installed > limit:
@@ -407,7 +429,8 @@ def run_variant(flavor, variant, apk, out, device):
 ROWS = (
     ("download (APK file)", lambda r: r["download"]),
     ("installed: base.apk", lambda r: r["size"]["apk"]),
-    ("installed: unpacked libs", lambda r: r["size"]["lib"]),
+    ("installed: lib folder", lambda r: r["size"]["lib"]),
+    ("installed: .so files (count)", lambda r: r["size"]["so_files"]),
     ("installed: APK + libs", lambda r: r["size"]["installed"]),
     ("installed: compiled code", lambda r: r["size"]["oat"]),
     ("installed: app data", lambda r: r["size"]["data"]),

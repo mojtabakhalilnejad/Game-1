@@ -10,9 +10,9 @@ from unittest import mock
 import measure_install as measure
 
 
-def size(installed=26_000_000, lib=16_000_000):
-    keys = ("apk", "oat", "code_dir", "data", "all")
-    return {**dict.fromkeys(keys, 1), "installed": installed, "lib": lib}
+def size(installed=26_000_000, so_files=3):
+    keys = ("apk", "lib", "oat", "code_dir", "data", "all")
+    return {**dict.fromkeys(keys, 1), "installed": installed, "so_files": so_files}
 
 
 def result(**kwargs):
@@ -124,6 +124,91 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(measure.package_of("mock"), measure.smoke.PACKAGE)
 
 
+CODE = "/data/app/ir.gameone.game_app-1"
+# `find CODE -type f`: the libraries stay in the APK, or are unpacked. The first
+# also has empty lib/ and lib/x86_64/ folders, which -type f leaves out.
+FIND_BASELINE = f"{CODE}/base.apk\n{CODE}/oat/x86_64/base.odex\n"
+FIND_COMPRESSED = FIND_BASELINE + "".join(
+    f"{CODE}/lib/x86_64/{name}\n"
+    for name in ("libapp.so", "libflutter.so", "libdatastore_shared_counter.so")
+)
+# `du -s -k` of the lib folder: two directory blocks, or those and the libraries.
+DU_LIB_BASELINE = f"8\t{CODE}/lib\n"
+DU_LIB_COMPRESSED = f"17012\t{CODE}/lib\n"
+
+
+class UnpackedLibrariesTest(unittest.TestCase):
+    def sizes(self, lib_du, find):
+        """sizes() with adb answering as the emulator does."""
+
+        def adb(args, **kwargs):
+            command = " ".join(args[2:])
+            if command == "pm path p":
+                return done(f"package:{CODE}/base.apk\n")
+            if command.startswith("if [ -e "):
+                return done("yes\n")
+            if command == f"find {CODE} -type f":
+                return find
+            if command.startswith("find /data/dalvik-cache"):
+                return done("")
+            path = args[-1]
+            if path == f"{CODE}/lib":
+                return done(lib_du)
+            return done(f"4\t{path}\n")
+
+        problems = []
+        with (
+            mock.patch.object(measure.subprocess, "run", side_effect=adb),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            found = measure.sizes("p", problems, "size")
+        return found, problems
+
+    def judged(self, variant, found):
+        return measure.problems_of(variant, {"size": found})
+
+    def test_empty_lib_folders_are_not_libraries(self):
+        found, problems = self.sizes(DU_LIB_BASELINE, done(FIND_BASELINE))
+        self.assertEqual(problems, [])
+        self.assertEqual(found["so_files"], 0)
+        # The folders still count in the installed size.
+        self.assertEqual((found["lib"], found["installed"]), (8192, 4096 + 8192))
+        self.assertEqual(self.judged("baseline", found), [])
+        self.assertEqual(
+            self.judged("compressed", found), ["size: 0 unpacked .so files"]
+        )
+
+    def test_unpacked_libraries(self):
+        found, problems = self.sizes(DU_LIB_COMPRESSED, done(FIND_COMPRESSED))
+        self.assertEqual(problems, [])
+        self.assertEqual(found["so_files"], 3)
+        self.assertEqual(found["installed"], 4096 + 17012 * 1024)
+        self.assertEqual(self.judged("compressed", found), [])
+        self.assertEqual(
+            self.judged("baseline", found), ["size: 3 unpacked .so files"]
+        )
+
+    def test_one_unpacked_library_fails_the_baseline(self):
+        one = done(FIND_BASELINE + f"{CODE}/lib/x86_64/libapp.so\n")
+        found, _ = self.sizes(DU_LIB_COMPRESSED, one)
+        self.assertEqual(len(self.judged("baseline", found)), 1)
+
+    def test_an_unreadable_listing_fails(self):
+        denied = f"find: {CODE}/lib/x86_64: Permission denied\n"
+        for bad in (
+            done(FIND_BASELINE, 1, denied),
+            done("", 1, denied),
+            done(""),
+            done(denied),
+            done(FIND_BASELINE + denied),
+            done(f"{CODE}/oat/x86_64/base.odex\n"),
+        ):
+            found, problems = self.sizes(DU_LIB_BASELINE, bad)
+            self.assertIsNone(found["so_files"], bad)
+            self.assertEqual(len(problems), 1, bad)
+            self.assertIn("unpacked .so files", problems[0])
+
+
 class InstallTest(unittest.TestCase):
     DEVICE = "/dev/block/vdc"
 
@@ -179,6 +264,7 @@ class ContinueTest(unittest.TestCase):
             mock.patch.object(measure, "ask", return_value="/data/app/p-1"),
             mock.patch.object(measure, "du", side_effect=du),
             mock.patch.object(measure, "du_if_there", return_value=5),
+            mock.patch.object(measure, "unpacked_libraries", return_value=3),
             mock.patch.object(measure, "dalvik_cache_bytes", return_value=0),
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -199,9 +285,10 @@ class JudgeTest(unittest.TestCase):
         over = result(installed=limit + 1)
         self.assertEqual(len(measure.problems_of("compressed", over)), 2)
         # The baseline is for comparison only, but must really be uncompressed.
-        self.assertEqual(measure.problems_of("baseline", result(lib=0)), [])
+        self.assertEqual(measure.problems_of("baseline", result(so_files=0)), [])
         self.assertEqual(len(measure.problems_of("baseline", result())), 2)
-        self.assertEqual(len(measure.problems_of("compressed", result(lib=0))), 2)
+        none = result(so_files=0)
+        self.assertEqual(len(measure.problems_of("compressed", none)), 2)
 
     def test_runs_every_apk_and_reports_a_failed_one(self):
         def run_variant(flavor, variant, apk, out, device):
