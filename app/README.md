@@ -170,8 +170,9 @@ phone's processor:
     flutter symbolize -i trace.txt -d app.android-arm64.symbols
 
 (`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
-`x86_64`.) GitHub deletes the artifact after 90 days at most: before any store
-release, keep a permanent copy of its symbols.
+`x86_64`.) GitHub deletes the artifact after 90 days at most. Before any store
+release, keep a permanent copy of its symbols, labelled with the commit SHA,
+flavor and ABI (see the release conditions in `docs/roadmap.md`).
 
 R8 and resource shrinking are on (the Flutter default for release builds).
 
@@ -209,9 +210,14 @@ only if it is `Status: ok` and the started process then logs `STARTUP
 first-frame` and `STARTUP library loaded` within 30 s. Otherwise the step fails,
 without a retry, after the scripts have printed and saved `start-failure-*`
 files (process state, activity and window state, its log lines, a screenshot
-and, only with a root adb as in the measuring step, thread stacks). The measuring step also cold starts the uncompressed myket APK up to
-20 more times (`MEASURE stress` lines). So few starts can show a hang, but
-cannot rule one out.
+and, only with a root adb as in the measuring step, thread stacks). The
+measuring step also cold starts the uncompressed myket APK up to 20 more times
+(`MEASURE stress` lines). So few starts can show a hang, but cannot rule one out.
+
+What is printed about an ANR is filtered to the started process. The saved
+`*-all.txt` file is the whole trace file of the device and can name other
+processes and starts. These files come from CI's emulator with made-up data. Do
+not publish them from a device or repository that holds real data.
 
 Every flavor writes `STARTUP main`, `runApp`, `first-frame` (rasterized) and
 `library loaded` or `failed`, each with the milliseconds since `main`, to logcat
