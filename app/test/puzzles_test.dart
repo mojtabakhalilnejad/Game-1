@@ -369,7 +369,7 @@ void main() {
       await game.save(saved);
       await game.openCase(tester);
       await tapAndSettle(tester, find.text(Strings.navNotebook));
-      expect(find.byType(NotebookEntry), findsNWidgets(2));
+      expect(find.byType(NotebookEntry), findsNWidgets(3));
       expect(find.text(Strings.noConclusions), findsOneWidget);
       await tapAndSettle(tester, find.text(Strings.tabTimeline));
       expect(find.text(Strings.noTimelineTitle), findsOneWidget);
