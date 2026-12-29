@@ -3,7 +3,15 @@
 Copy this folder to the root of the **private** repository. The layout, the
 contract and the rules are in `docs/private-cases.md` of the public repository.
 
-1. Move `ci/cases.yml.example` to `.github/workflows/cases.yml`.
+**Data only.** A case is `pubspec.yaml`, `case.json`, `locales/*.json` and media
+under `assets/`: no code, plugins, other dependencies, symlinks or
+`pubspec_overrides.yaml`. The script refuses anything else before running any
+tool; the full list is in that document. An APK built here is a private preview,
+never a release of paid content.
+
+1. Leave `ci/cases.yml.example` where it is. The workflow stays disabled until
+   the owner decides on the repository and the budget; only then move it to
+   `.github/workflows/cases.yml`.
 2. Put the full SHA of a public commit in `engine.sha` (the zeros are refused).
 3. Put each case in `cases/<name>/` with a `pubspec.yaml` like `cases/example`,
    and list it in `bundled_cases/pubspec.yaml`. `cases/example` holds no case:
@@ -19,4 +27,4 @@ python3 engine/tool/private_cases.py .
 ```
 
 Before running it again, put the public checkout back:
-`git -C engine checkout app/pubspec.lock && rm engine/app/pubspec_overrides.yaml`.
+`git -C engine checkout app/pubspec.lock`.

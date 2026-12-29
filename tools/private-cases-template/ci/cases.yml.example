@@ -1,5 +1,7 @@
-# For the PRIVATE repository only: copy to .github/workflows/cases.yml.
-# Logs and artifacts name the cases.
+# For the PRIVATE repository only. Disabled: copy to .github/workflows/cases.yml
+# only after the owner has decided on the repository and the budget.
+# Logs and artifacts name the cases. The APK is a private preview, never a
+# release of paid content.
 name: cases
 on:
   pull_request:
@@ -53,8 +55,9 @@ jobs:
           engine/tool/install_flutter.sh "$RUNNER_TEMP/flutter-sdk"
           echo "$RUNNER_TEMP/flutter-sdk/flutter/bin" >> "$GITHUB_PATH"
           python3 -m pip install -r engine/tools/validator/requirements.txt
-      # Checks the pin and that the public tree is unchanged, validates, plays
-      # and loads every case, and builds the mock APK. No secrets.
+      # Refuses anything but data, checks the pin and that the public tree is
+      # unchanged, validates, plays and loads every case, and builds and checks
+      # the mock APKs. No secrets.
       - run: python3 engine/tool/private_cases.py . --apk
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

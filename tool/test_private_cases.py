@@ -1,5 +1,9 @@
+import os
 import pathlib
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -8,11 +12,14 @@ import private_cases
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
+TEMPLATE = ROOT / "tools/private-cases-template"
+
+
 def lock(packages, sdk="3.14.4"):
     text = "# Generated\npackages:\n"
     for name, (source, path) in packages.items():
         text += f'  {name}:\n    dependency: transitive\n    description:\n      path: "{path}"\n'
-        text += f"    source: {source}\n"
+        text += f"      relative: true\n    source: {source}\n"
     return text + f'sdks:\n  dart: "{sdk}"\n'
 
 
@@ -25,28 +32,33 @@ BASE = {
 
 class LockTest(unittest.TestCase):
     def problems(self, **changes):
-        new = {k: v for k, v in {**BASE, **changes}.items() if v is not None}
-        return private_cases.lock_problems(lock(BASE), lock(new))
+        new = {
+            **BASE,
+            "bundled_cases": ("path", "../../bundled_cases"),
+            "case_x": ("path", "../../cases/x"),
+            **changes,
+        }
+        new = {k: v for k, v in new.items() if v is not None}
+        return private_cases.lock_problems(lock(BASE), lock(new), {"case_x": "x"})
 
-    def test_path_packages_of_cases_may_change(self):
-        self.assertEqual(
-            self.problems(
-                bundled_cases=("path", "../../bundled_cases"),
-                case_x=("path", "../../cases/x"),
-            ),
-            [],
-        )
+    def test_exactly_the_cases_are_added(self):
+        self.assertEqual(self.problems(), [])
 
     def test_anything_else_is_refused(self):
         for changes in (
             {"added": ("hosted", "added")},
+            {"added": ("path", "../../cases/added")},
             {"other": ("path", "../../other")},
             {"other": None},
             {"detective_engine": ("path", "../../engine_copy")},
+            {"case_x": ("path", "../../elsewhere/x")},
+            {"case_x": ("hosted", "../../cases/x")},
+            {"case_x": None},
+            {"bundled_cases": ("path", "../packages/bundled_cases")},
         ):
             self.assertEqual(len(self.problems(**changes)), 1, changes)
         self.assertTrue(
-            private_cases.lock_problems(lock(BASE), lock(BASE, sdk="9.0.0"))
+            private_cases.lock_problems(lock(BASE), lock(BASE, sdk="9.0.0"), {})
         )
 
 
@@ -61,6 +73,308 @@ class TreeTest(unittest.TestCase):
             (tree / "new").write_text("x")
             with self.assertRaises(private_cases.Failed):
                 private_cases.check_tree(tree, ("allowed",))
+
+
+# Records each call; "pub get" in app/ writes the lock a real one would.
+FAKE_TOOL = """#!{python}
+import os, pathlib, shutil, sys
+with open({log!r}, "a") as log:
+    log.write(" ".join([{tool!r}, *sys.argv[1:]]) + "\\n")
+if {tool!r} == "git":
+    os.execv({git!r}, ["git", *sys.argv[1:]])
+if {tool!r} == "flutter" and sys.argv[1:3] == ["pub", "get"]:
+    shutil.copyfile({new_lock!r}, "pubspec.lock")
+if {tool!r} == "flutter" and sys.argv[1] == "build":
+    out = pathlib.Path("build/app/outputs/flutter-apk")
+    out.mkdir(parents=True, exist_ok=True)
+    for abi in ("a", "b", "c"):
+        with open(out / f"app-{{abi}}-mock-release.apk", "wb") as apk:
+            apk.truncate(int(os.environ["APK_BYTES"]))
+"""
+
+
+class Private(unittest.TestCase):
+    """The template with one invented case, beside a stand-in public checkout."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.temporary = pathlib.Path(temporary.name).resolve()
+        self.private = self.temporary / "private"
+        shutil.copytree(TEMPLATE, self.private)
+        self.case = self.private / "cases/example"
+        self.write("cases/example/case.json", '{"case": {"id": "invented"}}')
+        self.write("cases/example/locales/fa.json", "{}")
+        self.write("cases/example/assets/images/one.png", "x")
+        self.log = self.temporary / "calls"
+        self.make_engine()
+
+    def write(self, name, text):
+        path = self.private / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def edit(self, name, old, new):
+        text = (self.private / name).read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        self.write(name, text.replace(old, new, 1))
+
+    def make_engine(self):
+        for name, text in {
+            "app/pubspec.lock": lock(BASE),
+            ".gitignore": "app/pubspec_overrides.yaml\nbuild/\n",
+            "scenarios/nilan-folio/case.json": '{"case": {"id": "one"}}',
+            "packages/engine/pubspec.yaml": "",
+            # Stand-ins for the validator and the APK checks.
+            **{
+                name: f"open({str(self.log)!r}, 'a').write('{name}\\n')\n"
+                for name in (
+                    "tools/validator/validate.py",
+                    "tool/check_apk_billing.py",
+                    "tool/check_apk_native.py",
+                )
+            },
+        }.items():
+            self.write(f"engine/{name}", text)
+        engine = self.private / "engine"
+        for args in (["init", "-q"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-qm", "t"]):
+            private_cases.git(engine, *args)
+        self.write("engine.sha", private_cases.git(engine, "rev-parse", "HEAD"))
+
+    def run_script(self, *options, apk_bytes=1, **lock_changes):
+        """(exit code, output, the tools that were started)."""
+        new_lock = self.temporary / "new.lock"
+        new_lock.write_text(lock({
+            **BASE,
+            "bundled_cases": ("path", "../../bundled_cases"),
+            "case_example": ("path", "../../cases/example"),
+            **lock_changes,
+        }))
+        tools = self.temporary / "bin"
+        tools.mkdir(exist_ok=True)
+        for tool in ("git", "flutter", "dart"):
+            (tools / tool).write_text(FAKE_TOOL.format(
+                python=sys.executable, log=str(self.log), tool=tool,
+                git=shutil.which("git"), new_lock=str(new_lock)))
+            (tools / tool).chmod(0o755)
+        done = subprocess.run(
+            [sys.executable, ROOT / "tool/private_cases.py", self.private, *options],
+            capture_output=True, text=True,
+            env={**os.environ, "APK_BYTES": str(apk_bytes),
+                 "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"},
+        )
+        calls = self.log.read_text() if self.log.exists() else ""
+        return done.returncode, done.stdout + done.stderr, calls
+
+
+class TemplateTest(Private):
+    """The positive control: refusals below are not the script always failing."""
+
+    def test_the_template_layout_passes(self):
+        code, output, calls = self.run_script()
+        self.assertEqual(code, 0, output)
+        for call in ("validate.py", "dart pub get", "flutter pub get", "flutter test"):
+            self.assertIn(call, calls)
+        self.assertEqual(
+            (self.private / "engine" / private_cases.OVERRIDES).read_text(),
+            private_cases.OVERRIDE_TEXT,
+        )
+
+    def test_the_lock_is_still_checked_after_pub_get(self):
+        code, output, calls = self.run_script(extra=("path", "../../extra"))
+        self.assertEqual(code, 1, output)
+        self.assertIn("extra: changed, added or removed", output)
+        self.assertNotIn("flutter test", calls)
+
+    def test_the_apks_get_the_limits_of_ci(self):
+        code, output, calls = self.run_script("--apk", apk_bytes=20_000_000)
+        self.assertEqual(code, 0, output)
+        self.assertIn("check_apk_billing.py", calls)
+        self.assertIn("check_apk_native.py", calls)
+
+    def test_a_large_download_is_refused(self):
+        code, output, _ = self.run_script("--apk", apk_bytes=20_000_001)
+        self.assertEqual(code, 1, output)
+        self.assertIn("over the download limit", output)
+
+
+class RefusalTest(Private):
+    def refused(self, why):
+        code, output, calls = self.run_script()
+        self.assertEqual(code, 1, output)
+        self.assertIn(why, output)
+        self.assertEqual(calls, "", "a tool ran on refused content")
+
+    def pubspec(self, old, new):
+        self.edit("cases/example/pubspec.yaml", old, new)
+
+    def listing(self, old, new):
+        self.edit("bundled_cases/pubspec.yaml", old, new)
+
+    def test_a_private_override(self):
+        for text in (
+            private_cases.OVERRIDE_TEXT + "  detective_engine:\n    path: ../x\n",
+            "dependency_overrides:\n  bundled_cases:\n    path: ../../other\n",
+        ):
+            self.write("pubspec_overrides.yaml", text)
+            self.refused("writes the override itself")
+
+    def test_nested_overrides(self):
+        for folder, why in (
+            ("bundled_cases", "writes the override itself"),
+            ("cases/example", "not case data"),
+        ):
+            self.write(f"{folder}/pubspec_overrides.yaml", "dependency_overrides:\n")
+            self.refused(why)
+            (self.private / folder / "pubspec_overrides.yaml").unlink()
+
+    def test_a_path_outside_cases(self):
+        self.listing("../cases/example", "../outside")
+        self.refused("wrong: case_example")
+
+    def test_an_added_outside_package(self):
+        self.listing("dependencies:", "dependencies:\n  extra:\n    path: ../extra")
+        self.refused("wrong: extra")
+
+    def test_hosted_git_and_sdk_dependencies(self):
+        original = (self.private / "bundled_cases/pubspec.yaml").read_text()
+        for dependency in (
+            "  extra: 1.0.0",
+            "  extra: any",
+            "  extra:\n    git: ../repository",
+            "  extra:\n    hosted: example\n    version: 1.0.0",
+            "  extra:\n    sdk: flutter",
+        ):
+            self.write("bundled_cases/pubspec.yaml",
+                       original.replace("dependencies:", f"dependencies:\n{dependency}"))
+            self.refused("wrong: extra")
+
+    def test_other_sections(self):
+        for name in ("bundled_cases/pubspec.yaml", "cases/example/pubspec.yaml"):
+            original = (self.private / name).read_text()
+            for section in ("dev_dependencies", "dependency_overrides",
+                            "executables", "hooks"):
+                self.write(name, f"{original}\n{section}:\n  extra: any\n")
+                self.refused("keys not allowed")
+            self.write(name, original)
+
+    def test_a_flutter_section_in_the_list(self):
+        with (self.private / "bundled_cases/pubspec.yaml").open("a") as pubspec:
+            pubspec.write("flutter:\n  assets:\n    - a\n")
+        self.refused("keys not allowed")
+
+    def test_dependencies_of_a_case(self):
+        self.pubspec("flutter:", "dependencies:\n  extra: any\nflutter:")
+        self.refused("keys not allowed")
+
+    def test_flutter_extras(self):
+        original = (self.case / "pubspec.yaml").read_text()
+        for extra in ("plugin:\n    platforms: x", "fonts:\n    - x",
+                      "shaders:\n    - a", "deferred-components:\n    - a"):
+            key = extra.split(":")[0].replace("-", "_")
+            self.write("cases/example/pubspec.yaml", original.replace(
+                "flutter:", "flutter:\n  " + extra.replace("deferred-components", key)))
+            self.refused("only a list of assets")
+
+    def test_an_asset_transformer(self):
+        self.pubspec("- case.json", "- path: case.json\n      transformers: x")
+        self.refused("not a plain value")
+
+    def test_asset_paths(self):
+        original = (self.case / "pubspec.yaml").read_text()
+        for asset in ("../other/case.json", "assets/../../x", "/etc/hostname",
+                      "assets/%2e%2e/x", "packages/x/y", "pubspec.yaml",
+                      "assets/missing.png", "./case.json"):
+            self.write("cases/example/pubspec.yaml",
+                       original.replace("- case.json", f"- {asset}"))
+            self.refused("is not a data path")
+
+    def test_files_that_are_not_data(self):
+        for name in ("lib/a.dart", "assets/a.dart", "hook/build.dart",
+                     "android/build.gradle", "build.yaml", "analysis_options.yaml",
+                     "assets/.hidden/a.png", "locales/deep/fa.json", "extra.json"):
+            self.write(f"cases/example/{name}", "x")
+            self.refused("not case data")
+            top = self.case / name.split("/")[0]
+            if name.startswith(("assets/", "locales/")):
+                top = self.case / "/".join(name.split("/")[:2])
+            shutil.rmtree(top) if top.is_dir() else top.unlink()
+
+    def test_another_file_beside_the_list(self):
+        self.write("bundled_cases/lib/a.dart", "x")
+        self.refused("only pubspec.yaml")
+
+    def test_symlinks(self):
+        outside = self.temporary / "outside"
+        outside.mkdir()
+        (outside / "a.png").write_text("x")
+        for name, target in (
+            ("cases/example/assets/a.png", outside / "a.png"),
+            ("cases/example/assets/linked", outside),
+            ("cases/linked", self.case),
+        ):
+            (self.private / name).symlink_to(target)
+            self.refused("linked" if name.startswith("cases/linked") else "symlink")
+            (self.private / name).unlink()
+        for name in ("bundled_cases", "cases"):
+            (self.private / name).rename(outside / name)
+            (self.private / name).symlink_to(outside / name)
+            self.refused("is not a folder")
+            (self.private / name).unlink()
+            (outside / name).rename(self.private / name)
+
+    def test_an_unlisted_case_folder(self):
+        shutil.copytree(self.case, self.private / "cases/second")
+        self.edit("cases/second/pubspec.yaml", "case_example", "case_second")
+        self.refused("wrong: case_second")
+
+    def test_a_listed_but_missing_case(self):
+        with (self.private / "bundled_cases/pubspec.yaml").open("a") as pubspec:
+            pubspec.write("  case_gone:\n    path: ../cases/gone\n")
+        self.refused("wrong: case_gone")
+
+    def test_a_folder_without_a_case(self):
+        (self.case / "case.json").unlink()
+        self.refused("no case.json")
+
+    def test_package_names(self):
+        self.pubspec("name: case_example", "name: case_nilan_folio")
+        self.refused("the name must be case_example")
+
+    def test_a_name_already_taken(self):
+        for folder in ("a-b", "a_b"):
+            shutil.copytree(self.case, self.private / "cases" / folder)
+            self.edit(f"cases/{folder}/pubspec.yaml", "case_example", "case_a_b")
+        self.refused("is taken")
+
+    def test_yaml_that_could_be_read_two_ways(self):
+        original = (self.case / "pubspec.yaml").read_text()
+        for old, new, why in (
+            ("publish_to: none", "publish_to: none\npublish_to: none", "repeated"),
+            ("flutter:", "flutter: {}\nflutter:", "not a plain value"),
+            ("name: case_example", "name: &a case_example", "not a plain value"),
+            ("name: case_example", 'name: "case_example"', "not a plain value"),
+            ("publish_to: none", "<<: *a", "not 'key: value'"),
+            ("publish_to: none", "publish_to: none\n  more", "unexpected line"),
+            ("publish_to: none", "publish_to:\tnone", "printable ASCII"),
+        ):
+            self.write("cases/example/pubspec.yaml", original.replace(old, new))
+            self.refused(why)
+
+
+class SameAsElsewhereTest(unittest.TestCase):
+    def test_media_suffixes_are_the_validators(self):
+        source = (ROOT / "tools/validator/validate.py").read_text(encoding="utf-8")
+        table = source.split("SIGNATURES = {")[1].split("\n}")[0]
+        self.assertEqual(
+            tuple(re.findall(r'"(\.\w+)":', table)), private_cases.MEDIA
+        )
+
+    def test_the_download_limit_is_that_of_ci(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn(f"-gt {private_cases.DOWNLOAD_LIMIT} ]", workflow)
 
 
 class PublicTreeTest(unittest.TestCase):
