@@ -28,7 +28,9 @@ tool, the script refuses:
   `../cases/<name>` for every folder in `cases/`;
 - in `cases/`, anything but case folders (lower case letters, digits, `_`, `-`);
 - in a case, any file but `pubspec.yaml`, `case.json`, `locales/*.json` and
-  `.webp`, `.png`, `.jpg`, `.jpeg` or `.ogg` files under `assets/`;
+  `.webp`, `.png`, `.jpg`, `.jpeg` or `.ogg` files under `assets/`. The
+  validator, run before any Flutter or Dart tool, then refuses every file the
+  case does not name (`PACKAGE_UNLISTED_FILE`);
 - in a case's `pubspec.yaml`, any key but `name`, `description`, `publish_to`,
   `environment` and `flutter.assets`; a name other than `case_<folder>` (`-`
   written `_`); an asset that is not a plain path to data of that case;
@@ -45,7 +47,7 @@ content: how cases are sold and delivered is not decided here.
 | Item | Contract |
 |---|---|
 | Pinned commit | `engine.sha`. Everything below is as that commit defines it |
-| Script | `python3 engine/tool/private_cases.py . [--apk]`: exit 0 passed, 1 failed, 2 usage or IO problem |
+| Script | `python3 engine/tool/private_cases.py . [--apk]` (`--target-platform android-arm64` builds one ABI): exit 0 passed, 1 failed, 2 usage or IO problem |
 | Schema | `schema/scenario.schema.json`, `schema_version` 0.1.0 |
 | Engine range | Engine 0.1.0; each case declares `case.engine` `min` and `max_exclusive` |
 | Validator | `validate.py --release <case folder>`: exit 0 clean (warnings allowed), 1 errors, 2 usage or IO problem |
@@ -57,7 +59,9 @@ change before or after except `app/pubspec_overrides.yaml` and
 each case, has the engine play every route and reach every ending, loads all
 cases in the app and, with `--apk`, builds the mock APKs and applies the public
 CI's checks: each at most 20,000,000 bytes to download, no store SDK, and
-`tool/check_apk_native.py` (installed size, 16 KB alignment).
+`tool/check_apk_native.py` (installed size, 16 KB alignment). Last,
+`tool/check_apk_cases.py` requires the case package assets of each APK to be exactly
+the files that case 1 and the private cases name, byte for byte.
 
 Limits: of the app's tests only the loading test runs, because others expect one
 case. There is no screen, golden or emulator run of a private case. The engine

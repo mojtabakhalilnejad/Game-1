@@ -25,6 +25,7 @@ Refused by the validator, accepted by the app:
 | Missing text key, such as one with an invisible character | The app would show a placeholder |
 | Control characters in a text, other than tab and line ends | Never meant in player text |
 | Bidi overrides U+202D, U+202E in a text | They show letters and digits in another order than the file has them. Marks, embeddings, isolates and ZWNJ are normal and kept |
+| Any file the case does not name (`pubspec.yaml`, `case.json`, its locales, its asset paths are named) | Flutter bundles whole folders and the file is never checked. Validator only: the engine gets texts, not a folder |
 | Asset with a `2x/`, `3.0x/`, ... variant | Flutter bundles it unasked and shows it on dense screens, and it is never checked |
 | Asset path spelled unlike the file, on a disk that ignores case or Unicode form | The app looks the path up exactly |
 | Any symlink inside a package, wherever it points | Flutter would bundle the target. The package folder itself may be reached through one |

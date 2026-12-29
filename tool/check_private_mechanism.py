@@ -3,7 +3,8 @@
 
 Copies this working tree and tools/private-cases-template/ into a temporary
 directory, adds an invented case made from an engine test fixture, and runs
-tool/private_cases.py on it. Needs what that script needs.
+tool/private_cases.py on it. Needs what that script needs. Options, such as
+--apk, are passed to that script.
 
 Exit codes: as tool/private_cases.py.
 """
@@ -66,7 +67,7 @@ def main():
         head = private_cases.git(private / "engine", "rev-parse", "HEAD")
         (private / "engine.sha").write_text(head, encoding="utf-8")
         make_case(private / "cases/example")
-        return private_cases.main([str(private)])
+        return private_cases.main([str(private), *sys.argv[1:]])
 
 
 if __name__ == "__main__":

@@ -563,6 +563,28 @@ def check_assets(case, root, release, report):
                    f"finished media are {total} bytes, over the {MEDIA_BUDGET} of one case")
 
 
+def check_unlisted(case, package, report):
+    """Refuses every file that the case does not name.
+
+    Flutter bundles whole folders, with hidden files and resolution variants,
+    and only the named files are checked. So pubspec.yaml is not read: a
+    package holds nothing else, wherever it is.
+    """
+    named = {"pubspec.yaml", "case.json",
+             *(f"locales/{name}.json" for name in case["case"]["locales"]),
+             *(asset["path"] for asset in case["assets"])}
+
+    def fail(error):
+        raise error
+
+    for folder, _, files in os.walk(package, onerror=fail):
+        for name in sorted(files):
+            relative = Path(folder, name).relative_to(package).as_posix()
+            if relative not in named:
+                report.add("PACKAGE_UNLISTED_FILE", relative,
+                           "the case does not name this file; remove it or list it in assets")
+
+
 def check_puzzles(case, report):
     puzzles = {p["id"]: p for p in case["puzzles"]}
     for p in case["puzzles"]:
@@ -1053,6 +1075,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     check_texts(case, locales, report)
     check_hint_leaks(case, locales, report)
     check_assets(case, package, release, report)
+    check_unlisted(case, package, report)
     check_puzzles(case, report)
     check_compared_pictures(case, report)
     check_flag_types(case, report)

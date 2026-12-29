@@ -87,7 +87,7 @@ if {tool!r} == "flutter" and sys.argv[1:3] == ["pub", "get"]:
 if {tool!r} == "flutter" and sys.argv[1] == "build":
     out = pathlib.Path("build/app/outputs/flutter-apk")
     out.mkdir(parents=True, exist_ok=True)
-    for abi in ("a", "b", "c"):
+    for abi in ("a",) if "--target-platform" in sys.argv else ("a", "b", "c"):
         with open(out / f"app-{{abi}}-mock-release.apk", "wb") as apk:
             apk.truncate(int(os.environ["APK_BYTES"]))
 """
@@ -132,6 +132,7 @@ class Private(unittest.TestCase):
                     "tools/validator/validate.py",
                     "tool/check_apk_billing.py",
                     "tool/check_apk_native.py",
+                    "tool/check_apk_cases.py",
                 )
             },
         }.items():
@@ -193,6 +194,14 @@ class TemplateTest(Private):
         self.assertEqual(code, 0, output)
         self.assertIn("check_apk_billing.py", calls)
         self.assertIn("check_apk_native.py", calls)
+        self.assertIn("check_apk_cases.py", calls)
+        self.assertNotIn("--target-platform", calls)
+
+    def test_one_abi(self):
+        code, output, calls = self.run_script(
+            "--apk", "--target-platform", "android-arm64")
+        self.assertEqual(code, 0, output)
+        self.assertIn("--target-platform android-arm64", calls)
 
     def test_a_large_download_is_refused(self):
         code, output, _ = self.run_script("--apk", apk_bytes=20_000_001)

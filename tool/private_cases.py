@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Tests a private checkout of cases against this repository, unchanged.
 
-Usage: private_cases.py PRIVATE_DIR [--apk]
+Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
 
 PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
 checked out in PRIVATE_DIR/engine at the commit named in engine.sha. The private
 side is data only: anything else is refused before any tool reads it. Needs git,
 flutter and dart on PATH and tools/validator/requirements.txt installed.
+--target-platform (android-arm, android-arm64 or android-x64) builds one APK
+in place of three.
 
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 
@@ -307,11 +309,11 @@ def pub_get(command, cwd, *options):
         run([command, "pub", "get", *options], cwd)
 
 
-def check_apks(engine, app):
-    """The limits and checks of the public CI, on the three mock APKs."""
+def check_apks(engine, app, cases, count):
+    """The limits and checks of the public CI, on the [count] mock APKs."""
     apks = sorted(app.glob("build/app/outputs/flutter-apk/app-*-mock-release.apk"))
-    if len(apks) != 3:
-        raise Failed(f"expected 3 mock APKs, found {len(apks)}")
+    if len(apks) != count:
+        raise Failed(f"expected {count} mock APKs, found {len(apks)}")
     for path in apks:
         size = path.stat().st_size
         print(f"{path.name}: {size} bytes, download limit {DOWNLOAD_LIMIT}")
@@ -321,9 +323,12 @@ def check_apks(engine, app):
     # 16 KB page alignment and computed installed size.
     run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
          *apks], app)
+    # Every bundled case asset is one its case names, and none is missing.
+    folders = [part for case in cases for part in ("--case", case)]
+    run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
 
 
-def verify(private, apk=False):
+def verify(private, apk=False, platform=None):
     private = private.resolve()
     engine = private / "engine"
     found = check_data(private)  # first: nothing has run on private content yet
@@ -356,7 +361,8 @@ def verify(private, apk=False):
     app = engine / "app"
     pub_get("flutter", app)
     check_tree(engine, allowed, packages)
-    ids = [case_id(p) for p in [engine / "scenarios/nilan-folio", *cases]]
+    bundled = [engine / "scenarios/nilan-folio", *cases]
+    ids = [case_id(p) for p in bundled]
     run(
         ["flutter", "test", "--no-pub", "test/case_bundle_test.dart"],
         app,
@@ -367,10 +373,11 @@ def verify(private, apk=False):
         run(
             ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
              "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
+             *(["--target-platform", platform] if platform else []),
              f"--dart-define=GIT_SHA={pin}"],
             app,
         )
-        check_apks(engine, app)
+        check_apks(engine, app, bundled, 1 if platform else 3)
     check_tree(engine, allowed, packages)
 
 
@@ -378,9 +385,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Test a private checkout of cases.")
     parser.add_argument("private", type=pathlib.Path)
     parser.add_argument("--apk", action="store_true", help="also build the mock APK")
+    parser.add_argument("--target-platform",
+                        choices=("android-arm", "android-arm64", "android-x64"),
+                        help="with --apk, build the APK of one ABI only")
     args = parser.parse_args(argv)
+    if args.target_platform and not args.apk:
+        parser.error("--target-platform needs --apk")
     try:
-        verify(args.private, args.apk)
+        verify(args.private, args.apk, args.target_platform)
     except Failed as error:
         print(f"FAIL: {error}")
         return 1
