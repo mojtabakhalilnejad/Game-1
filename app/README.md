@@ -157,7 +157,8 @@ one must be borrowed before any store release. The exact rules are in ADR 0001.
 3. Most phones need the file with `armeabi-v7a` in its name. Newer 64-bit
    phones use `arm64-v8a`. If one refuses to install, try the other.
 4. Open the file on the phone and allow installing from this source if asked.
-   If an older copy refuses to update, uninstall it first.
+   If an older copy refuses to update, do not uninstall it: that deletes the
+   saved game. See `docs/testing/phone-test.md`.
 
 **Before measuring:** charge above 50%, turn off battery saver, close other
 apps and wait a minute.

@@ -12,7 +12,9 @@ About 20 to 30 minutes. You need an Android phone with Android 7.0 or newer.
 3. Most phones need the file with `arm64-v8a` in its name. Older or cheap phones
    need `armeabi-v7a`. If one refuses to install, try the other.
 4. Open the file on the phone and allow installing from this source if asked.
-   If an older copy refuses to update, uninstall it first.
+5. If the phone says the app can't be updated or conflicts with an installed
+   copy, **stop and tell us**. Don't uninstall the old copy: that deletes your
+   saved game for good.
 
 ## Play
 
