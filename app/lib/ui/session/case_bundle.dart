@@ -48,14 +48,28 @@ class CaseBundle {
     );
   }
 
-  /// Every case in [assets]: each dependency that has a `case.json`.
+  /// Every case in [assets]: each dependency that has a `case.json`. Throws
+  /// [StateError] if two have the same case id: they would share their saves.
   static Future<List<CaseBundle>> loadAll(AssetBundle assets) async {
     final manifest = await AssetManifest.loadFromAssetBundle(assets);
     final files = manifest.listAssets().toSet();
     final root = RegExp(r'^(packages/[^/]+/)case\.json$');
     final prefixes = [for (final file in files) ?root.firstMatch(file)?[1]]
       ..sort();
-    return [for (final prefix in prefixes) await _load(assets, prefix, files)];
+    final bundles = <CaseBundle>[];
+    final ids = <String, String>{};
+    for (final prefix in prefixes) {
+      final bundle = await _load(assets, prefix, files);
+      final id = bundle.scenario.info.id;
+      if (ids[id] case final other?) {
+        throw StateError(
+          'two bundled cases have the id $id: $other and $prefix',
+        );
+      }
+      ids[id] = prefix;
+      bundles.add(bundle);
+    }
+    return bundles;
   }
 
   static Future<CaseBundle> _load(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
@@ -7,6 +8,22 @@ import 'package:game_app/ui/session/game_session.dart';
 import 'package:game_app/ui/session/projection.dart';
 
 import 'case_support.dart';
+import 'play_support.dart' show MemoryFileSystem;
+
+/// Each write waits until the test says whether it worked.
+class GatedFileSystem extends MemoryFileSystem {
+  final List<Completer<bool>> writes = [];
+
+  @override
+  Future<void> writeFlushed(String path, List<int> bytes) async {
+    final write = Completer<bool>();
+    writes.add(write);
+    if (!await write.future) {
+      throw FileSystemException('full (test)', path);
+    }
+    await super.writeFlushed(path, bytes);
+  }
+}
 
 void main() {
   final bundle = caseBundle();
@@ -154,6 +171,47 @@ void main() {
     next(session);
     await session.saved;
     expect(session.state.unsaved, isNull);
+  });
+
+  group('only the newest save decides the shown status', () {
+    late GatedFileSystem files;
+    late GameSession session;
+
+    setUp(() async {
+      files = GatedFileSystem();
+      session = await openSession(SaveFiles('root', files: files));
+    });
+
+    Future<void> finish({required bool ok}) async {
+      files.writes.removeAt(0).complete(ok);
+      await pumpEventQueue();
+    }
+
+    test('an older failure, then a newer success', () async {
+      next(session);
+      next(session);
+      await pumpEventQueue();
+      await finish(ok: false);
+      expect(session.state.unsaved, isNull);
+      await finish(ok: true);
+      expect(session.state.unsaved, isNull);
+    });
+
+    test('an older success, then a newer failure', () async {
+      next(session);
+      await pumpEventQueue();
+      await finish(ok: false);
+      expect(session.state.unsaved, SaveProblem.writeFailed);
+
+      next(session);
+      next(session);
+      await pumpEventQueue();
+      await finish(ok: true);
+      // The newer progress is still not on disk.
+      expect(session.state.unsaved, SaveProblem.writeFailed);
+      await finish(ok: false);
+      expect(session.state.unsaved, SaveProblem.writeFailed);
+    });
   });
 
   test('start over keeps the old progress', () async {

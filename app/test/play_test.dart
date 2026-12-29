@@ -255,6 +255,36 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('two taps before a frame move on once', (tester) async {
+      final game = await openFirstChat(tester);
+      await tester.tap(find.byType(TypingIndicator), warnIfMissed: false);
+      await tester.tap(find.byType(TypingIndicator), warnIfMissed: false);
+      expect(length(game), 2);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a tap after the timer, before a frame, does nothing', (
+      tester,
+    ) async {
+      final game = await openFirstChat(tester);
+      // Time passes and no frame is drawn.
+      await tester.binding.delayed(const Duration(seconds: 2));
+      expect(length(game), 2);
+      await tester.tap(find.byType(TypingIndicator), warnIfMissed: false);
+      expect(length(game), 2);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a timer due after a tap, before a frame, does nothing', (
+      tester,
+    ) async {
+      final game = await openFirstChat(tester);
+      await tester.tap(find.byType(TypingIndicator), warnIfMissed: false);
+      await tester.binding.delayed(const Duration(seconds: 2));
+      expect(length(game), 2);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('nothing moves in the background or under a dialog', (
       tester,
     ) async {
