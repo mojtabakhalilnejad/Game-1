@@ -138,6 +138,22 @@ jobs:
             echo "Expected 3 symbol files, found ${#symbols[@]}"; exit 1
           fi
           exit "$too_big"
+      # What to install on a real phone (docs/testing/phone-test.md).
+      - name: Test APK summary
+        if: matrix.flavor == 'mock'
+        run: |
+          {
+            echo "### Test APK"
+            echo
+            echo "Commit: $BUILD_SHA"
+            echo "Artifact: apk-mock-$BUILD_SHA"
+            echo
+            echo "| File | Bytes | SHA-256 |"
+            echo "|---|---|---|"
+            for apk in app/build/app/outputs/flutter-apk/app-*-mock-release.apk; do
+              echo "| $(basename "$apk") | $(stat -c %s "$apk") | $(sha256sum "$apk" | cut -d' ' -f1) |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: apk-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
@@ -172,6 +188,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start the emulator
+        id: emulator
         timeout-minutes: 20
         run: tool/start_emulator.sh "${{ matrix.api }}" emulator-out/emulator.log
       - name: Smoke test
@@ -185,5 +202,21 @@ jobs:
         with:
           name: emulator-api${{ matrix.api }}-${{ env.BUILD_SHA }}
           path: emulator-out/
+          if-no-files-found: warn
+          retention-days: 14
+      # The mock APK plays case 1 to the full ending (look for the PLAY| lines).
+      # It runs after a failed smoke test too: it says how far the game gets.
+      - name: Play the case through
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 14
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/emulator_play.py --apk apks/app-x86_64-mock-release.apk \
+            --out emulator-play
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: playthrough-api${{ matrix.api }}-${{ env.BUILD_SHA }}
+          path: emulator-play/
           if-no-files-found: warn
           retention-days: 14
