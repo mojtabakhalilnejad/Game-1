@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -356,6 +357,88 @@ void main() {
       expect(length(game), before + 1);
       await tester.pumpAndSettle();
     });
+  });
+
+  testWidgets('with the real worker: play, close, reopen, the same chat', (
+    tester,
+  ) async {
+    setScreen(tester, 360, height: 4000);
+    reduceMotion(tester);
+    final root = tempDirectory();
+    addTearDown(() => root.deleteSync(recursive: true));
+    final game = Game(saveDirectory: root.path);
+    const thread = 'th_taraneh';
+
+    // Disk and isolate answer in real time only; their callbacks run on pump.
+    Future<void> until(bool Function() done) async {
+      while (!done()) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> saved() async {
+      var done = false;
+      unawaited(game.session.saved.then((_) => done = true));
+      await until(() => done);
+      expect(game.session.state.unsaved, isNull);
+    }
+
+    // The first reply leads to a call, which rings over the chat.
+    Future<void> leaveCall() async {
+      expect(find.byType(CallScreen), findsOneWidget);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openChat({bool ringing = false}) async {
+      await game.start(tester);
+      await until(() => game.session.state is! SessionLoading);
+      await tester.tap(find.byType(FilledButton).first);
+      await tester.pumpAndSettle();
+      if (ringing) await leaveCall();
+      await game.openThread(tester, thread);
+    }
+
+    await openChat();
+    await tester.tap(find.byType(OutlinedButton).first);
+    await tester.pumpAndSettle();
+    await leaveCall();
+    expect(interactionOf(game.session.state.game!), isA<AwaitCall>());
+    await saved();
+    final state = game.session.state.game!.state;
+    final threads = '${game.session.threads}';
+    final texts = textsOnScreen(tester).toList();
+
+    await tester.pumpWidget(const SizedBox());
+    await openChat(ringing: true);
+    expect(game.session.state.game!.state, state);
+    expect('${game.session.threads}', threads);
+    expect(textsOnScreen(tester), texts);
+    // The worker's copy of the case, not the instance: it was really used.
+    expect(
+      game.session.state.game!.engine.scenario,
+      isNot(same(game.bundle.scenario)),
+    );
+
+    // The loaded playthrough plays on and saves.
+    final length = game.session.state.game!.history.length;
+    await tester.tap(find.text(Strings.answerCall));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(Strings.answerCall));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(Strings.endCall));
+    await tester.pumpAndSettle();
+    expect(game.session.state.game!.history.length, greaterThan(length));
+    await saved();
+    expect(
+      File('${root.path}/${game.bundle.scenario.info.id}/save.backup.json')
+          .existsSync(),
+      isTrue,
+    );
   });
 
   testWidgets('a restored chat shows at once, at its end', (tester) async {

@@ -183,6 +183,10 @@ void main() {
     });
 
     Future<void> finish({required bool ok}) async {
+      // The worker encodes before the write is asked for.
+      while (files.writes.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
       files.writes.removeAt(0).complete(ok);
       await pumpEventQueue();
     }

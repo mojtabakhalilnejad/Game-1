@@ -1,7 +1,11 @@
 /// Saves on disk: one directory per case, written so that a kill at any point
 /// leaves the previous or the new save readable.
 ///
-/// The only library of this package that uses `dart:io`.
+/// The only library of this package that uses `dart:io` and isolates.
+///
+/// Files are read and written on the calling isolate, without blocking it.
+/// Encoding and verifying a playthrough takes long enough to drop frames, so
+/// [SaveCodec] runs on a short-lived worker isolate.
 ///
 /// ```
 /// <root>/<case id>/save.json          the newest save
@@ -16,6 +20,8 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'detective_engine.dart';
 
@@ -28,9 +34,10 @@ class SaveFileSystem {
   /// [maxSaveBytes], enough for the codec to refuse a huge file.
   Future<List<int>?> read(String path) async {
     if (!await File(path).exists()) return null;
-    final bytes = <int>[];
-    await File(path).openRead(0, maxSaveBytes + 1).forEach(bytes.addAll);
-    return bytes;
+    // Copying byte by byte into a plain list would hold up the caller.
+    final bytes = BytesBuilder(copy: false);
+    await File(path).openRead(0, maxSaveBytes + 1).forEach(bytes.add);
+    return bytes.takeBytes();
   }
 
   Future<bool> exists(String path) => File(path).exists();
@@ -54,6 +61,9 @@ class SaveFileSystem {
 
   Future<void> delete(String path) => File(path).delete();
 }
+
+/// Runs one encoding or checking job of [SaveFiles] and gives its result.
+typedef SaveWorker = Future<R> Function<R>(R Function() job);
 
 enum SaveSource { main, backup }
 
@@ -105,17 +115,32 @@ final class SaveRefused extends SaveResult {
 
 /// The saves under one directory. Calls run one at a time, in the order made;
 /// use a single instance per directory.
+///
+/// [codec] is copied to the worker isolate for every use. So it, and the
+/// functions of its migrations, must hold only what can be sent between
+/// isolates, and changes they make to anything outside are not seen here. A
+/// worker that fails gives a refusal: [SaveProblem.writeFailed] for the save
+/// being made, [SaveProblem.readFailed] for a file being checked.
+///
+/// A loaded playthrough holds an equal copy of the [Scenario] given to [load],
+/// not that instance.
 class SaveFiles {
   SaveFiles(
     this.root, {
     this.codec = const SaveCodec(),
     this.files = const SaveFileSystem(),
+    this.worker = Isolate.run,
   });
 
   /// A directory of the app's own.
   final String root;
   final SaveCodec codec;
   final SaveFileSystem files;
+
+  /// Leave this as [Isolate.run] in an app. It is there for tests whose clock
+  /// is faked, such as widget tests, where an isolate's answer never arrives:
+  /// those pass one that runs the job on the spot.
+  final SaveWorker worker;
 
   Future<void> _queue = Future.value();
 
@@ -124,18 +149,19 @@ class SaveFiles {
   final List<({Scenario scenario, List<int> bytes, Restored result})> _good =
       [];
 
-  RestoreResult _restore(List<int> bytes, Scenario scenario) {
+  Restored? _knownGood(List<int> bytes, Scenario scenario) {
     for (final good in _good) {
       if (identical(good.scenario, scenario) && _same(good.bytes, bytes)) {
         return good.result;
       }
     }
-    final result = codec.restore(bytes, scenario);
-    if (result is Restored) {
-      _good.add((scenario: scenario, bytes: bytes, result: result));
-      if (_good.length > 3) _good.removeAt(0);
-    }
-    return result;
+    return null;
+  }
+
+  void _remember(List<int> bytes, Scenario scenario, RestoreResult result) {
+    if (result is! Restored) return;
+    _good.add((scenario: scenario, bytes: bytes, result: result));
+    if (_good.length > 3) _good.removeAt(0);
   }
 
   Future<T> _inTurn<T>(Future<T> Function() task) {
@@ -152,6 +178,8 @@ class SaveFiles {
       return Loaded(playthrough, SaveSource.main);
     }
     final mainRefused = main?.result as RestoreRefused?;
+    // The newest save may be fine: do not go back to an older one.
+    if (main?.unchecked ?? false) return LoadRefused(main: mainRefused);
     final backup = await _inspect(paths.backup, scenario);
     return switch (backup?.result) {
       Restored(:final playthrough) => Loaded(
@@ -173,11 +201,23 @@ class SaveFiles {
   Future<SaveResult> save(Scenario scenario, Playthrough playthrough) =>
       _inTurn(() async {
         final paths = _Paths(root, scenario.info.id);
-        final bytes = codec.encode(playthrough);
+        final List<int> bytes;
+        final RestoreResult result;
+        try {
+          (:bytes, :result) = await _encodeApart(
+            worker,
+            codec,
+            scenario,
+            playthrough,
+          );
+        } catch (error) {
+          return SaveRefused(SaveProblem.writeFailed, _workerFailed(error));
+        }
         // Never write a file that could not be loaded again.
-        if (_restore(bytes, scenario) case final RestoreRefused refused) {
+        if (result case final RestoreRefused refused) {
           return SaveRefused(refused.problem, refused.detail);
         }
+        _remember(bytes, scenario, result);
         try {
           await files.createDirectory(paths.directory);
           final main = await _inspect(paths.main, scenario);
@@ -230,21 +270,37 @@ class SaveFiles {
     }
   });
 
-  Future<({List<int>? bytes, RestoreResult result})?> _inspect(
+  /// Null if there is no file. `unchecked` if the worker failed, so nothing
+  /// is known about the content.
+  Future<({List<int>? bytes, RestoreResult result, bool unchecked})?> _inspect(
     String path,
     Scenario scenario,
   ) async {
+    ({List<int>? bytes, RestoreResult result, bool unchecked}) unread(
+      String detail, {
+      bool unchecked = false,
+    }) => (
+      bytes: null,
+      result: RestoreRefused(SaveProblem.readFailed, detail),
+      unchecked: unchecked,
+    );
+    final List<int>? bytes;
     try {
-      final bytes = await files.read(path);
-      return bytes == null
-          ? null
-          : (bytes: bytes, result: _restore(bytes, scenario));
+      bytes = await files.read(path);
     } on FileSystemException catch (error) {
-      return (
-        bytes: null,
-        result: RestoreRefused(SaveProblem.readFailed, '$error'),
-      );
+      return unread('$error');
     }
+    if (bytes == null) return null;
+    var result = _knownGood(bytes, scenario) as RestoreResult?;
+    if (result == null) {
+      try {
+        result = await _restoreApart(worker, codec, scenario, bytes);
+      } catch (error) {
+        return unread(_workerFailed(error), unchecked: true);
+      }
+      _remember(bytes, scenario, result);
+    }
+    return (bytes: bytes, result: result, unchecked: false);
   }
 
   /// Renames [path] to the first free `save.kept-N.json`.
@@ -257,10 +313,35 @@ class SaveFiles {
   }
 }
 
-bool _same(List<int>? a, List<int> b) =>
-    a != null &&
-    a.length == b.length &&
-    Iterable<int>.generate(b.length).every((i) => a[i] == b[i]);
+// The workers are top-level functions so that the closures sent to the other
+// isolate hold their parameters and nothing else.
+
+Future<({List<int> bytes, RestoreResult result})> _encodeApart(
+  SaveWorker worker,
+  SaveCodec codec,
+  Scenario scenario,
+  Playthrough playthrough,
+) => worker(() {
+  final bytes = codec.encode(playthrough);
+  return (bytes: bytes, result: codec.restore(bytes, scenario));
+});
+
+Future<RestoreResult> _restoreApart(
+  SaveWorker worker,
+  SaveCodec codec,
+  Scenario scenario,
+  List<int> bytes,
+) => worker(() => codec.restore(bytes, scenario));
+
+String _workerFailed(Object error) => 'the save worker failed: $error';
+
+bool _same(List<int>? a, List<int> b) {
+  if (a == null || a.length != b.length) return false;
+  for (var i = 0; i < b.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
 
 class _Paths {
   _Paths(String root, String caseId) : directory = '$root/$caseId' {
