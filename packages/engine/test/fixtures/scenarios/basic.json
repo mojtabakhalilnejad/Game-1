@@ -60,7 +60,7 @@
     {"id": "n_end_bad", "type": "ending", "ending": "end_bad"}
   ],
   "puzzles": [
-    {"id": "pz_code", "type": "code", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"], "solutions": ["42"],
+    {"id": "pz_code", "type": "code", "prompt_key": "t.q", "hints": ["t.h1", "t.h2", "t.h3"], "solutions": ["42"],
      "on_solve": [{"add_to_flag": "fx_count", "by": 1}, {"add_evidence": "ev_two"}]},
     {"id": "pz_order", "type": "order", "prompt_key": "t.q", "hints": ["t.h", "t.h", "t.h"],
      "items": [{"id": "it_a", "label_key": "t.i"}, {"id": "it_b", "label_key": "t.i"}, {"id": "it_c", "label_key": "t.i"}],

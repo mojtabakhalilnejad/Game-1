@@ -27,7 +27,7 @@ scenarios/<case>/
 
 | Puzzle | Player does |
 |---|---|
-| `code` | Enters a code; Persian, Arabic and Latin digits are equal |
+| `code` | Enters a code; see [Code answers](#code-answers) |
 | `order` | Orders events |
 | `contradiction` | Matches a statement with the evidence that disproves it |
 | `image_compare` | Finds the telling region across pictures |
@@ -35,6 +35,20 @@ scenarios/<case>/
 
 Conditions: `all`, `any`, `not`, `flag` with `eq/gte/lte`, `has_evidence`, `puzzle_solved`, `visited`.
 Effects: `set_flag`, `add_to_flag`, `add_evidence`, `reveal_timeline`, `unlock_thread`, `enter_chapter`.
+
+## Code answers
+The engine and the validator compare an answer and a solution after the same steps:
+
+1. Remove ZWNJ (U+200C), tatweel (U+0640) and bidirectional control marks (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069).
+2. Turn each run of white space into one space and remove it from both ends. White space means U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000.
+3. Read U+064A and U+0649 as U+06CC, and U+0643 as U+06A9.
+4. Read `A` to `Z` as `a` to `z`. Other letters keep their case.
+5. Unless `normalize_digits` is false, read Persian (U+06F0 to U+06F9) and Arabic (U+0660 to U+0669) digits as `0` to `9`.
+
+Nothing else is changed: a space inside a code counts, and so do accents and punctuation. An answer or solution over 256 Unicode code points (counted before these steps) is refused. `packages/engine/test/fixtures/code_normalisation.json` holds the test cases for both implementations.
+
+## Hints
+Every puzzle has exactly three, revealed in order, from a nudge to the last step. None states the answer. The validator reports `HINT_STATES_ANSWER` when a hint contains a code solution: an error for a whole word or number of three or more characters, a warning for a shorter one or one inside a longer word. It does not catch an answer spelled out in words or split by spaces, and cannot judge hints of other puzzle types.
 
 ## Rules the engine applies
 - Effects on a node run each time it is entered; `on_solve` runs once.
@@ -46,7 +60,7 @@ Effects: `set_flag`, `add_to_flag`, `add_evidence`, `reveal_timeline`, `unlock_t
 ## Validator
 `python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.0]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
 
-It checks the schema, ids, references, text keys, media paths, reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens, solutions, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
+It checks the schema, ids, references, text keys, media paths, reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens (all compared images, or a contradiction's solution), solutions, hints that state a code, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
 
 It cannot judge whether a puzzle is fair, fun or well written. That needs people.
 

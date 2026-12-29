@@ -161,4 +161,37 @@ void main() {
       expect(first.state.actionCount, route.length);
     }
   });
+
+  test('asking for every hint does not change the endings', () {
+    for (final MapEntry(key: ending, value: route) in routes.entries) {
+      var plain = engine.start();
+      var helped = engine.start();
+      var asked = 0;
+      for (final action in route) {
+        final node = engine.scenario.nodes[helped.state.nodeId]!;
+        if (node is PuzzleNode) {
+          final hints = engine.scenario.puzzles[node.puzzle]!.hints;
+          for (var i = 0; i < hints.length; i++) {
+            helped = accept(engine, helped.state, const RequestHint());
+            asked++;
+          }
+          expect(engine.revealedHints(helped.state, node.puzzle), hints);
+          expect(
+            engine.reduce(helped.state, const RequestHint()).rejection,
+            Rejection.noMoreHints,
+          );
+        }
+        plain = accept(engine, plain.state, action);
+        helped = accept(engine, helped.state, action);
+        expect('${helped.events}', '${plain.events}');
+        expect(helped.state.toJson(), {
+          ...plain.state.toJson(),
+          'hints': helped.state.hintsUsed,
+          'actions': plain.state.actionCount + asked,
+        });
+      }
+      expect(asked, greaterThan(0));
+      expect(helped.events.whereType<EndingReached>().single.endingId, ending);
+    }
+  });
 }

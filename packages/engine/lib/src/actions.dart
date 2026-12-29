@@ -9,6 +9,7 @@ sealed class GameAction {
     final map = read<Map<String, Object?>>(json);
     final action = switch (map['type']) {
       'continue' => const Continue(),
+      'hint' => const RequestHint(),
       'choose' => ChooseOption(read(map['option'])),
       'code' => SubmitCode(read(map['text'])),
       'order' => SubmitOrder([
@@ -45,6 +46,14 @@ final class ChooseOption extends GameAction {
 
   @override
   Map<String, Object> toJson() => {'type': 'choose', 'option': optionId};
+}
+
+/// Asks for the next hint of the puzzle the player is on.
+final class RequestHint extends GameAction {
+  const RequestHint();
+
+  @override
+  Map<String, Object> toJson() => {'type': 'hint'};
 }
 
 /// Answers a `code` puzzle.

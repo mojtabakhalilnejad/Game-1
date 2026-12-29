@@ -61,6 +61,9 @@ def fixture():
     }
 
 
+VECTORS = (Path(__file__).resolve().parents[3]
+           / "packages/engine/test/fixtures/code_normalisation.json")
+
 TEXTS = {k: "متن" for k in ("t.x", "h.a", "h.b", "h.c")}
 
 
@@ -225,6 +228,62 @@ class ValidatorTest(unittest.TestCase):
         self.puzzle()["solutions"] = ["12", "۱۲", " "]
         self.assertCode("CODE_DUPLICATE")
         self.assertCode("CODE_EMPTY")
+
+    def test_shared_normalisation_vectors(self):
+        vectors = json.loads(VECTORS.read_text(encoding="utf-8"))
+        self.assertEqual(vectors["max_code_points"], validate.MAX_CODE_LENGTH)
+        for v in vectors["normalize"]:
+            with self.subTest(v):
+                self.assertEqual(validate.normalize_code(v["input"], v["digits"]), v["expected"])
+        for v in vectors["match"]:
+            with self.subTest(v):
+                norm = lambda s: validate.normalize_code(s, v["digits"])
+                self.assertEqual(norm(v["input"]) in map(norm, v["solutions"]), v["accepted"])
+
+    def test_solutions_identical_or_empty_after_normalisation(self):
+        for pair in (["\u0643\u064a", "\u06a9\u06cc"], ["ab", " A\u200cB "]):
+            with self.subTest(pair):
+                self.puzzle()["solutions"] = pair
+                self.assertCode("CODE_DUPLICATE")
+        self.puzzle()["solutions"] = ["\u200c\u0640\u200f"]
+        self.assertCode("CODE_EMPTY")
+
+    def test_solution_length(self):
+        self.puzzle()["solutions"] = ["1" * 256]
+        self.assertEqual(self.codes(), [])
+        self.puzzle()["solutions"] = ["1" * 257]
+        self.assertCode("CODE_TOO_LONG")
+
+    def test_hint_states_answer(self):
+        def found(solution, text):
+            self.puzzle()["solutions"] = [solution]
+            self.texts["h.b"] = text
+            report, _ = self.run_it()
+            return [f["severity"] for f in report.findings if f["code"] == "HINT_STATES_ANSWER"]
+
+        self.assertEqual(found("1297", "it is \u06f1\u06f2\u06f9\u06f7."), ["error"])
+        self.assertEqual(found("open sesame", "say Open  Sesame!"), ["error"])
+        self.assertEqual(found("12", "number 12"), ["warning"])
+        self.assertEqual(found("1297", "number 412970"), ["warning"])
+        self.assertEqual(found("12", "number 4120"), [])
+        self.assertEqual(found("1297", "four digits"), [])
+
+    def test_hint_leak_is_only_checked_for_hints(self):
+        self.texts["t.x"] = "12"
+        self.assertEqual(self.codes(), [])
+
+    def test_contradiction_opens_before_its_evidence(self):
+        for ident in ("photo", "slip"):
+            self.case["evidence"].append(
+                {"id": ident, "kind": "photo", "title_key": "t.x", "body_key": "t.x"})
+        self.case["puzzles"][0] = {
+            "id": "safe", "type": "contradiction", "prompt_key": "t.x",
+            "hints": ["h.a", "h.b", "h.c"], "statement_key": "t.x", "character": "boss",
+            "candidates": ["note", "photo", "slip"], "solution": "photo"}
+        self.assertCode("PUZZLE_EVIDENCE_MISSING")
+        # Only the solution has to be in hand, not the other candidates.
+        self.node("intro")["effects"] = [{"add_evidence": "photo"}]
+        self.assertEqual(self.codes(), [])
 
     def test_outcomes(self):
         self.puzzle(1)["outcomes"] = [

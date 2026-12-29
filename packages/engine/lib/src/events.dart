@@ -85,6 +85,24 @@ final class PuzzleOpened extends GameEvent {
   };
 }
 
+/// The hint the player just asked for.
+final class HintRevealed extends GameEvent {
+  const HintRevealed(this.puzzleId, this.number, this.textKey);
+  final String puzzleId;
+
+  /// Counts from 1.
+  final int number;
+  final String textKey;
+
+  @override
+  Map<String, Object> toJson() => {
+    'type': 'hint',
+    'puzzle': puzzleId,
+    'number': number,
+    'text_key': textKey,
+  };
+}
+
 /// A wrong answer; the player may try again.
 final class AnswerIncorrect extends GameEvent {
   const AnswerIncorrect(this.puzzleId);

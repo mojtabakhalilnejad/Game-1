@@ -32,7 +32,26 @@ EFFECT_REFS = {"set_flag": "flags", "add_to_flag": "flags", "add_evidence": "evi
                "enter_chapter": "chapters"}
 CONDITION_REFS = {"flag": "flags", "has_evidence": "evidence",
                   "puzzle_solved": "puzzles", "visited": "nodes"}
-DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "0123456789" * 2)
+
+# The code answer rule of docs/scenario-authoring.md, the same as the engine's.
+# Both are pinned by packages/engine/test/fixtures/code_normalisation.json.
+MAX_CODE_LENGTH = 256  # code points, before normalising
+DIGITS = {zero + i: str(i) for zero in (0x06F0, 0x0660) for i in range(10)}
+LETTERS = {0x064A: "\u06CC", 0x0649: "\u06CC", 0x0643: "\u06A9",
+           **{c: chr(c + 0x20) for c in range(0x41, 0x5B)}}
+# ZWNJ, tatweel and the Unicode Bidi_Control characters.
+IGNORED = dict.fromkeys([0x200C, 0x0640, 0x061C, 0x200E, 0x200F,
+                         *range(0x202A, 0x202F), *range(0x2066, 0x206A)])
+# Unicode White_Space; str.split() also takes U+001C to U+001F, so not used.
+SPACES = re.compile("[\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+")
+# Shorter solutions turn up in ordinary text, so a match only warns.
+CLEAR_LEAK_LENGTH = 3
+
+
+def normalize_code(text, digits):
+    text = SPACES.sub(" ", text.translate(IGNORED)).strip(" ")
+    text = text.translate(LETTERS)
+    return text.translate(DIGITS) if digits else text
 
 
 class IOProblem(Exception):
@@ -239,6 +258,38 @@ def check_texts(case, locales, report):
                 report.add("TEXT_EMPTY", name, f"key '{key}' is empty")
 
 
+def check_hint_leaks(case, locales, report):
+    """A hint must not state the answer of its code puzzle."""
+    for p in case["puzzles"]:
+        if p["type"] != "code":
+            continue
+        # Digits are always unified here: a reader sees them as the same number.
+        solutions = {normalize_code(s, True) for s in p["solutions"]} - {""}
+        for locale, table in locales.items():
+            if not isinstance(table, dict):
+                continue
+            for key in p["hints"]:
+                if not isinstance(table.get(key), str):
+                    continue
+                text = normalize_code(table[key], True)
+                for solution in sorted(solutions):
+                    found = leak(solution, text)
+                    if found:
+                        add = report.add if found == "clear" else report.warn
+                        add("HINT_STATES_ANSWER", f"locales/{locale}.json ({key})",
+                            f"the hint contains a solution of puzzle '{p['id']}'"
+                            + ("" if found == "clear" else "; check that it does not give it away"))
+
+
+def leak(solution, text):
+    """'clear', 'possible' or None: is the solution written in the text?"""
+    long_enough = len(solution) >= CLEAR_LEAK_LENGTH
+    if re.search(rf"(?<![^\W_]){re.escape(solution)}(?![^\W_])", text):
+        return "clear" if long_enough else "possible"
+    # Inside a longer word or number.
+    return "possible" if long_enough and solution in text else None
+
+
 def check_assets(case, root, release, report):
     root = root.resolve()
     for asset in case["assets"]:
@@ -273,10 +324,11 @@ def check_puzzles(case, report):
         elif kind == "code":
             seen = set()
             for raw in p["solutions"]:
-                value = raw.strip()
-                if p.get("normalize_digits", True):
-                    value = value.translate(DIGITS)
-                if not value:
+                value = normalize_code(raw, p.get("normalize_digits", True))
+                if len(raw) > MAX_CODE_LENGTH:
+                    report.add("CODE_TOO_LONG", where,
+                               f"a code solution is over {MAX_CODE_LENGTH} characters")
+                elif not value:
                     report.add("CODE_EMPTY", where, "a code solution is empty")
                 elif value in seen:
                     report.add("CODE_DUPLICATE", where, f"solution '{raw}' is a duplicate")
@@ -645,6 +697,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     check_duplicate_ids(case, report)
     check_references(case, report)
     check_texts(case, locales, report)
+    check_hint_leaks(case, locales, report)
     check_assets(case, package, release, report)
     check_puzzles(case, report)
     check_flag_types(case, report)

@@ -582,10 +582,15 @@ class _Loader {
             !o.has('normalize_digits') || o.value<bool>('normalize_digits');
         final solutions = o.list('solutions', (item, path) {
           if (item is String &&
+              item.runes.length <= maxCodeAnswerLength &&
               normalizeCode(item, digits: normalize).isNotEmpty) {
             return item;
           }
-          _fail(ScenarioError.invalidPuzzle, path, 'empty or not a string');
+          _fail(
+            ScenarioError.invalidPuzzle,
+            path,
+            'empty, too long or not a string',
+          );
         }, min: 1);
         return CodePuzzle(
           id,

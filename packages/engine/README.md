@@ -16,7 +16,8 @@ if (step.rejection != null) { /* refused; step.state is unchanged */ }
 | `parseScenario`, `scenarioFromMap` | Strict load of `case.json`; refuses anything outside the schema |
 | `Engine.start`, `Engine.reduce` | Play |
 | `Engine.availableOptions` | Options choosable on the current choice |
-| `GameAction` | `Continue`, `ChooseOption`, `SubmitCode`, `SubmitOrder`, `SubmitEvidence`, `SubmitRegion`, `SubmitAccusation` |
+| `Engine.revealedHints` | Text keys of the hints already revealed for a puzzle |
+| `GameAction` | `Continue`, `ChooseOption`, `SubmitCode`, `SubmitOrder`, `SubmitEvidence`, `SubmitRegion`, `SubmitAccusation`, `RequestHint` |
 | `GameEvent` | What to present |
 | `GameState` | Immutable and comparable; `toJson` / `fromJson` |
 | `Rejection`, `ScenarioError` | Why an action or a package was refused |
@@ -26,8 +27,17 @@ Actions, events and state have a plain JSON form.
 The loader checks structure, ids, references and types. It does not read the
 locale files or prove a case solvable; run `tools/validator` for that.
 
-Not here yet: hints and the remaining answer edge cases, save files and
-migrations.
+## Answers and hints
+- A wrong answer is accepted (`AnswerIncorrect`) and may be repeated. An answer
+  made of things the puzzle does not offer is refused (`invalidAnswer`).
+- Code answers are compared after `normalizeCode`; its rule is in the source and
+  `test/fixtures/code_normalisation.json` pins it for any other implementation.
+  An answer over 256 code points is refused.
+- `RequestHint` reveals the next hint of the current, unsolved puzzle and counts
+  it in `GameState.hintsUsed`; after the last it is refused (`noMoreHints`).
+  Hints are free here and no condition can read the count.
+
+Not here yet: save files and migrations.
 
 ## Behaviour fixtures
 `test/fixtures/behaviour/*.json` hold a scenario path, actions, and the expected
