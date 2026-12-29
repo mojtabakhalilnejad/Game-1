@@ -5,7 +5,8 @@ Usage: emulator_smoke.py --apk APK --sha COMMIT --out DIR
 
 Installs the app, cold starts it five times, opens the developer tools, runs
 the benchmark and keeps the log, screenshots and report in DIR. It fails on a broken app, never on slow
-numbers: an emulator cannot measure performance.
+numbers: an emulator cannot measure performance. On a failure it prints what
+it knows about the app's process to the job log.
 """
 
 import argparse
@@ -24,6 +25,19 @@ DEVELOPER_TOOLS = "ابزار توسعه"
 OPEN_CHAT = "باز کردن گفت\u200cوگو"
 START_BENCHMARK = "شروع آزمون سرعت"
 COPY_REPORT = "کپی گزارش"
+
+# The status line proves that the command ran on the device: without it, silence
+# from adb would look the same as a missing process.
+PIDOF = f"pidof {PACKAGE}; echo pidof-exit=$?"
+ADB_ATTEMPTS = 3
+
+# Log lines about processes dying, printed after a failure.
+DEATH_LINE = re.compile(
+    r"ActivityManager.*(has died|Killing )|lowmemorykiller|lmkd|"
+    r"\sDEBUG\s*:|tombstone",
+    re.IGNORECASE,
+)
+DIAGNOSTIC_LINES = 80
 
 PREFIX = "BENCH| "
 ALLOWED_RESULTS = ("NOT ELIGIBLE", "INVALID")
@@ -99,6 +113,21 @@ def crash_lines(log, pids):
     return found
 
 
+def read_pidof(answer):
+    """The pids in the device's answer to PIDOF.
+
+    An empty set means the device says there is no such process. None means the
+    answer says neither.
+    """
+    words = answer.split()
+    if words == ["pidof-exit=1"]:
+        return set()
+    pids = words[:-1]
+    if words[-1:] == ["pidof-exit=0"] and pids and all(p.isdigit() for p in pids):
+        return {int(p) for p in pids}
+    return None
+
+
 def report_problems(report, sha):
     problems = []
     lines = report.splitlines()
@@ -136,6 +165,8 @@ class Phone:
         self.out = out
         self.log = out / "logcat.txt"
         self.pids = set()
+        # One set of pids for each launch the script made.
+        self.launches = []
         self.ui = ""
 
     def wait_for_boot(self, timeout=600):
@@ -146,11 +177,45 @@ class Phone:
                 raise SmokeFailure("the emulator did not boot in time")
             time.sleep(5)
 
+    def new_launch(self):
+        self.launches.append(set())
+
+    def app_pids(self):
+        """Asks again only while adb gives no answer, never after a definite one."""
+        for attempt in range(1, ADB_ATTEMPTS + 1):
+            try:
+                answer = shell(PIDOF, timeout=20)
+                pids = read_pidof(answer)
+                trouble = f"unexpected answer {answer[:200]!r}"
+            except SmokeFailure as failure:
+                pids, trouble = None, str(failure)
+            if pids is not None:
+                return pids
+            print(
+                f"adb: no answer about the app process, attempt "
+                f"{attempt}/{ADB_ATTEMPTS}: {trouble}",
+                file=sys.stderr,
+                flush=True,
+            )
+            if attempt < ADB_ATTEMPTS:
+                time.sleep(5)
+        raise SmokeFailure(
+            f"adb gave no answer in {ADB_ATTEMPTS} attempts, so it is unknown "
+            f"whether the app is running: {trouble}"
+        )
+
     def check_alive(self):
-        pid = shell("pidof", PACKAGE, check=False)
-        if not pid.split() or not all(p.isdigit() for p in pid.split()):
+        pids = self.app_pids()
+        if not pids:
             raise SmokeFailure("the app process died")
-        self.pids.update(int(p) for p in pid.split())
+        self.pids |= pids
+        if not self.launches[-1]:
+            self.launches[-1] |= pids
+        elif pids != self.launches[-1]:
+            raise SmokeFailure(
+                "the app restarted on its own: pid "
+                f"{sorted(self.launches[-1])} became {sorted(pids)}"
+            )
 
     def dump(self):
         path = "/data/local/tmp/ui.xml"
@@ -185,6 +250,57 @@ class Phone:
         return self.log.read_text(errors="replace") if self.log.exists() else ""
 
 
+def last_lines(lines):
+    if not lines:
+        return ["(none)"]
+    return [line[:400] for line in lines[-DIAGNOSTIC_LINES:]]
+
+
+def diagnostics(phone):
+    """What the log and the device say about the app's process, bounded."""
+
+    def device(*args):
+        return adb(*args, timeout=20, check=False).decode(errors="replace")
+
+    log = phone.read_log().splitlines()
+    pid_word = re.compile(rf"\b({'|'.join(map(str, sorted(phone.pids)))})\b")
+    ours = []
+    for line in log:
+        match = LOG_LINE.match(line)
+        if PACKAGE in line or (
+            match
+            and phone.pids
+            and (int(match[1]) in phone.pids or pid_word.search(match[4]))
+        ):
+            ours.append(line)
+
+    sections = {
+        "pids seen, per launch": [str([sorted(pids) for pids in phone.launches])],
+        "adb state and pidof now": [
+            device("get-state").strip() or "(no answer)",
+            device("shell", PIDOF).strip() or "(no answer)",
+        ],
+        "logcat lines naming the app or its pids": ours,
+        "logcat lines about dying processes": [l for l in log if DEATH_LINE.search(l)],
+        "events log: process deaths and kills": [
+            line
+            for line in device("logcat", "-d", "-b", "events").splitlines()
+            if re.search(r"am_(proc_died|kill|crash|anr|low_memory)", line)
+        ],
+        "kernel log: memory kills (empty if not readable)": [
+            line
+            for line in device("shell", "dmesg").splitlines()
+            if re.search(r"lowmemorykiller|out of memory|oom", line, re.IGNORECASE)
+        ],
+        "memory now": device("shell", "cat", "/proc/meminfo").splitlines()[:8],
+    }
+    out = []
+    for title, lines in sections.items():
+        out.append(f"--- {title} ---")
+        out += last_lines(lines)
+    return "\n".join(out)
+
+
 def drive(phone, apk):
     for name in ("window_animation", "transition_animation", "animator_duration"):
         shell("settings", "put", "global", f"{name}_scale", "0")
@@ -199,6 +315,7 @@ def drive(phone, apk):
 
     for start in range(1, 6):
         shell("am", "force-stop", PACKAGE)
+        phone.new_launch()
         answer = shell(
             "am", "start", "-W",
             "-a", "android.intent.action.MAIN",
@@ -259,6 +376,11 @@ def main():
         (args.out / "failure-ui.xml").write_text(phone.ui)
     finally:
         if logcat:
+            # A stream that ended by itself points at adb or the emulator.
+            if logcat.poll() is not None:
+                print(
+                    f"adb logcat had already exited: {logcat.poll()}", file=sys.stderr
+                )
             time.sleep(2)
             logcat.terminate()
             logcat.wait(timeout=30)
@@ -266,12 +388,16 @@ def main():
     log = phone.read_log()
     crashes = crash_lines(log, phone.pids)
     if crashes:
-        problems.append("crash or Flutter error in the log:\n" + "\n".join(crashes[:40]))
+        problems.append(
+            "crash or Flutter error in the log:\n" + "\n".join(crashes[:40])
+        )
     report = report_from_log(log)
     if report is not None:
         (args.out / "report.txt").write_text(report + "\n")
         print(report)
         problems += report_problems(report, args.sha)
+    if problems:
+        print(diagnostics(phone), file=sys.stderr)
     for problem in problems:
         print(f"FAILED: {problem}", file=sys.stderr)
     return 1 if problems else 0
