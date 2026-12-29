@@ -28,6 +28,15 @@ android {
         versionName = flutter.versionName
     }
 
+    // Store libflutter.so and libapp.so compressed: the download is about half
+    // as big. Android then unpacks them at install, so the installed app takes
+    // more space (see app/README.md, "APK size").
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     // One flavor per store; each APK holds only that store's billing SDK.
     flavorDimensions += "store"
     productFlavors {

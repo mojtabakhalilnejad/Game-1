@@ -86,9 +86,14 @@ APKs appear in `build/app/outputs/flutter-apk/`. Check one with
 
 ## APK size
 
-The limit is 20,000,000 bytes per APK. Release builds use `--split-debug-info`,
-which moves the Dart debug symbols out of the APK. Stack traces from such a build
-are addresses, not names.
+The limit is 20,000,000 bytes per APK. Two settings keep the app under it:
+
+- The native libraries are stored compressed (`useLegacyPackaging` in
+  `android/app/build.gradle.kts`). The download is much smaller, but Android
+  unpacks the libraries at install, so the installed app takes about the APK
+  size plus 14 to 18 MB. The limit is on the APK only.
+- Release builds use `--split-debug-info`, which moves the Dart debug symbols
+  out of the APK. Stack traces from such a build are addresses, not names.
 
 To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
 run that built that APK (symbols of any other build do not work), save the whole
