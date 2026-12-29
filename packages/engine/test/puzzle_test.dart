@@ -25,7 +25,7 @@ const puzzles = <String, (List<GameAction>, GameAction, GameAction)>{
   'pz_contra': (
     [...toHub, ChooseOption('opt_contra')],
     SubmitEvidence('ev_two'),
-    SubmitEvidence('ev_three'),
+    SubmitEvidence('ev_one'),
   ),
   'pz_image': (
     [...toHub, ChooseOption('opt_image')],

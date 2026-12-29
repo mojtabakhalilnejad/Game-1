@@ -1,6 +1,8 @@
 import 'actions.dart';
 import 'code_normalisation.dart';
 import 'events.dart';
+import 'integrity.dart';
+import 'limits.dart';
 import 'scenario.dart';
 import 'scenario_exception.dart';
 import 'state.dart';
@@ -14,6 +16,9 @@ enum Rejection {
   /// The state belongs to another case or does not fit this package.
   incompatibleState,
   storyEnded,
+
+  /// The evidence is a candidate of this puzzle but not collected yet.
+  evidenceNotCollected,
 
   /// This kind of action does not fit the current node or puzzle.
   wrongAction,
@@ -33,6 +38,12 @@ enum Rejection {
   accusationAlreadySubmitted,
   threadLocked,
   automaticChainTooLong,
+
+  /// A puzzle would open without the evidence it needs.
+  puzzleEvidenceMissing,
+
+  /// `add_to_flag` would take a flag beyond [maxSafeInteger].
+  flagOutOfRange,
 }
 
 /// The result of an action. If [rejection] is set, [state] is the unchanged
@@ -111,7 +122,7 @@ class Engine {
   List<ChoiceOption> availableOptions(GameState state) {
     final node = scenario.nodes[state.nodeId];
     return _fits(state) && node is ChoiceNode
-        ? _Draft(scenario, state).available(node)
+        ? List.unmodifiable(_Draft(scenario, state).available(node))
         : const [];
   }
 
@@ -124,19 +135,23 @@ class Engine {
         : const [];
   }
 
-  bool _fits(GameState state) =>
-      state.caseId == scenario.info.id &&
-      scenario.nodes.containsKey(state.nodeId) &&
-      state.flags.length == scenario.flags.length &&
-      scenario.flags.entries.every(
-        (flag) => state.flags[flag.key].runtimeType == flag.value.runtimeType,
-      ) &&
-      state.hintsUsed.entries.every((used) {
-        final puzzle = scenario.puzzles[used.key];
-        return puzzle != null &&
-            used.value >= 1 &&
-            used.value <= puzzle.hints.length;
-      });
+  /// The evidence the player can submit now: the collected candidates of the
+  /// open contradiction puzzle. Empty anywhere else. Show only these.
+  List<String> availableEvidence(GameState state) {
+    if (!_fits(state)) return const [];
+    final node = scenario.nodes[state.nodeId];
+    if (node is! PuzzleNode || state.solvedPuzzles.contains(node.puzzle)) {
+      return const [];
+    }
+    final puzzle = scenario.puzzles[node.puzzle];
+    if (puzzle is! ContradictionPuzzle ||
+        !state.evidence.contains(puzzle.solution)) {
+      return const [];
+    }
+    return List.unmodifiable(puzzle.candidates.where(state.evidence.contains));
+  }
+
+  bool _fits(GameState state) => checkState(state, scenario) == null;
 
   void _apply(_Draft draft, Node node, GameAction action) {
     switch (node) {
@@ -179,6 +194,9 @@ class Engine {
       );
     }
 
+    // Before anything else, hints too: only a puzzle that could open counts.
+    draft.requireEvidence(puzzle);
+
     if (action is RequestHint) {
       _revealHint(draft, puzzle);
       return;
@@ -208,6 +226,9 @@ class Engine {
             : null;
       case (final ContradictionPuzzle p, SubmitEvidence(:final evidenceId)):
         require(p.candidates.contains(evidenceId));
+        if (!draft.evidence.contains(evidenceId)) {
+          throw const _Refused(Rejection.evidenceNotCollected);
+        }
         next = evidenceId == p.solution ? node.next : null;
       case (final ImageComparePuzzle p, SubmitRegion(:final regionId)):
         require(p.regions.any((r) => r.id == regionId));
@@ -346,6 +367,7 @@ class _Draft {
           return;
         case PuzzleNode():
           if (!solvedPuzzles.contains(node.puzzle)) {
+            requireEvidence(scenario.puzzles[node.puzzle]!);
             events.add(PuzzleOpened(node.id, node.puzzle));
             return;
           }
@@ -368,6 +390,18 @@ class _Draft {
   void _requireOpen(String thread) {
     if (!threads.contains(thread)) {
       throw const _Refused(Rejection.threadLocked);
+    }
+  }
+
+  /// The same requirement as the validator's `PUZZLE_EVIDENCE_MISSING`.
+  void requireEvidence(Puzzle puzzle) {
+    final needed = switch (puzzle) {
+      ImageComparePuzzle(evidence: final compared) => compared,
+      ContradictionPuzzle(:final solution) => [solution],
+      CodePuzzle() || OrderPuzzle() || AccusationPuzzle() => const <String>[],
+    };
+    if (!needed.every(evidence.contains)) {
+      throw const _Refused(Rejection.puzzleEvidenceMissing);
     }
   }
 
@@ -403,7 +437,11 @@ class _Draft {
       case SetFlag(:final flag, :final value):
         flags[flag] = value;
       case AddToFlag(:final flag, :final by):
-        flags[flag] = (flags[flag]! as int) + by;
+        final sum = (flags[flag]! as int) + by;
+        if (!isSafeInteger(sum)) {
+          throw const _Refused(Rejection.flagOutOfRange);
+        }
+        flags[flag] = sum;
       case AddEvidence(evidence: final id):
         addNew(evidence, id, EvidenceAdded(id));
       case RevealTimeline(:final entry):
