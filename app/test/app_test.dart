@@ -1,28 +1,52 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:game_app/chat_screen.dart';
+import 'package:game_app/proof/chat_screen.dart';
+import 'package:game_app/proof/gallery_screen.dart';
 import 'package:game_app/main.dart';
-import 'package:game_app/platform_info.dart';
-import 'package:game_app/report_screen.dart';
-import 'package:game_app/sample_messages.dart';
-import 'package:game_app/strings.dart';
-import 'package:game_app/theme.dart';
+import 'package:game_app/proof/proof_screen.dart';
+import 'package:game_app/ui/display_text.dart';
+import 'package:game_app/proof/platform_info.dart';
+import 'package:game_app/proof/report_screen.dart';
+import 'package:game_app/proof/sample_messages.dart';
+import 'package:game_app/ui/strings.dart';
+import 'package:game_app/ui/theme/theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support.dart';
+
+class CountingPlatform extends FakePlatform {
+  CountingPlatform();
+
+  int coldStarts = 0;
+
+  @override
+  Future<ColdStartInfo?> coldStart(String commit) {
+    coldStarts++;
+    return super.coldStart(commit);
+  }
+}
+
+Future<void> openProof(
+  WidgetTester tester, {
+  PlatformInfo platform = const FakePlatform(),
+}) async {
+  await tester.pumpWidget(MainApp(platform: platform, developerTools: true));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(Strings.developerTools));
+  await tester.pumpAndSettle();
+}
 
 Future<void> openChat(
   WidgetTester tester, {
   PlatformInfo platform = const FakePlatform(),
 }) async {
-  await tester.pumpWidget(MainApp(platform: platform));
-  await tester.pumpAndSettle();
+  await openProof(tester, platform: platform);
   await tester.tap(find.text(Strings.openChat));
   await tester.pumpAndSettle();
 }
 
 void main() {
-  setUpAll(loadVazirmatn);
+  setUpAll(loadFonts);
 
   test('500 messages mix the required content', () {
     final messages = generateMessages();
@@ -39,11 +63,59 @@ void main() {
     expect(startsLeftToRight('123'), isFalse);
   });
 
+  testWidgets('store builds show no developer tools', (tester) async {
+    await tester.pumpWidget(
+      const MainApp(platform: FakePlatform(), developerTools: false),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(Strings.noCasesTitle), findsOneWidget);
+    expect(find.text(Strings.developerTools), findsNothing);
+    expect(find.text(Strings.gallery), findsNothing);
+    expect(find.byType(ProofScreen), findsNothing);
+  });
+
+  // Also true under `flutter test --flavor bazaar` and `--flavor myket`.
+  testWidgets('only the mock flavor turns developer tools on', (tester) async {
+    await tester.pumpWidget(const MainApp(platform: FakePlatform()));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(Strings.developerTools),
+      appFlavor == 'mock' ? findsOneWidget : findsNothing,
+    );
+  });
+
+  testWidgets('the mock home opens the gallery, also at 200% text', (
+    tester,
+  ) async {
+    setScreen(tester, 320, textScale: 2);
+    await tester.pumpWidget(
+      const MainApp(platform: FakePlatform(), developerTools: true),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text(Strings.gallery));
+    // The gallery's loading and typing samples never settle.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(GalleryScreen), findsOneWidget);
+    for (var i = 0; i < 12; i++) {
+      await tester.drag(find.byType(ListView), const Offset(0, -500));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('the mock app records the cold start at launch', (tester) async {
+    final platform = CountingPlatform();
+    await tester.pumpWidget(MainApp(platform: platform, developerTools: true));
+    await tester.pumpAndSettle();
+    expect(platform.coldStarts, 1);
+  });
+
   testWidgets('home names the store and cold start, right to left', (
     tester,
   ) async {
-    await tester.pumpWidget(const MainApp(platform: FakePlatform()));
-    await tester.pumpAndSettle();
+    await openProof(tester);
     expect(find.text('mock'), findsOneWidget);
     expect(find.textContaining('1234 ms'), findsOneWidget);
     expect(find.textContaining('۲ از ۵'), findsOneWidget);
@@ -54,10 +126,7 @@ void main() {
   });
 
   testWidgets('a missing cold start is labelled unavailable', (tester) async {
-    await tester.pumpWidget(
-      const MainApp(platform: FakePlatform(coldStartInfo: null)),
-    );
-    await tester.pumpAndSettle();
+    await openProof(tester, platform: const FakePlatform(coldStartInfo: null));
     expect(
       find.text('${Strings.coldStart}: ${Strings.unavailable}'),
       findsOneWidget,
@@ -69,14 +138,12 @@ void main() {
     (ColdStartStatus.notCold, null, Strings.notColdStart),
   ]) {
     testWidgets('home labels a ${status.name} start', (tester) async {
-      await tester.pumpWidget(
-        MainApp(
-          platform: FakePlatform(
-            coldStartInfo: ColdStartInfo(status: status, ms: ms),
-          ),
+      await openProof(
+        tester,
+        platform: FakePlatform(
+          coldStartInfo: ColdStartInfo(status: status, ms: ms),
         ),
       );
-      await tester.pumpAndSettle();
       expect(find.textContaining(shown), findsOneWidget);
     });
   }
@@ -109,7 +176,7 @@ void main() {
     await tester.tap(button);
     await tester.pump();
     expect(find.text(Strings.benchmarkInterrupted), findsNothing);
-    await tester.pageBack();
+    await tester.tap(find.byTooltip(Strings.back));
     await tester.pumpAndSettle();
   });
 
@@ -211,7 +278,7 @@ void main() {
     await openChat(tester);
     await tester.tap(find.byKey(const Key('benchmark-button')));
     await tester.pump(const Duration(seconds: 1));
-    await tester.pageBack();
+    await tester.tap(find.byTooltip(Strings.back));
     await tester.pumpAndSettle();
     expect(find.byType(ChatScreen), findsNothing);
     expect(tester.takeException(), isNull);
@@ -280,7 +347,7 @@ void main() {
         await tester.pump();
         expect(tester.takeException(), isNull);
       }
-      await tester.pageBack();
+      await tester.tap(find.byTooltip(Strings.back));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(

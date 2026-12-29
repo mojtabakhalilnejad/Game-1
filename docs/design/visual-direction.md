@@ -17,6 +17,18 @@
 
 Realism comes from believable documents, light and sound, not from photos of real people. Final art style for characters is open: illustrated portraits are recommended, because they are consistent across cases and avoid real likenesses.
 
+## In the app
+Tokens are in `app/lib/ui/theme/tokens.dart`; `app/test/theme_test.dart` checks contrast (WCAG AA). Three colours are limited by it:
+
+| Colour | Limit |
+|---|---|
+| Lapis | 2.2:1 on ink: a fill behind light text or a border on paper, never text or a control's only edge on a dark surface |
+| Turquoise, amber | Under 3:1 on paper: not used on documents, whose text is ink or lapis |
+
+Added tones: light text `#ECE4D0`, muted text `#A9B8B8`, raised surfaces `#14262C` and `#2A2619`, control edge `#5F8A8C`. There is no red: errors are told apart by icon and words.
+
+Incoming messages are on the right and the player's on the left, as in the chat screenshot. A found clue is filled with a solid turquoise edge and a pin; a conclusion has a dashed amber edge, a question mark and the words «ثابت‌نشده». Gulzar is for short manuscript lines only.
+
 ## Screens
 | Home | Chat | Evidence |
 |---|---|---|

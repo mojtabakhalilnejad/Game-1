@@ -1,5 +1,5 @@
 name: game_app
-description: "Technology proof for the detective game client (ADR 0001)."
+description: "Client of the detective game."
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -23,6 +23,8 @@ flutter:
   default-flavor: mock
   assets:
     - assets/fonts/OFL.txt
+    - assets/fonts/OFL-Lalezar.txt
+    - assets/fonts/OFL-Gulzar.txt
   fonts:
     - family: Vazirmatn
       fonts:
@@ -32,3 +34,9 @@ flutter:
           weight: 500
         - asset: assets/fonts/Vazirmatn-Bold.ttf
           weight: 700
+    - family: Lalezar
+      fonts:
+        - asset: assets/fonts/Lalezar-Regular.ttf
+    - family: Gulzar
+      fonts:
+        - asset: assets/fonts/Gulzar-Regular.ttf

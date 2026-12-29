@@ -62,7 +62,11 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Saves | 95,052 |
 | Engine review fixes | 130,409 |
 | Merge and history | 140,939 |
-| **Total** | **937,834** |
+| Save upgrade fixes | 104,027 |
+| History limit fix | 61,179 |
+| Engine and validator parity | 167,931 |
+| Theme and components | 191,621 |
+| **Total** | **1,462,592** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 

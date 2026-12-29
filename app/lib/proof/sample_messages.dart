@@ -1,4 +1,8 @@
 /// Invented, generic chat lines that stress Persian and mixed-direction text.
+library;
+
+import '../ui/display_text.dart';
+
 class SampleMessage {
   const SampleMessage({
     required this.number,
@@ -30,19 +34,7 @@ const _templates = <String>[
   'OK 👍',
 ];
 
-/// Direction of the first strong letter, so an English message keeps its
-/// punctuation at the right end. Digits and punctuation are skipped.
-bool startsLeftToRight(String text) {
-  final strong = RegExp(r'[A-Za-z\u0621-\u064A\u066E-\u06D3]').firstMatch(text);
-  return strong != null && strong[0]!.codeUnitAt(0) < 0x0600;
-}
-
 String _two(int value) => value.toString().padLeft(2, '0');
-
-String toPersianDigits(String text) => text.replaceAllMapped(
-  RegExp('[0-9]'),
-  (m) => String.fromCharCode(0x06F0 + int.parse(m[0]!)),
-);
 
 List<SampleMessage> generateMessages([int count = 500]) {
   return List.generate(count, (i) {

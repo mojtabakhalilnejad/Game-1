@@ -2,8 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'strings.dart';
-import 'theme.dart';
+import '../ui/strings.dart';
+import '../ui/theme/theme.dart';
 
 class ReportScreen extends StatelessWidget {
   const ReportScreen({
@@ -29,7 +29,7 @@ class ReportScreen extends StatelessWidget {
                 child: Text(
                   Strings.debugWarning,
                   style: TextStyle(
-                    color: inkAmber,
+                    color: AppColors.amber,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

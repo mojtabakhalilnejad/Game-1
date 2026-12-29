@@ -2,21 +2,38 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:game_app/benchmark_stats.dart';
-import 'package:game_app/platform_info.dart';
+import 'package:game_app/proof/benchmark_stats.dart';
+import 'package:game_app/proof/platform_info.dart';
 
-Future<void> loadVazirmatn() async {
-  final loader = FontLoader('Vazirmatn');
-  for (final weight in ['Regular', 'Medium', 'Bold']) {
-    final bytes = File('assets/fonts/Vazirmatn-$weight.ttf').readAsBytesSync();
-    loader.addFont(Future.value(ByteData.sublistView(bytes)));
+/// The bundled fonts and the icon font; tests would otherwise draw boxes.
+Future<void> loadFonts() async {
+  Future<void> load(String family, List<String> files) {
+    final loader = FontLoader(family);
+    for (final file in files) {
+      final bytes = File('assets/fonts/$file.ttf').readAsBytesSync();
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+    }
+    return loader.load();
   }
-  await loader.load();
+
+  await load('Vazirmatn', [
+    for (final weight in ['Regular', 'Medium', 'Bold']) 'Vazirmatn-$weight',
+  ]);
+  await load('Lalezar', ['Lalezar-Regular']);
+  await load('Gulzar', ['Gulzar-Regular']);
+  final icons = FontLoader('MaterialIcons')
+    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await icons.load();
 }
 
-void setScreen(WidgetTester tester, double width, {double textScale = 1}) {
+void setScreen(
+  WidgetTester tester,
+  double width, {
+  double textScale = 1,
+  double height = 720,
+}) {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = Size(width, 720);
+  tester.view.physicalSize = Size(width, height);
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);

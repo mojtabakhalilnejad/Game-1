@@ -40,6 +40,8 @@ The game is a text, list, image and audio interface, not a simulation. The decid
 
 Neither proves performance.
 
+Smoke test result, 2026-12-29, commit `767e175`, reported by the reviewer: Samsung SM-F956B, Android 16, arm64, 11.4 GiB usable, 60 Hz. Installed, ran and reported; NOT ELIGIBLE, as expected. Frames over 16.7 ms and over 33 ms: 0.06% each. Lost refreshes: 0.33%. Memory: 183.2 MB. One frame took 114.1 ms and one gap 116.8 ms, both over the 100 ms limit. To do: profile that pause on the real chat screen. The limits stay as they are.
+
 Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release build, model and OS build named in the report. Stop and reopen this decision if any of these fails:
 1. Release APK without media is 20 MB or less per ABI.
 2. Performance on that phone, with a chat of 500 mixed Persian and Latin messages (exact rules below):
@@ -51,7 +53,7 @@ Test phone: a real arm device, Android 7 to 8, 2 GB of memory, release build, mo
 4. Vazirmatn renders half-spaces, Persian digits, times and mixed-direction text correctly in golden tests.
 
 ### Exact rules for check 2
-Constants are in `Limits` (`app/lib/benchmark_stats.dart`). The app applies them and prints one result with reasons. The first that applies wins: INVALID, NOT ELIGIBLE, FAIL, N/A, PASS.
+Constants are in `Limits` (`app/lib/proof/benchmark_stats.dart`). The app applies them and prints one result with reasons. The first that applies wins: INVALID, NOT ELIGIBLE, FAIL, N/A, PASS.
 
 - **Gaps:** differences between the vsync start times of consecutive frames. A gap loses max(0, round(gap x refresh rate) - 1) refreshes. The time from the window start to the first frame (which loses round(gap x rate)) and from the last frame to the window end also count. Total span, vsync start to raster finish, is information only.
 - **Rounding and jitter:** a gap is rounded to the nearest whole number of refreshes, a half rounding up. A gap that differs from a whole number of refreshes by less than half a refresh (8.33 ms at 60 Hz, 5.56 ms at 90 Hz) counts as that number, so such jitter is tolerated; a gap of 1.5 refreshes or more loses one. There is no other tolerance.

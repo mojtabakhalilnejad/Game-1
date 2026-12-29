@@ -6,13 +6,13 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'benchmark_stats.dart';
-import 'message_bubble.dart';
+import 'sample_bubble.dart';
 import 'platform_info.dart';
 import 'report.dart';
 import 'report_screen.dart';
 import 'sample_messages.dart';
-import 'strings.dart';
-import 'theme.dart';
+import '../ui/strings.dart';
+import '../ui/theme/theme.dart';
 
 const benchmarkDuration = Duration(microseconds: Limits.windowUs);
 
@@ -194,7 +194,7 @@ class _ChatScreenState extends State<ChatScreen>
           reverse: true,
           itemCount: _messages.length,
           itemBuilder: (context, index) =>
-              MessageBubble(message: _messages[_messages.length - 1 - index]),
+              SampleBubble(message: _messages[_messages.length - 1 - index]),
         ),
       ),
       bottomNavigationBar: SafeArea(
@@ -210,7 +210,7 @@ class _ChatScreenState extends State<ChatScreen>
                   child: Text(
                     Strings.benchmarkInterrupted,
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: inkAmber),
+                    style: TextStyle(color: AppColors.amber),
                   ),
                 ),
               FilledButton(

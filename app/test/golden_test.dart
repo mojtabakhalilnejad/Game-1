@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:game_app/message_bubble.dart';
-import 'package:game_app/sample_messages.dart';
-import 'package:game_app/theme.dart';
+import 'package:game_app/proof/sample_bubble.dart';
+import 'package:game_app/proof/sample_messages.dart';
+import 'package:game_app/ui/theme/theme.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support.dart';
@@ -16,7 +16,7 @@ Widget app(Widget child) => MaterialApp(
 );
 
 void main() {
-  setUpAll(loadVazirmatn);
+  setUpAll(loadFonts);
 
   testWidgets('Persian specimen', (tester) async {
     setScreen(tester, 420);
@@ -76,7 +76,7 @@ void main() {
         ListView(
           children: [
             for (final (i, text) in texts.indexed)
-              MessageBubble(
+              SampleBubble(
                 message: SampleMessage(
                   number: i,
                   text: text,
@@ -101,7 +101,7 @@ void main() {
       app(
         ListView(
           children: [
-            for (final m in messages.skip(1)) MessageBubble(message: m),
+            for (final m in messages.skip(1)) SampleBubble(message: m),
           ],
         ),
       ),

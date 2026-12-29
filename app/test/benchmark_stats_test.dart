@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:game_app/benchmark_stats.dart';
-import 'package:game_app/platform_info.dart';
-import 'package:game_app/report.dart';
+import 'package:game_app/proof/benchmark_stats.dart';
+import 'package:game_app/proof/platform_info.dart';
+import 'package:game_app/proof/report.dart';
 
 import 'support.dart';
 
