@@ -2,7 +2,7 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "engine": {
    "min": "0.1.0",
    "max_exclusive": "0.2.0"
@@ -139,6 +139,13 @@
    "title_key": "ev.ev_empty_frame.title",
    "body_key": "ev.ev_empty_frame.body",
    "asset": "img_empty_frame"
+  },
+  {
+   "id": "ev_tile",
+   "kind": "photo",
+   "title_key": "ev.ev_tile.title",
+   "body_key": "ev.ev_tile.body",
+   "asset": "img_tile"
   },
   {
    "id": "ev_outage_notice",
@@ -891,6 +898,11 @@
    "from": "taraneh",
    "text_key": "node.h_d3",
    "asset": "img_tile",
+   "effects": [
+    {
+     "add_evidence": "ev_tile"
+    }
+   ],
    "next": "p_lock"
   },
   {
