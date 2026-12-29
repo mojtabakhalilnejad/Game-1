@@ -386,6 +386,24 @@ class ValidatorTest(unittest.TestCase):
         self.case["assets"][0]["path"] = "assets/pic.gif"
         self.assertCode("ASSET_FORMAT")
 
+    def test_a_damaged_file_is_not_accepted_for_its_suffix(self):
+        for kind, name in (("audio", "a.ogg"), ("video", "a.mp4"), ("audio", "a.png"),
+                           ("image", "a.ogg")):
+            with self.subTest(kind=kind, name=name):
+                self.use_image(name, b"OggS damaged")
+                self.case["assets"][0]["kind"] = kind
+                self.assertCode("ASSET_FORMAT")
+
+    def test_upper_case_suffix(self):
+        self.use_image("a.PNG", picture("PNG"))
+        self.assertCode("ASSET_FORMAT")
+
+    def test_planned_file_that_exists(self):
+        for kind in ("image", "audio", "video"):
+            with self.subTest(kind):
+                self.case["assets"][0].update(kind=kind, status="planned")
+                self.assertCode("ASSET_PLANNED")  # an error without --release
+
     def use_image(self, name, data):
         (self.root / self.case["assets"][0]["path"]).unlink()  # no longer named
         (self.root / "assets" / name).write_bytes(data)

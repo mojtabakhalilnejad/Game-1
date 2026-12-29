@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 import re
@@ -380,6 +381,22 @@ class SameAsElsewhereTest(unittest.TestCase):
         self.assertEqual(
             tuple(re.findall(r'"(\.\w+)":', table)), private_cases.MEDIA
         )
+
+    def test_media_names_match_the_shared_examples(self):
+        fixture = ROOT / "packages/engine/test/fixtures/packages.json"
+        checked = 0
+        for case in json.loads(fixture.read_text(encoding="utf-8"))["cases"]:
+            if not case["name"].startswith("media: "):
+                continue
+            asset = case["ops"][0][2]
+            # A leading dot is refused here whatever follows it.
+            hidden = asset["path"].rsplit("/", 1)[-1].startswith(".")
+            if asset["kind"] == "image" and asset["status"] == "final" and not hidden:
+                with self.subTest(asset["path"]):
+                    checked += 1
+                    self.assertEqual(private_cases.allowed_in_case(asset["path"]),
+                                     case["engine"] == "ok")
+        self.assertGreater(checked, 8)
 
     def test_the_download_limit_is_that_of_ci(self):
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")

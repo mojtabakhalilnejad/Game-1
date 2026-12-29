@@ -416,9 +416,11 @@ SIGNATURES = {
     ".png": ((0, b"\x89PNG\r\n\x1a\n"),),
     ".jpg": ((0, b"\xff\xd8\xff"),),
     ".jpeg": ((0, b"\xff\xd8\xff"),),
-    ".ogg": ((0, b"OggS"),),
 }
-IMAGE_SUFFIXES = (".webp", ".png", ".jpg", ".jpeg")
+# A finished asset is an 'image' whose path ends in one of these, in lower case,
+# as in the engine's loader and tool/private_cases.py. Nothing here decodes or
+# plays audio or video, so those can only be 'planned'.
+IMAGE_SUFFIXES = tuple(SIGNATURES)
 PIL_FORMATS = {".webp": "WEBP", ".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG"}
 PNG_END = b"\0\0\0\0IEND\xaeB`\x82"
 # The one place this limit is set. A decoded picture takes width x height x 4
@@ -430,17 +432,14 @@ MAX_IMAGE_SIDE = 2048
 
 
 def check_media_file(asset, file, where, report):
-    suffix = file.suffix.lower()
-    if asset["kind"] == "image" and suffix not in IMAGE_SUFFIXES:
-        report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a WebP, PNG or JPEG name")
-        return
+    suffix = asset["path"][asset["path"].rindex("."):]
     try:
         with file.open("rb") as handle:
             head = handle.read(32)
         if not all(head[at:at + len(magic)] == magic
-                   for at, magic in SIGNATURES.get(suffix, ())):
+                   for at, magic in SIGNATURES[suffix]):
             report.add("ASSET_FORMAT", where, f"'{asset['path']}' is not a {suffix[1:]} file")
-        elif asset["kind"] == "image":
+        else:
             check_image(file, head, asset["path"], where, report)
     # A decoder can fail in many ways; bad input is a finding, never a crash.
     except Exception as exc:
@@ -478,7 +477,7 @@ def check_image(file, head, path, where, report):
     def animated():
         report.add("ASSET_ANIMATED", where, f"'{path}' is animated or has several frames")
 
-    kind = PIL_FORMATS[file.suffix.lower()]
+    kind = PIL_FORMATS[path[path.rindex("."):]]
     if kind == "WEBP":
         header = webp_header(head)
         if header is None:
@@ -549,8 +548,17 @@ def check_assets(case, root, release, report):
             report.add("ASSET_PATH", where, f"'{raw}' has an empty or '.' part")
             continue
         if asset["status"] == "planned":
-            add = report.add if release else report.warn
-            add("ASSET_PLANNED", where, f"'{raw}' is still planned")
+            # The app bundles whatever is there, and a planned file is not checked.
+            if (root / raw).is_file():
+                report.add("ASSET_PLANNED", where,
+                           f"'{raw}' is planned but the file exists; finish it or remove it")
+            else:
+                add = report.add if release else report.warn
+                add("ASSET_PLANNED", where, f"'{raw}' is still planned")
+        elif asset["kind"] != "image" or not raw.endswith(IMAGE_SUFFIXES):
+            report.add("ASSET_FORMAT", where,
+                       f"'{raw}' is finished: only kind 'image' ending in "
+                       f"{', '.join(IMAGE_SUFFIXES)} can ship")
         elif not (root / raw).is_file() or not spelled(root, raw):
             report.add("ASSET_MISSING", where, f"'{raw}' is final but the file does not exist")
         else:

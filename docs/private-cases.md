@@ -28,7 +28,8 @@ tool, the script refuses:
   `../cases/<name>` for every folder in `cases/`;
 - in `cases/`, anything but case folders (lower case letters, digits, `_`, `-`);
 - in a case, any file but `pubspec.yaml`, `case.json`, `locales/*.json` and
-  `.webp`, `.png`, `.jpg`, `.jpeg` or `.ogg` files under `assets/`. The
+  `.webp`, `.png`, `.jpg` or `.jpeg` files (lower case) under `assets/`; audio
+  and video cannot ship for now. The
   validator, run before any Flutter or Dart tool, then refuses every file the
   case does not name (`PACKAGE_UNLISTED_FILE`);
 - in a case's `pubspec.yaml`, any key but `name`, `description`, `publish_to`,

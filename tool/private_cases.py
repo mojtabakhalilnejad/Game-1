@@ -35,8 +35,8 @@ CASE_ONE = ("case_nilan_folio", "../engine/scenarios/nilan-folio")
 FOLDER = r"[a-z0-9]+([_-][a-z0-9]+)*"
 # One part of a file or asset path: no leading dot, space, '%' or backslash.
 PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
-# The suffixes of SIGNATURES in tools/validator/validate.py.
-MEDIA = (".webp", ".png", ".jpg", ".jpeg", ".ogg")
+# The suffixes of SIGNATURES in tools/validator/validate.py, in lower case only.
+MEDIA = (".webp", ".png", ".jpg", ".jpeg")
 # Bytes of one APK file, as .github/workflows/android.yml.
 DOWNLOAD_LIMIT = 20_000_000
 
@@ -140,7 +140,7 @@ def allowed_in_case(name):
         return True
     if not re.fullmatch(rf"assets/({PART}/)*({PART})?", name):
         return False
-    return name.endswith("/") or name.lower().endswith(MEDIA)
+    return name.endswith("/") or name.endswith(MEDIA)
 
 
 def check_keys(path, data, required, optional=()):
