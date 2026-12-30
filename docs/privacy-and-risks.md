@@ -2,7 +2,7 @@
 
 ## Privacy model
 - The app asks for no access to messages, contacts, files, location, camera, microphone or phone calls. All of these are simulated.
-- First store version: no network use and no analytics. The points below on analytics and purchases are for later versions.
+- First store version: no network use, no analytics, no purchases and no store SDK. CI checks the permissions of each finished APK. The points below on analytics and purchases are for later versions.
 - Saved games stay on the phone. If the local profile is built ([ADR 0003](adr/0003-local-profile-and-scores.md)), its random player id, optional nickname and scores also stay there, are never sent, and can be deleted by the player.
 - Expected Android permissions for later versions: internet, and the store's billing permission. Nothing else without a recorded decision.
 - No account. A random install id, resettable in settings, is the only identifier.

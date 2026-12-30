@@ -320,7 +320,7 @@ def check_apks(engine, app, cases, count):
         print(f"{path.name}: {size} bytes, download limit {DOWNLOAD_LIMIT}")
         if size > DOWNLOAD_LIMIT:
             raise Failed(f"{path.name} is over the download limit")
-    run([sys.executable, engine / "tool/check_apk_billing.py", "mock", *apks], app)
+    run([sys.executable, engine / "tool/check_apk_billing.py", *apks], app)
     # 16 KB page alignment and computed installed size.
     run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
          *apks], app)
