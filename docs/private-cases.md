@@ -58,7 +58,9 @@ The script checks the data-only rule, the pin, that the public tree has no
 change before or after except `app/pubspec_overrides.yaml` and
 `app/pubspec.lock`, and that the lock changed only by the cases. It validates
 each case, has the engine play every route and reach every ending, loads all
-cases in the app and, with `--apk`, builds the mock APKs and applies the public
+cases in the app and, with `--apk`, builds the mock APKs as private test builds:
+their id `ir.gameone.game_app.mock.privatetest` and their name keep them apart
+from the public mock app, so both can be installed at once. It applies the public
 CI's checks: each at most 20,000,000 bytes to download, no store SDK,
 the mock manifest (id, permissions, not debuggable), and
 `tool/check_apk_native.py` (installed size, 16 KB alignment). Last,
