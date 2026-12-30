@@ -1,10 +1,13 @@
 /// One case being played: loads, applies actions and saves.
 library;
 
+import 'dart:async';
+
 import 'package:detective_engine/detective_engine.dart';
 import 'package:detective_engine/save_files.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../access/case_access.dart';
 import 'case_bundle.dart';
 import 'player_profile.dart';
 import 'projection.dart';
@@ -77,14 +80,30 @@ class Report {
 /// kills the process first, the previous save is still whole.
 class GameSession extends ChangeNotifier {
   /// Use one [SaveFiles] for the whole app: it keeps reads and writes in order.
-  /// Without a [profile] finished runs are not recorded.
-  GameSession(this.bundle, this.saves, {this.profile}) {
+  /// Without a [profile] finished runs are not recorded; without [access]
+  /// nothing is locked.
+  GameSession(this.bundle, this.saves, {this.profile, this.access}) {
     profile?.attach(this);
+    access?.addListener(_onAccess);
   }
 
   final CaseBundle bundle;
   final SaveFiles saves;
   final PlayerProfile? profile;
+  final CaseAccess? access;
+
+  /// A locked case is neither loaded nor started (ADR 0004).
+  bool get isLocked => switch (access?.stateOf(bundle.scenario.info.id)) {
+    null || CaseOpen() => false,
+    _ => true,
+  };
+
+  /// [open] was asked for while locked.
+  bool _waiting = false;
+
+  void _onAccess() {
+    if (_waiting && !isLocked) unawaited(open());
+  }
 
   SessionState _state = const SessionLoading();
   SessionState get state => _state;
@@ -164,6 +183,9 @@ class GameSession extends ChangeNotifier {
 
   /// Loads the save, or starts the case if there is none.
   Future<void> open() async {
+    // It stays [SessionLoading] until the case is open.
+    _waiting = isLocked;
+    if (_waiting) return;
     final generation = ++_generation;
     _show(const SessionLoading());
     final result = await saves.load(bundle.scenario);
@@ -222,7 +244,7 @@ class GameSession extends ChangeNotifier {
   /// could not be set aside; the state is then as before.
   Future<bool> startOver() async {
     final before = _state;
-    if (before is SessionLoading) return false;
+    if (before is SessionLoading || isLocked) return false;
     final generation = ++_generation;
     _show(const SessionLoading());
     final result = await saves.startOver(bundle.scenario.info.id);
@@ -308,6 +330,7 @@ class GameSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     profile?.detach(this);
+    access?.removeListener(_onAccess);
     super.dispose();
   }
 }

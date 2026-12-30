@@ -131,6 +131,34 @@ abstract final class Strings {
   static const continueCase = 'ادامهٔ پرونده';
   static const openCase = 'باز کردن پرونده';
 
+  // A locked case (ADR 0004).
+  static const caseLocked = 'قفل';
+  static const unlockWithAd = 'باز کردن با دیدن یک تبلیغ';
+  static const unlockExplain =
+      'با یک بار دیدن کامل تبلیغ، این پرونده برای همیشه روی این گوشی باز می‌شود.';
+  static const adShowing = 'در حال نمایش تبلیغ…';
+  static const caseUnlocked = 'پرونده باز شد.';
+  static const adDismissed = 'تبلیغ تا آخر دیده نشد؛ پرونده هنوز قفل است.';
+  static const adUnavailable =
+      'الان تبلیغی در دسترس نیست. اینترنت را بررسی کنید و دوباره تلاش کنید.';
+  static const adFailed =
+      'تبلیغ نمایش داده نشد؛ پرونده هنوز قفل است. دوباره تلاش کنید.';
+  static const unlockNotStored =
+      'پرونده باز است، ولی این باز شدن ذخیره نشد؛ شاید بعد از بستن برنامه دوباره تبلیغ بخواهد.';
+  static const accessBadRules =
+      'اطلاعات قفل پرونده‌ها در این نسخه خراب است. برنامه را به‌روز کنید.';
+  static const accessNewer =
+      'فهرست پرونده‌های بازشده را نسخهٔ تازه‌تری از برنامه نوشته است. برنامه را به‌روز کنید. چیزی پاک نشده است.';
+  static const accessUnreadable =
+      'فهرست پرونده‌های بازشده خوانده نشد. چیزی پاک نشده است.';
+
+  // The mock build's stand-in for an ad.
+  static const standInAd = 'تبلیغ آزمایشی';
+  static const standInAdExplain =
+      'این تبلیغ واقعی نیست و فقط در نسخهٔ آزمایشی دیده می‌شود.';
+  static const standInAdFinish = 'تا آخر دیدم';
+  static const standInAdClose = 'بستن تبلیغ';
+
   // Case screens.
   static const navMessages = 'پیام‌ها';
   static const navEvidence = 'مدارک';

@@ -53,14 +53,16 @@ Route<void> caseRoute(CaseView view) => MaterialPageRoute<void>(
 );
 
 void openCase(BuildContext context, CaseView view) {
-  if (!isOnTop(context)) return;
+  if (!isOnTop(context) || view.session.isLocked) return;
   unawaited(Navigator.of(context).push(caseRoute(view)));
 }
 
 /// The short introduction. With [start] it leads into the case; without, it is
 /// the help, and closes.
-void openIntro(BuildContext context, CaseView view, {bool start = false}) =>
-    _push(context, (_) => IntroScreen(view: view, start: start));
+void openIntro(BuildContext context, CaseView view, {bool start = false}) {
+  if (start && view.session.isLocked) return;
+  _push(context, (_) => IntroScreen(view: view, start: start));
+}
 
 void backToCase(BuildContext context) => Navigator.of(context)
     .popUntil((route) => route.settings.name == _caseRoute || route.isFirst);
