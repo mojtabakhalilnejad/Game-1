@@ -434,6 +434,95 @@ void main() {
     });
   }
 
+  for (final scale in [1.0, 1.3]) {
+    testWidgets('nickname after scrolling a small phone, text x$scale', (
+      tester,
+    ) async {
+      setScreen(tester, 320, height: 534, textScale: scale);
+      reduceMotion(tester);
+      final old = Game();
+      await old.save(finished(old));
+      final game = Game(files: old.files, bundle: caseBundle(newerCaseJson()));
+      await openProfile(tester, game);
+
+      final list = find
+          .descendant(
+            of: find.byType(ProfileScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final field = find.byType(TextField);
+      final save = find.widgetWithText(FilledButton, Strings.saveNickname);
+      ScrollPosition position() => tester.state<ScrollableState>(list).position;
+      bool whollyVisible(Finder finder) {
+        if (finder.evaluate().isEmpty) return false;
+        final view = tester.getRect(list);
+        final rect = tester.getRect(finder);
+        return rect.top >= view.top && rect.bottom <= view.bottom;
+      }
+
+      Future<void> toBottom() async {
+        for (var i = 0; i < 50 && position().extentAfter > 0; i++) {
+          await tester.drag(list, const Offset(0, -150));
+          await tester.pumpAndSettle();
+        }
+        expect(position().extentAfter, 0);
+      }
+
+      Future<void> backTo(Finder finder) async {
+        for (var i = 0; i < 100 && !whollyVisible(finder); i++) {
+          await tester.drag(list, const Offset(0, 60));
+          await tester.pumpAndSettle();
+        }
+        expect(whollyVisible(finder), isTrue);
+      }
+
+      Future<void> tapCentre(Finder finder) async {
+        await tester.tapAt(tester.getCenter(finder));
+        await tester.pumpAndSettle();
+      }
+
+      bool focused() => tester
+          .state<EditableTextState>(find.byType(EditableText))
+          .widget
+          .focusNode
+          .hasFocus;
+
+      Future<void> typeAndSave(String name) async {
+        expect(focused(), isTrue);
+        // Into whatever has focus: `enterText` would give focus itself.
+        tester.testTextInput.enterText(name);
+        await tester.pumpAndSettle();
+        await backTo(save);
+        await tapCentre(save);
+        expect((await game.profile.read()).nickname, name);
+        expect(tester.takeException(), isNull);
+      }
+
+      await toBottom();
+      expect(
+        find.text(Strings.doesNotCount(NotCounted.versionsChanged)),
+        findsOneWidget,
+      );
+      await backTo(field);
+      await tapCentre(field);
+      await typeAndSave('first');
+
+      // With the keyboard up.
+      FocusManager.instance.primaryFocus?.unfocus();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+      await tester.pumpAndSettle();
+      // Let the "saved" message leave, so that it covers nothing.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      await toBottom();
+      await backTo(field);
+      await tapCentre(field);
+      expect(tester.getRect(list).bottom, lessThanOrEqualTo(534 - 250));
+      await typeAndSave('second');
+    });
+  }
+
   testWidgets('large text picture', (tester) async {
     final game = newGame(tester, height: 2600, textScale: 2);
     await game.save(finished(game));

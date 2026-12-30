@@ -320,6 +320,7 @@ class Node:
     cls: str
     scrollable: bool
     scroller: "Node | None"
+    focused: bool = False
 
     @property
     def center(self):
@@ -366,6 +367,7 @@ class Screen:
                 child.get("class", ""),
                 child.get("scrollable") == "true",
                 scroller,
+                child.get("focused") == "true",
             )
             self.nodes.append(node)
             self._walk(child, node if node.scrollable else scroller)
