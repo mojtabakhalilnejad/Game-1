@@ -2,8 +2,8 @@ package ir.gameone.game_app
 
 /**
  * The only seam between the app and a store's billing SDK. Each flavor source
- * set holds one `StoreBillingImpl`. The technology proof makes no purchase call
- * and holds no store key.
+ * set holds one `StoreBillingImpl`. No flavor has a store SDK, a purchase call
+ * or a store key.
  */
 interface StoreBilling {
     fun storeName(): String
