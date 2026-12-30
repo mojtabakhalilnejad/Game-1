@@ -5,7 +5,7 @@
 ## Decision
 - This version keeps one profile, its finished cases and its scores **on the phone only**. No account, network call, server or cost.
 - The app never shows a global rank, other players or sample rivals. It shows "your record", nothing that looks like a leaderboard.
-- The data is written now in a form a later server can check, so records made today are not lost or ambiguous.
+- Records made today are for the player only. They are **never imported** into a later online ranking (below).
 
 ## Data
 Profile, one file in the app's own directory:
@@ -20,27 +20,27 @@ One result per finished run, append only:
 
 | Field | Why |
 |---|---|
-| `run_id` | Random, given when a run starts. Makes recording, and later sending, idempotent |
+| `run_id`, `player_id` | Random; the first is given when a run starts and makes recording idempotent |
 | `case_id`, `case_version` | A score belongs to one version of a case |
 | `rubric_version`, `rubric_sha256` | The hash covers the canonical `scoring` block, so an unannounced change is visible |
 | `engine_version` | Replay is only promised for the same version |
 | `ending_id`, `sections`, `total` | Whole numbers; the total is 0 to 100 |
-| `status` | `ranked` or `unranked`, with a reason |
+| `status` | `counted` or `not_counted`, with a reason. It only says whether the run counts in the player's own record. It is not a public rank |
 | `finished_at` | Phone clock: for display, never for ranking |
 
 `run_id` lives in the save envelope, not in the game state, so the engine stays free of randomness. That makes save format 2 and the first format migration. A format 1 save gets no `run_id` and stays playable.
 
 ## What counts
-A run is `ranked` only if it was played from start to ending on one case version and one engine version, that version has a `scoring` block, and its history replays to its state. The journal already records a version change (`base`).
+A run is `counted` only if it was played from start to ending on one case version and one engine version, that version has a `scoring` block, and its history replays to its state. The journal already records a version change (`base`).
 
-- A run started on 0.3.1 is `unranked`, finished or not: later clues could not be found in it. The screen says «برای این نسخه امتیاز رقابتی ثبت نشده» and the save is kept.
+- A run started on 0.3.1 is `not_counted`, finished or not: later clues could not be found in it. The screen says «این دور در کارنامهٔ شخصی شما حساب نمی‌شود» and the save is kept.
 - The same holds for a run that crosses any later update, a patch included.
 - The score uses only what happened before the accusation, the accusation, and reaching the ending. Anything learned afterwards, such as a confession, adds nothing.
 
 ## Personal record
 | Figure | Rule |
 |---|---|
-| Best of a case | Highest ranked total under the current rubric. Results under an older rubric stay in the history, marked with their version |
+| Best of a case | Highest counted total under the current rubric. Results under an older rubric stay in the history, marked with their version |
 | Total | Sum of the best of each case. Replaying never adds up |
 | Average | Mean of the bests, shown from 3 cases on; before that "after 3 cases" |
 | Equal scores | The earlier result stays the record |
@@ -49,21 +49,24 @@ With one case today, only the best and the history have content.
 
 ## Failure and deletion
 - Files are written like saves: temporary file, flush, rename, backup. An unreadable file is kept and reported, never reset.
-- A result is recorded when the ending is reached and checked again when a finished save is opened, so a kill in between loses nothing and `run_id` prevents a second entry.
-- "Delete my profile" removes the profile and the results after confirmation. Saves are separate and say so.
+- A result is recorded when the ending is reached, and checked again when a finished save is opened, so a kill in between loses nothing and `run_id` prevents a second entry.
+- **Deleting the profile** asks first, then removes the profile, the results and the nickname, and makes a new `player_id`. Saved games stay, and the question says so. A deleted result must not come back when its finished save is opened again, so the new profile keeps the `run_id` of every save present at that moment in `closed_runs`. A run listed there still shows its report card but is never recorded. A run in progress at that moment is listed too: the new record starts with the next new run.
+- Order of deletion: first write the new profile with `closed_runs`, then remove the results. Results carry the `player_id` they belong to, and those of another id are ignored and removed at the next start. So a kill in between cannot bring them back.
+- **An unreadable profile file** is not a deletion: the backup is used. Without one, the app says so, keeps the bad file, and recovers what it can from the results file. It never treats this as a new player silently.
+- If results are unreadable without a backup, only the last finished save of each case can be recorded again. The screen says that earlier results are lost.
 - Both files go in Android's no-backup directory, next to the saves: not in cloud backup or device transfer, and gone when the app is removed.
 
 ## Later: online ranking
 Needs the Product Owner's approval of the service, its cost and the privacy text. Direction only:
 
-- The app would send `run_id`, versions, rubric hash and the **action list**, not a score. The server replays it on the same engine and package and computes the score itself. The engine is pure Dart, so it can run there; private packages stay on the server.
+- **Results from before online ranking stay local.** A result keeps no action list, and the save that held it is overwritten when the case is started again, so a server could not replay it. The app says this when online ranking arrives. The other choice, keeping a versioned journal of every run now, was refused: it stores more about the player for a service that may never exist.
+- From that version on, and only with the player's consent, a run would keep its versioned action list until it is sent. The app would send `run_id`, versions, rubric hash and that **action list**, not a score. The server replays it on the same engine and package and computes the score itself. The engine is pure Dart, so it can run there; private packages stay on the server.
 - Sending the same `run_id` twice changes nothing.
 - **Limit of trust:** replay proves that the actions give the score. It cannot prove that a person found the answers alone, or stop someone copying a solution. Case 1's solution is public (ADR 0002), so its ranking can only be for fun.
-- Offline results are untrusted until replayed. A local record is never uploaded without the player's consent.
 - Ranking per case, total and average use the rules above, compared only within one rubric. Ties share a rank.
 - An online identity, public nickname moderation and account deletion are decided then. `player_id` alone is not a login.
 
-A `ResultSync` port with a mock is **not** built now: nothing would call it. The result record is the contract.
+A `ResultSync` port with a mock is **not** built now: nothing would call it. The rubric hash and versions in a result tell later versions how to show it, not how to upload it.
 
 ## Consequences
 - Save format 2, a results store and a profile screen are new code; the engine only gains pure scoring.
