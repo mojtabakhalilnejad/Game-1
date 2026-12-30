@@ -936,6 +936,374 @@ class ScoredAlikeTest(unittest.TestCase):
             self.assertFalse(upgrade.scored_alike(empty, case, case))
 
 
+class StoryApp(screens.FakePhone):
+    """Both builds around a finished game, for --story finished: the package,
+    the files and the screens. Playing is faked, the checks are not. fault
+    names a bug."""
+
+    def __init__(self, expected, route, fault=None):
+        super().__init__([""])
+        self.expect, self.route, self.fault = expected, route, fault
+        self.build, self.game, self.view = None, None, "home"
+        self.files, self.installs, self.tapped = {}, [], []
+        self.starts = 0
+
+    # ---------------------------------------------------------------- files
+
+    def path(self, name):
+        return f"{upgrade.SAVES}/{name}"
+
+    def write_save(self, run_id):
+        body = json.dumps({"save_version": 2, "run_id": run_id}).encode()
+        for name in ("save.json", "save.backup.json"):
+            self.files[self.path(f"{CASE_ID}/{name}")] = body
+
+    def write_results(self, rows, number):
+        body = {"format": number, "earlier_lost": False, "results": rows}
+        self.files[self.path("results.json")] = json.dumps(body).encode()
+
+    def rows(self):
+        return json.loads(self.files[self.path("results.json")])["results"]
+
+    def row(self, wanted, run_id):
+        return {**wanted, "run_id": run_id, "player_id": "p", "finished_at": "now"}
+
+    # --------------------------------------------------------------- playing
+
+    def finish_old(self):
+        row = self.row(self.expect.old_row, "run-old")
+        if self.fault == "old row wrong":
+            row["rubric_sha256"] = "0" * 64
+        rows = [row, row] if self.fault == "two old rows" else [row]
+        self.write_results(rows, 1)
+        self.write_save("run-old")
+        self.game, self.view = "old", "case"
+
+    def finish_new(self):
+        old = {**self.rows()[0], "hint_points": 0}
+        new = self.row(self.expect.new_row, "run-new")
+        for fault, row, change in (
+            ("old row changed", old, {"total": 98}),
+            ("old rubric changed", old, {"rubric_version": 2}),
+            ("old run id changed", old, {"run_id": "other"}),
+            ("new rubric old", new, {"rubric_version": 1}),
+            ("new total wrong", new, {"total": 100}),
+            ("no hint points", new, {"hint_points": 0}),
+            ("same run id", new, {"run_id": "run-old"}),
+            ("not counted", new, {"status": "not_counted"}),
+        ):
+            if self.fault == fault:
+                row.update(change)
+        rows = [old] if self.fault == "no new row" else [old, new]
+        self.write_results(rows, 1 if self.fault == "old format kept" else 2)
+        self.write_save("run-new")
+        self.game, self.view = "new", "case"
+
+    # -------------------------------------------------------------- screens
+
+    def to(self, view):
+        def go():
+            self.view = view
+
+        return go
+
+    def start_over(self):
+        self.game, self.view = "running", "case"
+
+    def screen_rows(self):
+        """[(label, action)] from the top."""
+        t, labels = self.expect.texts, play.LABELS
+        nothing = lambda: None  # noqa: E731
+        if self.view == "home":
+            button = t["openCase"] if self.game else labels["startCase"]
+            if self.fault == "case not finished" and self.build == "new":
+                button = labels["continueCase"] + "\n" + t["openCase"]
+            return [("\n" + t["profileTitle"], self.to("record")),
+                    (button, self.to("case"))]  # fmt: skip
+        if self.view == "dialog":
+            return [(t["startOverQuestion"], nothing),
+                    ("cancel", self.to("case")),
+                    (t["startOver"], self.start_over)]  # fmt: skip
+        if self.view == "record":
+            return self.record_rows()
+        if self.game == "running":
+            return [(labels["navEvidence"], nothing)]
+        title = self.route.text(self.route.ending["title_key"])
+        out = [(labels["caseEnded"], nothing), (title, nothing)]
+        if self.game == "old":
+            out.append((labels["reportOldVersion"], nothing))
+            if self.fault != "no older line on the report":
+                out.append((t["olderRubric"], nothing))
+        else:
+            total = self.expect.new_row["total"]
+            out.append((play.persian(f"{total} از 100"), nothing))
+            if self.fault != "no hint row":
+                taken = t["hintsTaken"].replace("$count", "1")
+                cost = t["hintDeduction"].replace("$points", "2")
+                out.append((play.persian(f"{taken}\n{cost}"), nothing))
+            out.append((t["standingNewBest"], nothing))
+        return out + [(t["startOver"], self.to("dialog")),
+                      (t["returnHome"], self.to("home"))]  # fmt: skip
+
+    def record_rows(self):
+        t = self.expect.texts
+        out = [(t["onThisPhone"], lambda: None)]
+        current = self.expect.new_row["rubric_sha256"]
+        rows = self.rows()
+        best = [r["total"] for r in rows if r["rubric_sha256"] == current]
+        if self.fault == "old total as best":
+            best = [r["total"] for r in rows]
+        shown = play.persian(f"{max(best)} از 100") if best else t["noBest"]
+        out.append((t["bestHeading"], lambda: None))
+        out.append(("case\n" + shown, lambda: None))
+        out.append((t["historyHeading"], lambda: None))
+        for row in reversed(rows):
+            lines = ["case", t["score"] + play.persian(f"{row['total']} از 100")]
+            if row.get("hint_points"):
+                lines.append(play.persian(
+                    t["recordedHint"].replace("$points", str(row["hint_points"]))
+                ))  # fmt: skip
+            if row["rubric_sha256"] != current and self.fault != "no older label":
+                lines.append(t["olderRubric"])
+            lines.append(t["caseVersion"] + play.persian(row["case_version"]))
+            out.append(("\n".join(lines), lambda: None))
+        return out
+
+    def dump(self):
+        out = [
+            screens.button(label, 100 * i + 40, 100 * i + 100)
+            for i, (label, _) in enumerate(self.screen_rows())
+        ]
+        self.ui = screens.dump(*out)
+        return self.ui
+
+    # ------------------------------------------------------------- commands
+
+    def shell(self, *command, **_):
+        self.commands.append(command)
+        if command[:2] == ("input", "tap"):
+            at = (int(command[3]) - 40) // 100
+            rows = self.screen_rows()
+            if 0 <= at < len(rows):
+                self.tapped.append(rows[at][0])
+                rows[at][1]()
+        elif command[:3] == ("input", "keyevent", "4"):
+            self.view = "home"
+        elif command[:2] == ("am", "force-stop"):
+            self.view = "home"
+        elif command[:2] == ("dumpsys", "package"):
+            code = 4006 if self.build == "new" else 4005
+            return (
+                f"  userId=10050\n    versionCode={code} minSdk=24\n"
+                "    firstInstallTime=2026-12-30 01:00:00\n"
+            )
+        elif command[0] == "find":
+            return "\n".join(sorted(self.files))
+        elif command[0] == "ls":
+            return f"7 {upgrade.DATA}"
+        return ""
+
+    def adb(self, *args, **_):
+        if args[0] == "install":
+            self.installs.append(args[1:])
+            self.build = "new" if "-r" in args else "old"
+            return b"Success"
+        if args[:2] == ("exec-out", "cat"):
+            return self.files[args[2]]
+        return b""
+
+    def launched(self):
+        self.view = "home"
+        self.starts += 1
+        # The second start of the new build is the one after the new run.
+        if self.fault == "third row after reopening" and self.game == "new":
+            rows = self.rows()
+            self.write_results(rows + rows[-1:], 2)
+        if self.fault == "first start writes" and self.build == "new":
+            self.write_results(self.rows(), 2)
+
+
+def finished_sources(top):
+    """A checkout of the last build before hints cost points, as far as read."""
+    case, texts = play.load_case(play.DEFAULT_CASE)
+    old = copy.deepcopy(case)
+    old["case"]["version"] = "0.5.0"
+    old["scoring"]["version"] = 1
+    del old["scoring"]["hint_cost"]
+    folder = top / "packages/engine/lib/src"
+    folder.mkdir(parents=True)
+    (folder / "save.dart").write_text(
+        "const List<SaveMigration> saveMigrations = [_addRunId];\n"
+    )
+    (folder / "version.dart").write_text("const engineVersion = '0.1.1';\n")
+    (folder / "profile_files.dart").write_text("const _recordFormat = 1;\n")
+    return old, texts
+
+
+class FinishedExpectationTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.top = pathlib.Path(temporary.name)
+        self.old, _ = finished_sources(self.top)
+        self.new, _ = play.load_case(play.DEFAULT_CASE)
+
+    def expectation(self, old=None, new=None):
+        return upgrade.finished_expectation(
+            self.top, old or self.old, new or self.new, "end", "end"
+        )
+
+    def test_values_come_from_the_sources(self):
+        found = self.expectation()
+        cost = self.new["scoring"]["hint_cost"]["points"]
+        self.assertEqual((found.old_results, found.new_results), (1, 2))
+        self.assertEqual((found.old_row["total"], found.new_row["total"]),
+                         (100, 100 - cost))  # fmt: skip
+        self.assertEqual(found.new_row["hint_points"], cost)
+        self.assertNotIn("hint_points", found.old_row)
+        self.assertEqual(found.old_row["rubric_version"], 1)
+        self.assertEqual(found.new_row["rubric_version"],
+                         self.new["scoring"]["version"])  # fmt: skip
+
+    def test_the_hash_is_the_engines(self):
+        """The engine's fixture of a result of case 1 0.5.0 holds it."""
+        fixture = ROOT / "packages/engine/test/fixtures/records/case1_0.5.0"
+        stored = json.loads((fixture / "results.json").read_text("utf-8"))
+        scoring = copy.deepcopy(self.new["scoring"])
+        scoring["version"] = 1
+        del scoring["hint_cost"]
+        self.assertEqual(upgrade.rubric_hash(scoring),
+                         stored["results"][0]["rubric_sha256"])  # fmt: skip
+
+    def test_a_pair_the_story_does_not_fit_fails(self):
+        same = copy.deepcopy(self.new)
+        same["case"]["version"] = "0.5.0"
+        free = copy.deepcopy(self.new)
+        del free["scoring"]["hint_cost"]
+        for old, new, reason in (
+            (self.new, None, "case version is the same"),
+            (same, None, "rubric is the same"),
+            (None, free, "no hint_cost"),
+        ):
+            with self.assertRaisesRegex(upgrade.Failed, reason):
+                self.expectation(old, new)
+        folder = self.top / "packages/engine/lib/src"
+        (folder / "profile_files.dart").write_text("const _resultFormat = 3;\n")
+        with self.assertRaisesRegex(upgrade.Failed, "results format 3"):
+            self.expectation()
+        (folder / "profile_files.dart").unlink()
+        with self.assertRaisesRegex(upgrade.Failed, "results format"):
+            self.expectation()
+        (folder / "save.dart").write_text(
+            "const List<SaveMigration> saveMigrations = [];\n"
+        )
+        with self.assertRaisesRegex(upgrade.Failed, "save format 1"):
+            self.expectation()
+
+    def test_a_rehearsal_cannot_run_this_story(self):
+        argv = ["run", "--old", "a", "--new", "b", "--old-source", str(ROOT),
+                "--out", "o", "--story", "finished", "--rehearsal"]  # fmt: skip
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            upgrade.main(argv)
+
+
+class FinishedStoryTest(screens.PlayerCase):
+    """check_finished_upgrade() with the real checks on the fake app."""
+
+    def check(self, fault=None):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        top = pathlib.Path(temporary.name)
+        out = top / "out"
+        out.mkdir()
+        old_case, texts = finished_sources(top / "old")
+        new_case, _ = play.load_case(play.DEFAULT_CASE)
+        old_route = play.plan_route(old_case, texts)
+        route = play.plan_route(new_case, texts)
+        expected = upgrade.finished_expectation(
+            top / "old", old_case, new_case,
+            old_route.ending["id"], route.ending["id"],
+        )  # fmt: skip
+        app = StoryApp(expected, route, fault)
+        self.player(app)  # The fake clock and shell.
+        hinted = []
+
+        def puzzle(player, step, restart):
+            self.assertTrue(restart)
+            hinted.append(step.puzzle["id"])
+            if fault != "no hint taken":
+                player.done.add("hint")
+
+        def ending(player, may_lack_score=False):
+            if app.build == "old":
+                app.finish_old()
+                player.total = 90 if fault == "old report wrong" else 100
+            else:
+                app.finish_new()
+                player.total = 100 if fault == "report has no cost" else 98
+            player.fresh = False
+
+        said = io.StringIO()
+        with (
+            mock.patch.object(upgrade.smoke, "shell", app.shell),
+            mock.patch.object(upgrade.smoke, "adb", app.adb),
+            mock.patch.object(play.Player, "play_steps", lambda *a, **k: None),
+            mock.patch.object(play.Player, "puzzle", puzzle),
+            mock.patch.object(play.Player, "ending", ending),
+            mock.patch.object(play.Player, "launch", lambda player: (
+                app.launched(), setattr(player, "fresh", False))),
+            mock.patch.object(upgrade, "installed_certificate", return_value=CERT),
+            mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+            contextlib.redirect_stdout(said),
+        ):  # fmt: skip
+            upgrade.check_finished_upgrade(
+                app, "old.apk", "new.apk", old_route, dict(play.LABELS), route,
+                out, expect=expected,
+            )  # fmt: skip
+        return app, said.getvalue(), out, hinted
+
+    def test_a_good_update_passes(self):
+        app, said, out, hinted = self.check()
+        self.assertIn("PASS (finished story), versionCode 4005 to 4006", said)
+        self.assertEqual(app.installs, [("old.apk",), ("-r", "new.apk")])
+        self.assertEqual(hinted, ["pz_lock_code"])
+        self.assertEqual((out / "old-report.txt").read_text(), "100\n")
+        self.assertEqual(json.loads((out / "old-results.json").read_text())["format"], 1)
+        self.assertIn("run-old", (out / "old-save.json").read_text())
+        question = upgrade.finished_texts(play.ROOT)["startOver"]
+        # The card's button and the dialog's, each tapped once.
+        self.assertEqual(app.tapped.count(question), 2)
+
+    def test_wrong_outcomes_fail(self):
+        for fault, reason in (
+            ("old report wrong", "old report shows 90"),
+            ("old row wrong", "rubric_sha256"),
+            ("two old rows", "2 rows, expected format 1 and 1"),
+            ("case not finished", "as finished"),
+            ("first start writes", "first start changed"),
+            ("no older line on the report", "of an older rubric"),
+            ("no older label", "should have"),
+            ("no hint taken", "no hint was taken"),
+            ("report has no cost", "report shows 100, not 98"),
+            ("no hint row", "hint row"),
+            ("no new row", "did not get 2 row"),
+            ("old format kept", "format 1 and 2 rows"),
+            ("old row changed", "old result changed"),
+            ("old rubric changed", "old result changed"),
+            ("old run id changed", "old result changed"),
+            ("new rubric old", "rubric_version"),
+            ("new total wrong", "'total': 100"),
+            ("no hint points", "hint_points"),
+            ("not counted", "status"),
+            ("same run id", "run id 'run-old'"),
+            ("third row after reopening", "3 rows|changed the results"),
+            ("old total as best", "best of the current rubric"),
+        ):
+            with self.subTest(fault):
+                with self.assertRaisesRegex(smoke.SmokeFailure, reason):
+                    self.check(fault)
+
+
 class GuardTest(guard.FakeAdbCase):
     def test_a_phone_is_never_touched(self):
         self.configure({guard.USB: guard.phone()})

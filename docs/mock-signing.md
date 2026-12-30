@@ -22,6 +22,11 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
   it, keeps the case saves byte for byte and survives a restart. A game begun on
   a build without run ids (save format 1) must not count, so that run deletes a
   record that holds only a nickname the check typed.
+- For an update that changes the rubric, `upgrade_check.py run --story finished`
+  updates after a scored ending instead: the old result must stay as it was,
+  marked as of the older rubric, and a new run with one hint must be added once.
+  CI does not run it; it needs two different versions and a step limit of at
+  least 40 minutes.
 - An expired earlier artifact (after 90 days) counts as no earlier build.
 - Until you finish the setup, both jobs show as **Skipped**.
 - `upgrade-rehearsal` runs on every run, pull requests included: it signs two
