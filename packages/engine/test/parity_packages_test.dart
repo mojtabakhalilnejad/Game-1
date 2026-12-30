@@ -88,6 +88,14 @@ void main() {
             rejection = step.rejection;
           }
           expect(rejection?.name, item['rejection']);
+
+          if (item['score'] case final int total) {
+            var game = Playthrough.start(engine);
+            for (final action in actions) {
+              game = advance(game, GameAction.fromJson(action));
+            }
+            expect((scoreOf(game) as Scored).total, total);
+          }
         }
       });
     }

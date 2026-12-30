@@ -24,6 +24,7 @@ const fewWrong = {
 /// `cr_late` asks for what only the accusation and its ending give.
 Map<String, Object?> scored() {
   final package = basicPackage();
+  ((package['case']! as Map)['engine'] as Map)['min'] = '0.1.1';
   (entry(package, 'puzzles', 'pz_report')['on_solve']! as List<Object?>).add({
     'add_to_flag': 'fx_count',
     'by': 10,

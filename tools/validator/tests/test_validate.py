@@ -798,6 +798,7 @@ class ScoringTest(unittest.TestCase):
 
     def setUp(self):
         ValidatorTest.setUp(self)
+        self.case["case"]["engine"]["min"] = "0.1.1"
         self.case["scoring"] = {"version": 1, "sections": [
             {"id": "work", "title_key": "t.x", "criteria": [
                 self.criterion("safe", 40, {"wrong_answers_at_most":
@@ -849,6 +850,38 @@ class ScoringTest(unittest.TestCase):
         self.node("check")["cases"][0]["next"] = "win"
         self.criteria()[2]["when"] = {"visited": "win"}
         self.assertEqual(self.codes(), [])
+
+    def add_route_without_report(self):
+        self.options().append({"id": "leave", "text_key": "t.x", "next": "left"})
+        self.case["nodes"].append({"id": "left", "type": "ending", "ending": "good"})
+        self.criteria()[0]["when"] = {"visited": "left"}
+
+    def test_full_marks_only_without_a_report(self):
+        self.add_route_without_report()
+        self.criteria()[2]["when"] = {"has_evidence": "note"}
+        self.assertEqual(self.codes(), [])
+
+    def test_report_is_never_right_without_one(self):
+        self.add_route_without_report()
+        (message,) = self.unreachable()
+        self.assertIn("not met together with the rest: ", message)
+
+    def test_score_conditions_not_inside_not(self):
+        for when in ({"report_correct": ["who"]},
+                     {"wrong_answers_at_most": {"puzzle": "safe", "count": 0}},
+                     {"all": [{"any": [{"report_correct": ["who"]}]}]}):
+            with self.subTest(when=when):
+                self.criteria()[0]["when"] = {"not": when}
+                self.assertCode("SCHEMA")
+
+    def test_scoring_needs_a_new_enough_engine(self):
+        for low, refused in (("0.1.0", True), ("0.0.9", True), ("0.1.1", False),
+                             ("0.1.10", False)):
+            with self.subTest(low):
+                self.case["case"]["engine"]["min"] = low
+                report, _ = self.run_it(engine="0.1.10")
+                self.assertEqual(["SCORE_ENGINE_MIN"] if refused else [],
+                                 [f["code"] for f in report.findings])
 
 
 if __name__ == "__main__":

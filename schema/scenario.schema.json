@@ -1295,7 +1295,7 @@
       ]
     },
     "scoreCondition": {
-      "description": "A condition of a score criterion: any condition, or one of the two that only a score may use.",
+      "description": "A condition of a score criterion: any condition, or one of the two that only a score may use, not inside 'not'.",
       "oneOf": [
         {
           "type": "object",
@@ -1334,7 +1334,7 @@
           "additionalProperties": false,
           "properties": {
             "not": {
-              "$ref": "#/$defs/scoreCondition"
+              "$ref": "#/$defs/condition"
             }
           },
           "required": [
