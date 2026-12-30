@@ -1,6 +1,6 @@
 # Store art proposals
 
-The owner chose **B** on 30 December 2026. A stays here for the record. The name and icon are applied to the app in a separate change.
+The owner chose **B** on 30 December 2026. A stays here for the record. The name and icon are applied to the app (`app/android/app/src/*/res/`).
 
 | File | What it is |
 |---|---|
@@ -9,6 +9,8 @@ The owner chose **B** on 30 December 2026. A stays here for the record. The name
 | `icon-comparison.png` | Both icons at 192, 96 and 48 px, circle and rounded-square masks, light and dark, with the name |
 | `banner.svg`, `banner-1024x500.png` | Wide promotional banner (it uses the B lens). No character names or plot facts. |
 | `render.js` | Makes the PNGs |
+| `render_launcher.js` | Makes the app's launcher PNGs for Android 7.x (the vector layers are converted by hand: change both together) |
+| `icon-applied.png` | What a launcher draws, taken from the built test APK |
 
 Banner line: «گوشی را باز کنید. هر پیام می‌تواند سرنخی باشد.» ("Open the phone. Any message can be a clue.")
 

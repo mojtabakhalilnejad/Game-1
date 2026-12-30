@@ -176,6 +176,8 @@ jobs:
             unzip -v "$apk" 'lib/*'
           done
           python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
+          # The flavor's launcher label and the adaptive icon.
+          python3 tool/check_apk_launcher.py "$FLAVOR" "${apks[@]}"
           # The public build holds case 1 and no other case or unnamed file.
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
