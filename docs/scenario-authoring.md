@@ -49,13 +49,14 @@ A case may give a report card from 0 to 100, in the optional `scoring` of `case.
 - Points are whole numbers of at least 1 and add up to 100 over all sections. Section ids are unique, criterion ids are unique over the whole rubric. `met_key` and `missed_key` are optional. Raise `version` when the rubric changes.
 - Any change to `scoring` needs both a higher `scoring.version` and a new `case.version`. A score is worked out again from the save, so under an unchanged case version an old run would silently be scored with the new weights. `tools/validator/tests/test_rubric_versions.py` checks this for the bundled cases.
 - `when` takes any condition, and two that only a score may use, also inside `all` and `any` but never inside `not`, at any depth: full marks are checked for a faultless run, so doing better may not lose points.
-  - `{"wrong_answers_at_most": {"puzzle": id, "count": 1}}`: the puzzle is solved and got at most that many wrong answers. Refused input and hints never count. Not for an accusation.
+  - `{"wrong_answers_at_most": {"puzzle": id, "count": 1}}`: the puzzle is solved and got at most that many wrong answers. Refused input and hints never count here. Not for an accusation.
   - `{"report_correct": ["field_id"]}`: the submitted report has these fields right.
+- `hint_cost` is optional: `"hint_cost": {"points": 2, "max": 10}` takes `points` off the total for each revealed hint, `max` at most, and the total never goes below 0. Both are whole numbers; `points` is at least 1 and `max` is from `points` to 100 (`HINT_COST_MAX`). Without it hints cost nothing. It counts the hints of every puzzle, revealed up to the submitted report (those on the accusation included), or up to the ending if none was submitted. Reading a revealed hint again costs nothing, and hints never block play. Full marks mean a run without hints.
 - A scored case has at most one accusation puzzle.
 - Every other condition is judged on the state just before the report was submitted, so what an ending reveals never scores. A run that submitted none is judged at its ending, where `report_correct` is never met.
 - 100 must be possible in one playthrough (`SCORE_UNREACHABLE`): two criteria that exclude each other are an error. That playthrough may end with or without a report.
 - No score is given before an ending, or when part of the run was played on another case or engine version.
-- A case with `scoring` sets `engine.min` to 0.1.1 or higher (`SCORE_ENGINE_MIN`); the loader refuses it otherwise.
+- A case with `scoring` sets `engine.min` to 0.1.1 or higher (`SCORE_ENGINE_MIN`), and with `hint_cost` to 0.1.2 or higher (`HINT_COST_ENGINE_MIN`); the loader refuses it otherwise.
 
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:
@@ -91,7 +92,7 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 - Evidence text states facts. Conclusions belong to characters and to the player.
 
 ## Validator
-`python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.1]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
+`python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.2]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
 
 It checks the schema, ids, references, text keys, media paths, the format of each finished media file, that every picture is still, decodes fully and is at most 2048 pixels a side, and their total size (600,000 bytes a case), reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens (all compared images, or a contradiction's solution), solutions, hints that state a code, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
 

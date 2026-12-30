@@ -20,7 +20,7 @@ Persian-speaking adults and teenagers in Iran who read stories and solve puzzles
 5. Turn: break the false alibi, then compare the photos.
 6. Report: who, what and with which proof. One of three endings, depending on the evidence chosen.
 
-Hints have three steps, are free in the free case, and never state the answer.
+Hints have three steps, cost no money in the free case, and never state the answer. Each new one takes a few points, shown beforehand and capped, off the report card; reading it again costs nothing, and hints never block play.
 
 ## Business model
 | Item | Proposal |

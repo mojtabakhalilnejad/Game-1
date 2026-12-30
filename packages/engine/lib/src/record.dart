@@ -69,6 +69,7 @@ class RunResult {
     required this.total,
     required this.notCounted,
     required this.finishedAt,
+    this.hintPoints = 0,
   });
 
   /// Throws [FormatException], also for fields that contradict each other:
@@ -81,6 +82,7 @@ class RunResult {
         : NotCounted.values.asNameMap()[map['reason']] ??
               (throw const FormatException('unknown reason'));
     final total = _as<int?>(map['total']);
+    final hintPoints = _as<int>(map['hint_points']);
     final rubricVersion = _as<int?>(map['rubric_version']);
     final rubricSha256 = _as<String?>(map['rubric_sha256']);
     final sections = [
@@ -94,25 +96,29 @@ class RunResult {
     }
     final hasRubric = rubricVersion != null && rubricSha256 != null;
     final consistent = switch (reason) {
-      // A score: sections that make up the total, out of the whole.
+      // A score: sections, less the hints, that make up the total.
       null =>
         hasRubric &&
             sections.isNotEmpty &&
             {for (final s in sections) s.id}.length == sections.length &&
-            sections.fold(0, (sum, s) => sum + s.points) == total &&
+            hintPoints >= 0 &&
+            hintPoints <= scoreTotal &&
+            _less(sections.fold(0, (sum, s) => sum + s.points), hintPoints) ==
+                total &&
             sections.fold(0, (sum, s) => sum + s.max) == scoreTotal,
       // No score. Only a case without a rubric gives none.
       NotCounted.noRubric ||
       NotCounted.versionsChanged ||
       NotCounted.journalDoesNotReplay =>
         total == null &&
+            hintPoints == 0 &&
             sections.isEmpty &&
             (rubricVersion == null) == (rubricSha256 == null) &&
             hasRubric == (reason != NotCounted.noRubric),
       // Such runs are never recorded.
       NotCounted.noRunId || NotCounted.profileDeleted => false,
     };
-    if (map.length != 13 ||
+    if (map.length != 14 ||
         status != (reason == null ? 'counted' : 'not_counted') ||
         !consistent) {
       throw const FormatException('not a result');
@@ -128,6 +134,7 @@ class RunResult {
       endingId: _as<String>(map['ending_id']),
       sections: List.unmodifiable(sections),
       total: total,
+      hintPoints: hintPoints,
       notCounted: reason,
       finishedAt: _as<String>(map['finished_at']),
     );
@@ -148,6 +155,9 @@ class RunResult {
   final List<SectionResult> sections;
   final int? total;
 
+  /// What hints took off the sections to give [total].
+  final int hintPoints;
+
   /// Null if the run counts.
   final NotCounted? notCounted;
   bool get counted => notCounted == null;
@@ -166,6 +176,7 @@ class RunResult {
     'ending_id': endingId,
     'sections': [for (final section in sections) section.toJson()],
     'total': total,
+    'hint_points': hintPoints,
     'status': counted ? 'counted' : 'not_counted',
     'reason': notCounted?.name,
     'finished_at': finishedAt,
@@ -199,6 +210,7 @@ RunResult? resultOf(
         SectionResult(s.id, s.points, s.max),
     ]),
     total: scored?.total,
+    hintPoints: scored?.hintPoints ?? 0,
     notCounted: switch (score) {
       Scored() => null,
       NotScored(:final reason) => switch (reason) {
@@ -281,6 +293,8 @@ String? cleanNickname(String text, int Function(String) length) {
       ? null
       : trimmed;
 }
+
+int _less(int points, int cost) => points > cost ? points - cost : 0;
 
 final _sha256Form = RegExp(r'^[0-9a-f]{64}$');
 

@@ -4,7 +4,8 @@
 /// The stored state is not trusted: the journal is played again from the start,
 /// and every criterion is judged on the state just before the accusation was
 /// submitted, so nothing learned after it can score. Without an accusation, on
-/// the state at the ending.
+/// the state at the ending. Hints revealed up to that same point cost what the
+/// rubric's `hint_cost` says.
 library;
 
 import 'actions.dart';
@@ -25,14 +26,51 @@ final class Scored extends ScoreResult {
     required this.caseVersion,
     required this.engineVersion,
     required this.rubricVersion,
+    required this.hintsUsed,
+    required this.hintPoints,
   });
   final List<SectionScore> sections;
   final String caseVersion;
   final String engineVersion;
   final int rubricVersion;
 
-  /// Out of [scoreTotal].
-  int get total => sections.fold(0, (sum, s) => sum + s.points);
+  /// Hints revealed on all puzzles before the report, or before the ending if
+  /// none was submitted.
+  final int hintsUsed;
+
+  /// What [hintsUsed] takes off the total. 0 without a `hint_cost`.
+  final int hintPoints;
+
+  /// Out of [scoreTotal]: the sections less [hintPoints], never below 0.
+  int get total {
+    final left = sections.fold(0, (sum, s) => sum + s.points) - hintPoints;
+    return left < 0 ? 0 : left;
+  }
+}
+
+/// What the next hint would take off the score if revealed in [state]: 0
+/// without a `hint_cost`, once its cap is reached, and after the report. It
+/// does not say whether the puzzle has another hint, or whether the run will be
+/// scored.
+int nextHintCost(Scenario scenario, GameState state) {
+  final cost = scenario.scoring?.hintCost;
+  if (cost == null ||
+      state.solvedPuzzles.any(
+        (id) => scenario.puzzles[id] is AccusationPuzzle,
+      )) {
+    return 0;
+  }
+  final used = _hintsUsed(state);
+  return _hintPoints(cost, used + 1) - _hintPoints(cost, used);
+}
+
+int _hintsUsed(GameState state) =>
+    state.hintsUsed.values.fold(0, (sum, used) => sum + used);
+
+int _hintPoints(HintCost? cost, int used) {
+  if (cost == null) return 0;
+  final points = used * cost.points;
+  return points < cost.max ? points : cost.max;
 }
 
 enum NoScore {
@@ -141,6 +179,7 @@ ScoreResult scoreOf(Playthrough playthrough) {
     },
   );
 
+  final hintsUsed = _hintsUsed(judged);
   return Scored._(
     sections: List.unmodifiable([
       for (final section in scoring.sections)
@@ -156,5 +195,7 @@ ScoreResult scoreOf(Playthrough playthrough) {
     caseVersion: scenario.info.version,
     engineVersion: engineVersion,
     rubricVersion: scoring.version,
+    hintsUsed: hintsUsed,
+    hintPoints: _hintPoints(scoring.hintCost, hintsUsed),
   );
 }

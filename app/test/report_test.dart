@@ -120,9 +120,12 @@ void main() {
     ) async {
       final game = await open(tester, fullGame);
       final score = scored(game.session.state.game!);
-      expect(score.total, 100);
+      // One hint at each of the five puzzles.
+      expect(score.total, 90);
       expectCard(game, score);
-      expect(find.text('۱۰۰ از ۱۰۰'), findsOneWidget);
+      expect(find.text('۹۰ از ۱۰۰'), findsOneWidget);
+      expect(find.text('راهنمایی‌های گرفته‌شده: ۵'), findsOneWidget);
+      expect(find.text('۱۰ نمره کم شد'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox());
       await game.openCase(tester);

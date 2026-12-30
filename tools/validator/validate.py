@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draft scenario package validator (Phase 0). See schema/scenario.schema.json.
 
-Usage: validate.py scenarios/<case> [--engine 0.1.1] [--release] [--json]
+Usage: validate.py scenarios/<case> [--engine 0.1.2] [--release] [--json]
 Exit codes: 0 clean (warnings allowed), 1 errors, 2 usage or IO problem.
 
 Play semantics assumed by the exploration (the schema does not define them):
@@ -40,6 +40,7 @@ MAX_JSON_DEPTH = 64
 SCORE_TOTAL = 100
 # The first engine that gives a score, so the least a scored case may ask for.
 SCORE_ENGINE_MIN = "0.1.1"
+HINT_COST_ENGINE_MIN = "0.1.2"
 # Nodes one action may pass through, maxAutomaticSteps in the engine.
 MAX_AUTOMATIC_STEPS = 1000
 BOUND_CODES = {"NUMBER_NOT_SAFE_INTEGER", "JSON_TOO_DEEP"}
@@ -707,6 +708,14 @@ def check_scoring(case, report):
     if parse_version(case["case"]["engine"]["min"]) < parse_version(SCORE_ENGINE_MIN):
         report.add("SCORE_ENGINE_MIN", "case.engine.min",
                    f"a scored case needs engine.min {SCORE_ENGINE_MIN} or higher")
+    cost = case["scoring"].get("hint_cost")
+    if cost:
+        if parse_version(case["case"]["engine"]["min"]) < parse_version(HINT_COST_ENGINE_MIN):
+            report.add("HINT_COST_ENGINE_MIN", "case.engine.min",
+                       f"a case with hint_cost needs engine.min {HINT_COST_ENGINE_MIN} or higher")
+        if cost["max"] < cost["points"]:
+            report.add("HINT_COST_MAX", "scoring.hint_cost.max",
+                       f"max {cost['max']} is below points {cost['points']}")
     total = sum(c["points"] for c in criteria(case))
     if total != SCORE_TOTAL:
         report.add("SCORE_TOTAL", "scoring",
@@ -1147,7 +1156,7 @@ def longest_route(case, graph):
 
 # ---------------------------------------------------------------- entry points
 
-def validate(package, engine="0.1.1", release=False, cap=DEFAULT_CAP):
+def validate(package, engine="0.1.2", release=False, cap=DEFAULT_CAP):
     """Return (Report, summary or None). Raises IOProblem."""
     package, report = Path(package), Report()
     parse_version(engine)
@@ -1195,7 +1204,7 @@ def validate(package, engine="0.1.1", release=False, cap=DEFAULT_CAP):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Validate a scenario package.")
     parser.add_argument("package")
-    parser.add_argument("--engine", default="0.1.1")
+    parser.add_argument("--engine", default="0.1.2")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--max-states", type=int, default=DEFAULT_CAP)

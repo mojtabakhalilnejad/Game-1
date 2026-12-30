@@ -53,7 +53,9 @@ locale files or prove a case solvable; run `tools/validator` for that.
 - `RequestHint` reveals the next hint of the current, unsolved puzzle (only one
   whose required evidence is collected) and counts
   it in `GameState.hintsUsed`; after the last it is refused (`noMoreHints`).
-  Hints are free here and no condition can read the count.
+  No condition can read the count. A rubric's `scoring.hint_cost` takes points
+  off the report card: `Scored.hintsUsed`, `Scored.hintPoints`, and
+  `nextHintCost(scenario, state)` for what the next one would cost.
 
 `test/parity_*_test.dart` compare the engine with the validator; see
 `docs/testing/parity.md`.
@@ -202,6 +204,10 @@ view.whyNotCounted(game);                          // NotCounted? of a run
 await profile.setNickname(text, graphemeCount);    // NicknameResult
 await profile.delete(openRuns: startedRunIds);     // bool
 ```
+
+The results file has format 2 (`RunResult.hintPoints`); format 1 is migrated on
+reading with 0 points and rewritten only with the next result. The profile file
+is format 1. A format 1 fixture is in `test/fixtures/records/`.
 
 Choices the ADR leaves open:
 

@@ -102,6 +102,29 @@ class _Card extends StatelessWidget {
         ),
       ),
       for (final section in score.sections) _Section(bundle, section),
+      // Shown at none too, so that the total is seen to add up.
+      if (bundle.scenario.scoring?.hintCost != null)
+        MergeSemantics(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: Spacing.sm,
+            children: [
+              Expanded(
+                child: Text(
+                  Strings.hintsTaken(score.hintsUsed),
+                  style: TextStyles.label,
+                ),
+              ),
+              Flexible(
+                child: Text(
+                  Strings.hintDeduction(score.hintPoints),
+                  textAlign: TextAlign.end,
+                  style: TextStyles.label,
+                ),
+              ),
+            ],
+          ),
+        ),
       const Divider(height: 1, color: AppColors.outline),
     ],
   );

@@ -1,8 +1,29 @@
 // The local profile and results on disk (ADR 0003), next to the saves.
 part of '../save_files.dart';
 
-/// The version of the two files' own format.
-const _recordFormat = 1;
+/// The version of the profile file's own format.
+const _profileFormat = 1;
+
+/// One step per old format of the results file, the first from 1 to 2. Each
+/// takes and returns the file's body; `format` is set by the reader. Pure.
+/// Append only.
+const List<Map<String, Object?> Function(Map<String, Object?>)>
+_resultMigrations = [_addHintPoints];
+
+const _resultFormat = 2;
+
+/// Format 1 is from before hints could cost points.
+Map<String, Object?> _addHintPoints(Map<String, Object?> body) => {
+  ...body,
+  'results': [
+    for (final row in body['results']! as List<Object?>)
+      if (row case final Map<String, Object?> fields
+          when !fields.containsKey('hint_points'))
+        {...fields, 'hint_points': 0}
+      else
+        throw const FormatException('not a result of format 1'),
+  ],
+};
 
 /// What a profile screen shows.
 class ProfileView {
@@ -179,7 +200,7 @@ class ProfileFiles {
       await _write(
         _resultPaths,
         {
-          'format': _recordFormat,
+          'format': _resultFormat,
           'earlier_lost': results.lost,
           'results': [
             for (final row in results.rows) row.toJson(),
@@ -270,8 +291,16 @@ class ProfileFiles {
     })
   >
   _storedProfile() async {
-    final main = await _read(_profilePaths.main, _Profile.fromJson);
-    final backup = await _read(_profilePaths.backup, _Profile.fromJson);
+    final main = await _read(
+      _profilePaths.main,
+      _Profile.fromJson,
+      _profileFormat,
+    );
+    final backup = await _read(
+      _profilePaths.backup,
+      _Profile.fromJson,
+      _profileFormat,
+    );
     return (
       value: main?.value ?? backup?.value,
       problem: main?.problem ?? backup?.problem,
@@ -356,8 +385,8 @@ class ProfileFiles {
     })
   >
   _results(String? playerId) async {
-    final main = await _read(_resultPaths.main, _Results.fromJson);
-    final backup = await _read(_resultPaths.backup, _Results.fromJson);
+    final main = await _readResults(_resultPaths.main);
+    final backup = await _readResults(_resultPaths.backup);
     final value = main?.value ?? backup?.value;
     final ids = <String>{};
     return (
@@ -393,7 +422,7 @@ class ProfileFiles {
         await _files.rename(_profilePaths.temporary, _profilePaths.backup);
       }
       for (final path in [_resultPaths.backup, _resultPaths.main]) {
-        final rows = (await _read(path, _Results.fromJson))?.value?.rows;
+        final rows = (await _readResults(path))?.value?.rows;
         if (rows != null && rows.every((r) => r.playerId != current.playerId)) {
           await _delete(path);
         }
@@ -403,11 +432,22 @@ class ProfileFiles {
     }
   }
 
+  Future<_Stored<_Results>?> _readResults(String path) => _read(
+    path,
+    _Results.fromJson,
+    _resultFormat,
+    migrations: _resultMigrations,
+  );
+
   /// Null if there is no file. Neither value nor problem means a damaged one.
+  /// An older [current] format is migrated, a newer one left alone.
   Future<_Stored<T>?> _read<T>(
     String path,
     T Function(Map<String, Object?>) parse,
-  ) async {
+    int current, {
+    List<Map<String, Object?> Function(Map<String, Object?>)> migrations =
+        const [],
+  }) async {
     final List<int>? bytes;
     try {
       bytes = await _files.read(path);
@@ -417,15 +457,21 @@ class ProfileFiles {
     if (bytes == null) return null;
     final body = bytes.length > maxSaveBytes ? null : readSigned(bytes);
     final format = body?['format'];
-    if (format is int && format > _recordFormat) {
+    if (format is int && format > current) {
       return (value: null, problem: SaveProblem.newerSaveFormat);
     }
-    if (body == null || format != _recordFormat) {
+    if (body == null || format is! int || format < 1) {
       return (value: null, problem: null);
     }
     try {
-      return (value: parse(body), problem: null);
-    } on FormatException {
+      var migrated = body;
+      for (var from = format; from < current; from++) {
+        migrated = migrations[from - 1](migrated);
+      }
+      return (value: parse(migrated), problem: null);
+    } on Object {
+      // A migration of a body of the wrong shape may throw more than a
+      // FormatException.
       return (value: null, problem: null);
     }
   }
@@ -521,7 +567,7 @@ class _Profile {
   );
 
   Map<String, Object?> toJson() => {
-    'format': _recordFormat,
+    'format': _profileFormat,
     'player_id': playerId,
     'created_at': createdAt,
     'nickname': nickname,

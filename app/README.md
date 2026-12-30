@@ -57,9 +57,16 @@ bar. Nothing about it is stored.
 The ending shows the score of `scoreOf` for a case that has a rubric. It is
 worked out once per finished game on the save worker and is not stored. A game
 begun on another case or engine version has none, and the card says so. The
-introduction states two rules of marking that are interface labels, not read
-from the rubric: hints cost nothing, and in each puzzle only wrong answers after
-the first cost marks. A case whose rubric says otherwise needs new labels.
+introduction reads the cost of a hint from `scoring.hint_cost`; without it, it
+says hints cost nothing. That in each puzzle only wrong answers after the first
+cost marks is a label, not read from the rubric: a case whose rubric says
+otherwise needs a new one.
+
+With `hint_cost`, the puzzle says what the next hint takes (`nextHintCost`)
+before it is asked for, the report card has a row for the hints even at none,
+and the personal record shows the points taken where there are any. A hint
+button ignores a second tap for the double-tap time. A run that gets no score,
+begun on an older version, is told of no cost.
 
 ## Puzzles and notebook
 

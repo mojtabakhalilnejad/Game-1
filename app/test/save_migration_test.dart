@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
 import 'package:detective_engine/save_files.dart';
+// Only to write a file as the 0.5.0 app did.
+import 'package:detective_engine/src/save.dart' show signJson;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/ui/session/game_session.dart';
@@ -21,18 +23,13 @@ import 'case_support.dart';
 /// Saves of case 1 written by the 0.5.0 app, which wrote format 1.
 const fixtures = '../packages/engine/test/fixtures/saves/case1_0.5.0';
 
-/// Added up by hand from the rubric and the state each route ends in; every
-/// remaining puzzle is answered right at the first try.
-/// From the mid-game save or a new run, taking the first open option: all clues
-/// and side talks (25), no wrong answer (25), the right person (25), the right
-/// proof and the motive (25).
+/// Added up by hand from the rubric and the state the route ends in: a new run
+/// taking the first open option finds all clues and side talks (25), gives no
+/// wrong answer (25), names the right person (25) with the right proof and
+/// motive (25). `nextAction` takes one hint at each of the five puzzles, which
+/// is the cap of 10 points.
 const playedSections = [25, 25, 25, 25];
-const playedTotal = 100;
-
-/// `end.json`: the core clues but none of the three extra ones (10), and no
-/// motive (15).
-const oldEndSections = [10, 25, 25, 15];
-const oldEndTotal = 75;
+const playedTotal = 90;
 
 typedef App = ({GameSession session, PlayerProfile profile});
 
@@ -147,14 +144,41 @@ void main() {
     return score! as Scored;
   }
 
-  void expectScore(
-    Scored score, [
-    List<int> sections = playedSections,
-    int total = playedTotal,
-  ]) {
-    expect([for (final s in score.sections) s.points], sections);
-    expect(score.total, total);
+  void expectScore(Scored score) {
+    expect([for (final s in score.sections) s.points], playedSections);
+    expect(score.hintsUsed, 5);
+    expect(score.hintPoints, 10);
+    expect(score.total, playedTotal);
   }
+
+  /// A save of an older case version is finished without a score.
+  Future<void> expectNoScore(GameSession session) async {
+    final listenable = session.report(session.state.game!);
+    final done = Completer<Report>();
+    void check() {
+      final value = listenable.value;
+      if (value != null && !done.isCompleted) done.complete(value);
+    }
+
+    listenable.addListener(check);
+    check();
+    final score = (await done.future).score;
+    listenable.removeListener(check);
+    expect(
+      score,
+      isA<NotScored>().having(
+        (s) => s.reason,
+        'reason',
+        NoScore.versionsChanged,
+      ),
+    );
+  }
+
+  /// The state of an old save as it is restored: on the installed version.
+  Map<String, Object?> restoredState(List<int> old) => {
+    ...jsonOf(old)['state']! as Map<String, Object?>,
+    'case_version': scenario.info.version,
+  };
 
   Future<NotCounted> reasonShown(GameSession session) async {
     final standing = await session.standing(session.state.game!);
@@ -172,9 +196,20 @@ void main() {
       (game, action) => game.apply(action).playthrough,
     );
     final journal = restored.playthrough.journal.toList();
-    // The replay writes what the old app wrote, so the backup is faithful.
-    expect(oldFormat.encode(replay(journal)), main);
-    final before = oldFormat.encode(replay(journal.take(journal.length - 1)));
+    // The replay, under the old versions, writes what the old app wrote, so
+    // the backup is faithful.
+    List<int> asOld(Playthrough game) {
+      final body = jsonOf(oldFormat.encode(game))..remove('crc32');
+      final old = jsonOf(main);
+      body['case_version'] = old['case_version'];
+      body['engine_version'] = old['engine_version'];
+      (body['state']! as Map<String, Object?>)['case_version'] =
+          old['case_version'];
+      return signJson(body);
+    }
+
+    expect(asOld(replay(journal)), main);
+    final before = asOld(replay(journal.take(journal.length - 1)));
     expect(jsonOf(before)['save_version'], 1);
     save()
       ..createSync(recursive: true)
@@ -191,7 +226,7 @@ void main() {
     var app = await restart();
     expect(app.session.state, isA<SessionPlaying>());
     expect(app.session.recoveredFromBackup, isFalse);
-    expect(gameOf(app).state.toJson(), jsonOf(old)['state']);
+    expect(gameOf(app).state.toJson(), restoredState(old));
     expect(gameOf(app).runId, isNull);
     expect(save().readAsBytesSync(), old);
     expect(backup().readAsBytesSync(), oldBackup);
@@ -203,14 +238,14 @@ void main() {
 
     app = await restart();
     await finish(app.session);
-    expectScore(await report(app.session));
+    await expectNoScore(app.session);
     expect(await reasonShown(app.session), NotCounted.noRunId);
     expect((await app.profile.read()).results, isEmpty);
     expect(jsonOf(save().readAsBytesSync())['save_version'], 2);
 
     app = await restart();
     expect(app.session.state, isA<SessionEnded>());
-    expectScore(await report(app.session));
+    await expectNoScore(app.session);
     expect(await reasonShown(app.session), NotCounted.noRunId);
     expect((await app.profile.read()).results, isEmpty);
 
@@ -294,8 +329,8 @@ void main() {
         expect(ended.endingId, (node! as EndingNode).ending);
         expect(ended.unsaved, isNull);
         expect(app.session.recoveredFromBackup, isFalse);
-        expect(ended.game.state.toJson(), jsonOf(old)['state']);
-        expectScore(await report(app.session), oldEndSections, oldEndTotal);
+        expect(ended.game.state.toJson(), restoredState(old));
+        await expectNoScore(app.session);
         expect(await reasonShown(app.session), NotCounted.noRunId);
         expect((await app.profile.read()).results, isEmpty);
         expect(save().readAsBytesSync(), old);
@@ -339,7 +374,7 @@ void main() {
       expect(after.session.state, isA<SessionPlaying>());
       expect(gameOf(after).state.actionCount, anyOf(actions, actions + 1));
       await finish(after.session);
-      expectScore(await report(after.session));
+      await expectNoScore(after.session);
       expect((await after.profile.read()).results, isEmpty);
     }
   });
@@ -356,7 +391,58 @@ void main() {
       expect(gameOf(app).runId, isNull);
       expect(app.session.recoveredFromBackup, isFalse);
       await finish(app.session);
-      expectScore(await report(app.session));
+      await expectNoScore(app.session);
+    },
+  );
+
+  test(
+    'a kill at any step of the last write of a new run records it once',
+    () async {
+      final disks = <Directory>[];
+      addTearDown(() {
+        for (final disk in disks) {
+          disk.deleteSync(recursive: true);
+        }
+      });
+      void copy(Directory from, Directory to) {
+        for (final entry in from.listSync()) {
+          final name = entry.path.substring(from.path.length + 1);
+          if (entry is Directory) {
+            copy(entry, Directory('${to.path}/$name')..createSync());
+          } else {
+            (entry as File).copySync('${to.path}/$name');
+          }
+        }
+      }
+
+      var watching = false;
+      final observed = ObservedFileSystem(() {
+        if (!watching) return;
+        final disk = tempDirectory();
+        disks.add(disk);
+        copy(root, disk);
+      });
+      var app = await restart(files: observed);
+      final id = gameOf(app).runId!;
+      while (nextAction(gameOf(app)) is! SubmitAccusation) {
+        await step(app.session);
+      }
+      watching = true;
+      await step(app.session);
+      await finish(app.session);
+      watching = false;
+      // The save and the results, each in several steps.
+      expect(disks.length, greaterThan(4));
+
+      for (final disk in disks) {
+        app = await restart(at: disk);
+        expect(gameOf(app).runId, id);
+        await finish(app.session);
+        expectScore(await report(app.session));
+        app = await restart(at: disk);
+        final result = (await app.profile.read()).results.single;
+        expect((result.runId, result.total, result.hintPoints), (id, 90, 10));
+      }
     },
   );
 
@@ -378,12 +464,12 @@ void main() {
       expect(app.session.state, isA<SessionPlaying>());
       // A missing file is an interrupted write, not a refused one.
       expect(app.session.recoveredFromBackup, name != 'missing');
-      expect(gameOf(app).state.toJson(), jsonOf(old)['state']);
+      expect(gameOf(app).state.toJson(), restoredState(old));
       expect(gameOf(app).runId, isNull);
       await step(app.session);
       expect(backup().readAsBytesSync(), old);
       await finish(app.session);
-      expectScore(await report(app.session));
+      await expectNoScore(app.session);
       app = await restart();
       expect(app.session.state, isA<SessionEnded>());
       expect((await app.profile.read()).results, isEmpty);

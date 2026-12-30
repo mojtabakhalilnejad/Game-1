@@ -35,7 +35,7 @@ flowchart TB
 - The same scenario, version and action list always gives the same state. A recorded action list is therefore a regression test.
 - Actions: continue, choose option, and one submit action per puzzle type. Request hint reveals the next of the current puzzle's hints. Opening evidence changes nothing in play, so it is not an engine action.
 - A refused action returns the unchanged state and a typed reason. A wrong puzzle answer is accepted and reported as an event.
-- Hints are counted per puzzle in the state. No condition can read the count, so they never change the story. The engine has no notion of paying for them.
+- Hints are counted per puzzle in the state. No condition can read the count, so they never change the story and never block play. They can only cost points in the report card; the engine has no notion of money for them.
 - Code answers are normalised by one rule, written in [scenario authoring](scenario-authoring.md#code-answers).
 - A state is used only if it fits the package: same case id and exact case version, only known ids, no repeats, correct flags, not on a branch. Otherwise `incompatibleState`. Carrying a state to another version is the save layer's job.
 - Evidence is submitted only if it is a candidate and collected. An image comparison needs all its evidence, and a contradiction its solution, before it opens; otherwise the action is refused (authoring error), as the validator reports.
@@ -43,7 +43,7 @@ flowchart TB
 - There is one current node per playthrough; threads are places messages appear, not parallel story positions.
 - One action may pass through at most 1000 branches and solved puzzles, so a looping package cannot hang the engine.
 - Events tell the UI what to present (message, call, choice, puzzle, answer result, evidence, timeline, thread, chapter, ending). Typing delays and animation belong to the UI.
-- `scoreOf(playthrough)` gives the optional report card ([scoring](scenario-authoring.md#scoring)). It replays the journal, judges the state just before the accusation and stores nothing, so saves do not change. A run played across versions is not scored.
+- `scoreOf(playthrough)` gives the optional report card ([scoring](scenario-authoring.md#scoring)). It replays the journal, judges the state just before the accusation and stores nothing, so saves do not change. A rubric's `hint_cost` takes points off the total for hints revealed up to then; `nextHintCost` tells the UI what the next one costs. A run played across versions is not scored.
 - Conditions and effects are closed lists in the schema. A package cannot run code or read device data.
 - A node's effects apply on each entry. Everything except `add_to_flag` is idempotent.
 - `on_solve` applies once, the first time a puzzle is solved. Entering a solved puzzle again goes straight to `next`.
