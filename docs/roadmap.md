@@ -31,7 +31,9 @@ Each phase ends with a pull request, Dot's review of the exact commit, and appro
 Still open before Phase 1 ends:
 - the Product Owner plays the test APK on a real phone ([test sheet](testing/phone-test.md));
 - about 5 people who do not know the story play it: is it fair, clear and fun, and how long does it take;
-- one fixed signing key for test APKs: approved by the owner on 30 December 2026 for mock builds only; the workflow is in review and the key is not yet created. Without it a new test APK cannot update an older one, and removing the old one deletes the saved game.
+- the store release questions in [store-release.md](store-release.md) are answered.
+
+Done: one fixed signing key for test APKs. On 30 December 2026 a signed build updated an earlier one on Android 7.0 and 8.1 emulators and kept the saved game. Not tried on a real phone yet.
 
 Known and unexplained: on 2026-12-29 one cold start on the Android 8.1 emulator showed only the splash screen for 10 seconds, without a crash. It has not come back in 220 later cold starts on both emulators. The cause is not known. A failed start still fails CI and now saves what the app was doing.
 
@@ -40,7 +42,9 @@ Before Phase 2: a private scenario repository, provided by the Product Owner (AD
 Phase 2: second case with a different structure, validator improvements, authoring guide tested by writing case 2.
 Phase 3: three more cases, billing adapters, verification function, entitlements, private delivery of paid cases, analytics, help and FAQ, release build.
 
-Phase 3, before first publication:
+Decided on 30 December 2026: the first store release is case 1 alone, free and offline, on Cafe Bazaar, before Phases 2 and 3 are finished. The list below applies to it.
+
+Before first publication:
 - ADR 0001 check 2 is closed on a real 2 GB phone with Android 7 or 8.
 - The app has run on a device or emulator with 16 KB memory pages.
 - The release signing key is made and backed up outside this repository, separate from any test key.
@@ -48,6 +52,8 @@ Phase 3, before first publication:
 - CI rule: a published case version is immutable, checked by a canonical fingerprint over `case.json`, the locales and the media manifest.
 - Text keys and media named by old histories stay available, or get a history migration.
 - Upgrade check: old saves are replayed on the new package.
+
+After the first release, not scheduled: online ranking ([ADR 0003](adr/0003-local-profile-and-scores.md)). It needs a server, so the Product Owner decides on the service, its cost and the privacy text first. Until then scores stay on the phone and no global rank is shown.
 
 ## Cost
 Spent in money so far: nothing. All work ran on the existing subscription.
@@ -100,7 +106,9 @@ The Opus 5.6 manager's own use is not reported to it, so it is not listed.
 | Private case setup | 172,824 |
 | Private case boundary | 90,320 |
 | Emulator start diagnosis | 376,821 |
-| **Total** | **4,474,114** |
+| Signing and play test fixes (8 runs) | 720,984 |
+| Case 1 play test changes, report card and case 2 concept (6 runs) | 945,897 |
+| **Total** | **6,140,995** |
 
 Estimates, assuming about 130,000 tokens per bounded task, the average of the three first runs, and 1.5 runs per task. They exclude the manager and could be off by half or double:
 
