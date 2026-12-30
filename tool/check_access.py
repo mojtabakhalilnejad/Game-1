@@ -5,8 +5,9 @@ Usage: check_access.py FLAVOR [--root REPOSITORY]
 
 The file must be well formed, name only bundled cases, leave case 1 free and be
 listed as an asset. A store flavor may lock a case only if it is in
-realAdFlavors of app/lib/access/ads.dart, and the mock ads may be used nowhere
-else in app/lib.
+realAdFlavors of app/lib/access/ads.dart. In app/lib the stand-in ad is chosen
+by rewardedAds in that file only (GameApp may hand it a navigator, behind
+isMockBuild), and the fake ads of the tests are used nowhere.
 
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 """
@@ -23,6 +24,16 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 STORE_FLAVORS = ("bazaar", "myket")
 FLAVORS = ("mock", *STORE_FLAVORS)
 ADS = "app/lib/access/ads.dart"
+STAND_IN = "app/lib/access/stand_in_ad.dart"
+# The only uses of the stand-in outside its own file, by the file they are in.
+MOCK_CHOICE = {
+    ADS: (r"^import 'stand_in_ad\.dart';$",
+          r"rewardedAds\(\{bool mock = isMockBuild\}\)\s*=>"
+          r"\s*mock\s*\?\s*const StandInAds\(\)"),
+    "app/lib/ui/game_app.dart": (
+        r"^import '\.\./access/stand_in_ad\.dart';$",
+        r"\bif \(isMockBuild\) StandInAds\.navigator = _navigator;"),
+}
 
 
 def _no_repeats(pairs):
@@ -76,8 +87,15 @@ def check(flavor, root):
         raise ValueError(f"only store flavors can have a real provider: {sorted(real)}")
     for source in sorted((root / "app/lib").rglob("*.dart")):
         text = source.read_text(encoding="utf-8")
-        if source != root / ADS and re.search(r"fake_ads|FakeRewardedAds", text):
-            raise ValueError(f"{source}: the mock ads are chosen in {ADS} only")
+        name = source.relative_to(root).as_posix()
+        if re.search(r"fake_ads|FakeRewardedAds", text):
+            raise ValueError(f"{name}: the fake ads are for tests only")
+        if name != STAND_IN:
+            for allowed in MOCK_CHOICE.get(name, ()):
+                text = re.sub(allowed, "", text, flags=re.MULTILINE)
+            if re.search(r"stand_in_ad|StandInAds|rewardedAds\(\s*mock\s*:", text):
+                raise ValueError(f"{name}: the stand-in ad is for the mock "
+                                 f"choice in {ADS} only")
     if flavor != "mock" and locked and flavor not in real:
         raise ValueError(f"{flavor} locks {', '.join(locked)} "
                          "and has no real ad provider")

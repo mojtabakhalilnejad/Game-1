@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../access/stand_in_ad.dart';
 import '../main.dart' show isMockBuild;
 import 'persian_material_labels.dart';
-import 'stand_in_ad.dart';
 import 'strings.dart';
 import 'theme/theme.dart';
 

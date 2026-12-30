@@ -13,6 +13,7 @@ import 'package:detective_engine/save_files.dart';
 import 'package:detective_engine/src/save.dart' show signJson;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/access/case_access.dart';
+import 'package:game_app/access/stand_in_ad.dart';
 import 'package:game_app/ui/game_app.dart';
 import 'package:game_app/ui/home_screen.dart';
 import 'package:game_app/ui/play/case_screen.dart';
@@ -22,7 +23,6 @@ import 'package:game_app/ui/play/puzzle_screen.dart';
 import 'package:game_app/ui/session/case_bundle.dart';
 import 'package:game_app/ui/session/game_session.dart';
 import 'package:game_app/ui/session/player_profile.dart';
-import 'package:game_app/ui/stand_in_ad.dart';
 import 'package:game_app/ui/strings.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,9 +39,19 @@ CaseBundle invented() => CaseBundle.parse(
       '"t.summary": "خلاصه‌ای ساختگی با واژهٔ Latin در میانهٔ متن."}',
 );
 
+/// A disk whose reads can be made to fail.
+class Unreadable extends MemoryFileSystem {
+  bool noReads = false;
+
+  @override
+  Future<List<int>?> read(String path) => noReads
+      ? Future.error(const FileSystemException('no (test)'))
+      : super.read(path);
+}
+
 /// The phone: what stays on disk while the app is started again and again.
 class Phone {
-  final files = MemoryFileSystem();
+  final files = Unreadable();
   late GameSession session;
   late CaseAccess access;
 
@@ -238,14 +248,9 @@ void main() {
     expect(ads.shows, 1);
   });
 
-  for (final (name, rules, message, retry) in [
-    (
-      'bad rules',
-      const AccessRules.invalid('bad'),
-      Strings.accessBadRules,
-      false,
-    ),
-    ('newer file', const AccessRules({id}), Strings.accessNewer, false),
+  for (final (name, rules, message) in [
+    ('bad rules', const AccessRules.invalid('bad'), Strings.accessBadRules),
+    ('newer file', const AccessRules({id}), Strings.accessNewer),
   ]) {
     testWidgets('$name: a text and no ad', (tester) async {
       final device = phone(tester, width: 320, scale: 1.3);
@@ -259,10 +264,36 @@ void main() {
       expect(find.text(message), findsOneWidget);
       expect(unlockButton, findsNothing);
       expect(startButton, findsNothing);
-      expect(find.text(Strings.retry), retry ? findsOneWidget : findsNothing);
+      expect(find.text(Strings.retry), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('unreadable: a text, no ad, and retry reads again', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    final device = phone(tester, width: 320, scale: 1.3);
+    device.files.noReads = true;
+    final ads = FakeRewardedAds();
+    await device.start(tester, ads);
+    expect(find.text(Strings.accessUnreadable), findsOneWidget);
+    expect(unlockButton, findsNothing);
+    expect(startButton, findsNothing);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+
+    // Still unreadable, so it says the same.
+    await tap(tester, find.text(Strings.retry));
+    expect(find.text(Strings.accessUnreadable), findsOneWidget);
+
+    device.files.noReads = false;
+    await tap(tester, find.text(Strings.retry));
+    expect(find.text(Strings.accessUnreadable), findsNothing);
+    expect(unlockButton, findsOneWidget);
+    expect(ads.shows, 0);
+    expect(tester.takeException(), isNull);
+    handle.dispose();
+  });
 
   testWidgets('the stand-in ad says what it is and can be left', (
     tester,

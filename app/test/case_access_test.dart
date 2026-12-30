@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/access/ads.dart';
 import 'package:game_app/access/case_access.dart';
 import 'package:game_app/access/load_case_access.dart';
+import 'package:game_app/access/stand_in_ad.dart';
 
 import 'case_bundle_test.dart' show MapAssetBundle;
 
@@ -194,7 +195,7 @@ void main() {
     });
 
     test('has the fake in the mock flavor only', () {
-      expect(rewardedAds(mock: true), isA<FakeRewardedAds>());
+      expect(rewardedAds(mock: true), isA<StandInAds>());
       expect(rewardedAds(mock: false), isA<NoRewardedAds>());
       expect(realAdFlavors, isEmpty);
     });

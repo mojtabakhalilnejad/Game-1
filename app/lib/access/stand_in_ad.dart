@@ -1,13 +1,13 @@
-/// The mock build's rewarded ad: a screen that says it is not a real one. Made
-/// only where `isMockBuild`, so store builds leave it out.
+/// The mock build's rewarded ad: a screen that says it is not a real one. Only
+/// `rewardedAds` makes it, for the mock flavor.
 library;
 
 import 'package:detective_billing/detective_billing.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'play/case_view.dart' show isOnTop;
-import 'strings.dart';
-import 'theme/theme.dart';
+import '../ui/play/case_view.dart' show isOnTop;
+import '../ui/strings.dart';
+import '../ui/theme/theme.dart';
 
 class StandInAds implements RewardedAds {
   const StandInAds();

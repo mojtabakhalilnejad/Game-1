@@ -26,7 +26,9 @@ no payment.
   includes case 1 on a new install, because the engine has no notion of a free
   case and guessing could unlock a locked one.
 - **Store builds cannot lock** until their flavor has a real provider
-  (`tool/check_access.py`); the mock is chosen in the mock flavor only.
+  (`tool/check_access.py`). The mock flavor's provider is a stand-in screen
+  that says it is not an ad, chosen only in `app/lib/access/ads.dart`; the fake
+  provider is for tests.
 
 ## Consequences
 - Unlocks are lost with the app's data or a reinstall: saves are outside
