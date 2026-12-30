@@ -254,6 +254,8 @@ class FailedStartTest(Case):
                     smoke.drive(self.phone, "a.apk")
 
         def shell(*args, **kwargs):
+            if args[0].startswith("log -t"):
+                return BEGAN.replace(" ", "_")
             return TIMEOUT if args[:2] == ("am", "start") else ""
 
         def launch():
@@ -267,6 +269,142 @@ class FailedStartTest(Case):
                     found, _ = self.run_with(device, action)
                 self.assertIsInstance(found, smoke.SmokeFailure)
                 collect.assert_called_once_with(self.phone)
+
+
+class MarkerDevice(Device):
+    """answers: one for each marker command in turn, (the line reaches the log,
+    what adb gives back or raises). Further ones are answered well. What is
+    logged by `after_lost` follows the line of a lost attempt."""
+
+    def __init__(self, *answers, after_lost="", **changes):
+        super().__init__(**changes)
+        self.answers, self.after_lost = list(answers), after_lost
+        self.tokens = []
+
+    def __call__(self, line, **kwargs):
+        args = " ".join(line[3:])
+        if not (args.startswith("shell log -t") and self.answers):
+            if args.startswith("shell log -t"):
+                self.tokens.append(args.split()[4])
+            return super().__call__(line, **kwargs)
+        self.calls.append(args)
+        self.tokens.append(args.split()[4])
+        written, gives = self.answers.pop(0)
+        if written:
+            self.write(f"12-29 21:45:30.000  900  900 I gameone-start: {self.tokens[-1]}\n")
+            self.write(self.after_lost)
+        if isinstance(gives, Exception):
+            raise gives
+        return gives
+
+
+def reply(code=255, stdout=b"", stderr=b""):
+    return subprocess.CompletedProcess([], code, stdout, stderr)
+
+
+class MarkerTest(Case):
+    """The log line before a start, when adb loses its answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.phone.force_stop = lambda: None
+        for name, value in (("retries", 0), ("unanswered", [])):
+            patch = mock.patch.object(smoke, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def start(self, device, verify=None):
+        with mock.patch.object(smoke, "use_emulator", side_effect=verify) as asked:
+            found, printed = self.run_with(device, lambda: measure.launch(self.phone))
+        return found, printed, asked
+
+    def starts(self, device):
+        return sum("am start" in c for c in device.calls)
+
+    def test_a_loss_is_written_again_with_a_new_token(self):
+        for written, stdout in ((False, b""), (True, b""), (True, b"2026-12-")):
+            device = MarkerDevice((written, reply(stdout=stdout)))
+            found, printed, verify = self.start(device)
+            self.assertEqual((found, self.starts(device)), (400, 1), printed)
+            first, second = device.tokens
+            self.assertNotEqual(first, second)
+            self.assertEqual(self.phone.attempt.token, second)
+            self.assertEqual(self.phone.attempt.began, BEGAN)
+            verify.assert_called_once_with("emulator-5554")
+            self.assertIn("ADB-RETRY adb shell log -t gameone-start", printed)
+
+    def test_what_followed_an_old_marker_is_not_this_starts(self):
+        crash = am(f"Start proc 555:{PACKAGE}/u0a65 for activity x") + flutter(
+            "STARTUP library failed 3 ms", 555
+        )
+        device = MarkerDevice((True, reply()), after_lost=crash)
+        found, printed, _ = self.start(device)
+        self.assertEqual(found, 400, printed)
+        self.assertEqual(self.phone.launches, [{11350}])
+        since = smoke.since_marker(self.phone.read_log(), self.phone.attempt.token)
+        self.assertEqual(smoke.started_pids(since, PACKAGE), [11350])
+
+    def test_the_line_of_an_earlier_start_is_not_taken(self):
+        self.assertEqual(self.start(MarkerDevice())[0], 400)
+        earlier = self.phone.attempt.token
+        device = MarkerDevice((False, reply()))
+        self.assertEqual(self.start(device)[0], 400)
+        self.assertNotIn(earlier, device.tokens)
+        self.assertEqual(self.phone.attempt.token, device.tokens[-1])
+
+    def test_three_losses_fail_and_nothing_is_started(self):
+        device = MarkerDevice(
+            (True, reply(stdout=b"first")), (False, reply()), (True, reply())
+        )
+        found, _, verify = self.start(device)
+        self.assertIsInstance(found, smoke.SmokeFailure)
+        self.assertIn(f"{device.tokens[0]} && date +%F_%T failed, exit 255: first", str(found))
+        self.assertIn("asked 3 times", str(found))
+        self.assertEqual((len(set(device.tokens)), self.starts(device)), (3, 0))
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(smoke.unanswered, [str(found)])
+
+    def test_another_device_behind_the_serial_is_sent_nothing_more(self):
+        device = MarkerDevice((True, reply()))
+        asked = []
+
+        def behind(line, **kwargs):
+            if not device.tokens or "log -t" in line[-1]:
+                return device(line, **kwargs)
+            asked.append(" ".join(line[1:]))
+            if line[1:] == ["devices"]:
+                return done("List of devices attached\nemulator-5554\tdevice\n")
+            return done("")  # Not an emulator.
+
+        found, _ = self.run_with(behind, lambda: measure.launch(self.phone))
+        self.assertIn(f"{device.tokens[0]} && date +%F_%T failed, exit 255", str(found))
+        self.assertIn("could not be verified again", str(found))
+        self.assertEqual(len(device.tokens), 1)
+        self.assertEqual(
+            asked,
+            [
+                "-s emulator-5554 wait-for-device",
+                "devices",
+                "-s emulator-5554 shell getprop ro.kernel.qemu",
+                "-s emulator-5554 shell getprop ro.boot.qemu",
+            ],
+        )
+
+    def test_any_other_failure_is_not_written_again(self):
+        for gives in (
+            reply(stderr=b"error: closed"),
+            reply(stdout=b"2026-12-29_21:45:30\n", stderr=b"x"),
+            reply(code=1),
+            subprocess.TimeoutExpired("adb", 60),
+            reply(code=0),
+            reply(code=0, stdout=b"2026-12-29_21:45\n"),
+            reply(code=0, stdout=b"log: not found\n"),
+        ):
+            device = MarkerDevice((True, gives))
+            found, printed, verify = self.start(device)
+            self.assertIsInstance(found, smoke.SmokeFailure, gives)
+            self.assertEqual((len(device.calls), printed), (1, ""), gives)
+            verify.assert_not_called()
 
 
 class GoodStartTest(Case):

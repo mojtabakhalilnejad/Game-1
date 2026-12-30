@@ -91,6 +91,9 @@ before that second `rm -f`, then probed again. If it stays, a probe gives no
 valid answer or the emulator cannot be verified, the failure names the first
 silent `rm -f`.
 
+The log line before each start is written again
+after a lost answer (smoke.write_marker(), which prints ADB-RETRY).
+
 No other command that changes the device is repeated (nor pm
 install or an app start), except `adb root` before anything is installed
 (smoke.become_root(), which prints ROOT-RETRY).

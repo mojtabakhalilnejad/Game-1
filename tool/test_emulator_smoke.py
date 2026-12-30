@@ -392,7 +392,9 @@ class ReadAgainTest(unittest.TestCase):
             self.assertEqual((len(ran), printed), (1, ""), ran)
 
         def adb(args, **kwargs):
-            return lost() if args[4:6] == ["am", "start"] else answer("")
+            if args[4:6] == ["am", "start"]:
+                return lost()
+            return answer("2026-01-01_00:00:00\n")
 
         with mock.patch.object(smoke, "collect_start_failure"):
             value, ran, printed = self.run_adb(

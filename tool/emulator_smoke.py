@@ -31,8 +31,9 @@ live process whose command line is the package is asked for them.
 An adb answer can be lost: exit 255 with nothing on stderr, because the
 connection closed before the exit code came. There may be output, even all of
 it. A command that only reads the device and would otherwise end the run is then
-asked again, and the output is thrown away: see ask_again(). Nothing that changes
-the device or judges the game is.
+asked again, and the output is thrown away: see ask_again(). The log line written
+before a start is written again in the same case, with a new token: see
+write_marker(). Nothing that changes the app or judges the game is repeated.
 
 While the emulator does not answer, use_emulator() asks again for up to
 VERIFY_BOUND seconds, with read-only questions only. become_root() asks the same
@@ -118,6 +119,8 @@ THREADS = (
 
 # The log tag of the line written before each start.
 START_TAG = "gameone-start"
+# The only command write_marker() may send, as for require_read().
+MARKER_WRITES = (("shell", rf"log -t {START_TAG} \d+-\d+ && date \+%F_%T"),)
 # How long after `am start -W` the app's own lines may take to show.
 MARKER_SECONDS = 30
 STARTUP_LINE = re.compile(r"STARTUP (first-frame|library loaded|library failed) (\d+) ms")
@@ -180,7 +183,7 @@ PROC = pathlib.Path("/proc")
 
 # The verified emulator's serial. Only use_emulator() sets it.
 _serial = None
-# How many reads ask_again() has asked again.
+# How many commands ask_again() has sent again.
 retries = 0
 # Why ask_again() gave up: silent to the last attempt, or the emulator not
 # verified again. measure_install.py fails its run with it, also where a
@@ -504,7 +507,9 @@ def ask_again(
     """send(*command), sent again while it raises lost.
 
     command must pass require_read() before anything is sent; it is what send
-    gets. allowed is READS, except for the fixed lists of measure_install.py.
+    gets. It may be a function that gives the words anew for each attempt, and
+    each of them must pass. allowed is READS, except for MARKER_WRITES and the
+    fixed lists of measure_install.py.
 
     lost is Lost for reads: exit 255 and empty stderr, with or without output.
     The default, Silent (no output either), is for the changes measure_install.py
@@ -531,12 +536,13 @@ def ask_again(
     for the pull (300) and 2491 s for wait-for-device (600).
     """
     global retries
-    require_read(command, allowed)
-    name = " ".join((shown or f"adb {' '.join(command)}").split())  # On one line.
     first = None
     for tried in range(1, READ_ATTEMPTS + 1):
+        words = command() if callable(command) else command
+        require_read(words, allowed)
+        name = " ".join((shown or f"adb {' '.join(words)}").split())  # On one line.
         try:
-            return send(*command)
+            return send(*words)
         except lost as failure:
             first = first or failure
             if tried == READ_ATTEMPTS:
@@ -966,6 +972,30 @@ def _status_ok(answer):
     return True if "Status: ok" in answer.splitlines() else None
 
 
+def write_marker():
+    """(token, device time) of a new log line, written before a start.
+
+    It only adds a line to the log, so a lost answer is asked again: see
+    ask_again(). Every attempt writes a new token and only the answered one is
+    returned, so the line of a lost attempt or of an earlier start is never taken
+    for this start's. Any other failure, or an answer that is not the date,
+    raises.
+    """
+    tokens = []
+
+    def command():
+        tokens.append(f"{os.getpid()}-{time.time_ns()}")
+        return ("shell", f"log -t {START_TAG} {tokens[-1]} && date +%F_%T")
+
+    said = ask_again(
+        lambda _, *words: shell(*words), command, allowed=MARKER_WRITES, lost=Lost
+    )
+    began = said.replace("_", " ")
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", began):
+        raise SmokeFailure(f"the start marker: date answered {said[:200]!r}")
+    return tokens[-1], began
+
+
 def start_app(phone, what, parse=_status_ok, timeout=120):
     """Starts the stopped app once and returns parse(the answer of am start -W).
 
@@ -973,10 +1003,7 @@ def start_app(phone, what, parse=_status_ok, timeout=120):
     STARTUP lines; either way the evidence is collected first. The log must be
     streaming to phone.log. The marks end up in phone.attempt.marks.
     """
-    token = f"{os.getpid()}-{time.time_ns()}"
-    said = shell(f"log -t {START_TAG} {token} && date +%F_%T").replace("_", " ")
-    began = said if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", said) else None
-    phone.attempt = Attempt(token, began)
+    phone.attempt = Attempt(*write_marker())
     with diagnosing_start(phone):
         answer = shell(
             "am", "start", "-W",
