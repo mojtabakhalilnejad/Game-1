@@ -241,6 +241,68 @@ class RehearsalRunTest(unittest.TestCase):
             self.assertNotIn("PASS", out.getvalue())
 
 
+class FlavorTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(upgrade.use_flavor, "mock")
+
+    def test_the_default_is_mock(self):
+        self.assertEqual(smoke.PACKAGE, "ir.gameone.game_app.mock")
+        self.assertEqual(upgrade.SAVES, f"/data/data/{smoke.PACKAGE}/no_backup/saves")
+
+    def test_the_allow_list_holds_the_chosen_package_only(self):
+        mock_id, store_id = smoke.PACKAGES["mock"], smoke.PACKAGES["bazaar"]
+
+        def reads(package):
+            data = f"/data/data/{package}"
+            return (
+                ("shell", "dumpsys", "package", package),
+                ("shell", "pm", "path", package),
+                ("shell", "find", f"{data}/no_backup/saves", "-type", "f"),
+                ("shell", "ls", "-d", "-i", data),
+                ("exec-out", "cat", f"{data}/no_backup/saves/case.json"),
+                ("pull", f"/data/app/~~a==/{package}-b==/base.apk", "installed.apk"),
+            )
+
+        for flavor, own, other in (
+            ("mock", mock_id, store_id),
+            ("bazaar", store_id, mock_id),
+            ("myket", store_id, mock_id),
+        ):
+            upgrade.use_flavor(flavor)
+            self.assertEqual(upgrade.DATA, f"/data/data/{own}")
+            for command in reads(own):
+                smoke.require_read(command)
+            for command in (*reads(other), *reads("*"), *reads(".*")):
+                with self.assertRaises(ValueError, msg=(flavor, command)):
+                    smoke.require_read(command)
+            self.assertEqual(smoke.Phone(pathlib.Path(".")).package, own)
+
+    def test_a_store_flavor_needs_a_rehearsal(self):
+        for argv in (
+            ["run", "--flavor", "bazaar"],
+            ["run", "--flavor", "myket", "--old", "a", "--new", "b"],
+            ["find", "--flavor", "bazaar"],
+            ["find", "--flavor", "bazaar", "--rehearsal"],
+            ["run", "--rehearsal", "--flavor", "other"],
+        ):
+            with (
+                mock.patch.object(upgrade, "run") as run_,
+                mock.patch.object(upgrade, "find") as find_,
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                upgrade.main(argv)
+            run_.assert_not_called()
+            find_.assert_not_called()
+
+    def test_a_rehearsal_takes_a_store_flavor(self):
+        argv = ["run", "--rehearsal", "--flavor", "bazaar", "--old", "a",
+                "--new", "b", "--old-source", "c", "--out", "d"]  # fmt: skip
+        with mock.patch.object(upgrade, "run", return_value=0):
+            self.assertEqual(upgrade.main(argv), 0)
+        self.assertEqual(smoke.PACKAGE, "ir.gameone.game_app")
+
+
 class Device:
     """A fake of the device's answers around one update."""
 

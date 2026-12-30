@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Signs the mock APKs of one CI run with the fixed mock-only key, and checks
-the result (docs/mock-signing.md). Never a release key, never a store flavor.
+the result (docs/mock-signing.md). Never a release key, and never a store flavor
+except in a rehearsal with a throwaway key.
 
 Usage: sign_mock.py sign   --in DIR --out DIR --work DIR [--rehearsal]
        sign_mock.py verify --in DIR --out DIR [--rehearsal]
+       either with --rehearsal --flavor bazaar|myket
 
 sign reads MOCK_KEYSTORE_BASE64 and MOCK_KEYSTORE_PASSWORD from the
 environment. The keystore is written into --work, readable by this user alone,
@@ -21,6 +23,11 @@ GITHUB_STEP_SUMMARY set it adds a table there.
 
 --rehearsal is for the CI job that signs with a key it made and throws away: the
 output says REHEARSAL and never calls the result an owner APK.
+
+--flavor is mock unless given. A store flavor is refused without --rehearsal,
+before any secret is read. Its APKs get the same checks, with the store's
+applicationId; the build commit is read from the manifest, as a store build does
+not keep it in libapp.so.
 
 Both use apksigner, aapt2 and zipalign of the pinned build tools under
 ANDROID_HOME.
@@ -41,11 +48,11 @@ import sys
 import zipfile
 
 import check_apk_billing
+import check_apk_manifest
 import check_apk_native
 
 # As buildToolsVersion in app/android/app/build.gradle.kts (checked by the test).
 BUILD_TOOLS = "36.0.0"
-PACKAGE = "ir.gameone.game_app.mock"
 KEY_ALIAS = "mock"
 MIN_SDK = 24
 # The APK size limit of the app: 20 MB, with 1 MB = 1,000,000 bytes.
@@ -63,8 +70,14 @@ class Failed(Exception):
     pass
 
 
-def apk_name(abi):
-    return f"app-{abi}-mock-release.apk"
+def apk_name(abi, flavor="mock"):
+    return f"app-{abi}-{flavor}-release.apk"
+
+
+def require_rehearsal(flavor, rehearsal):
+    """A store APK is signed or checked only with a throwaway key."""
+    if flavor != "mock" and not rehearsal:
+        raise Failed(f"a {flavor} APK is signed in a rehearsal only")
 
 
 def build_tool(name):
@@ -116,13 +129,13 @@ def run(args, env=None):
     return done.stdout
 
 
-def inputs(folder):
-    """The three mock APKs, and nothing else, of a folder."""
-    expected = sorted(map(apk_name, ABIS))
+def inputs(folder, flavor="mock"):
+    """The three APKs of the flavor, and nothing else, of a folder."""
+    expected = sorted(apk_name(abi, flavor) for abi in ABIS)
     found = sorted(p.name for p in pathlib.Path(folder).iterdir())
     if found != expected:
         raise Failed(f"{folder} must hold exactly {expected}, it holds {found}")
-    return {abi: pathlib.Path(folder) / apk_name(abi) for abi in ABIS}
+    return {abi: pathlib.Path(folder) / apk_name(abi, flavor) for abi in ABIS}
 
 
 def signer(apk, schemes=("v2",)):
@@ -201,12 +214,26 @@ def check_code(apk, abi, sha=None):
             raise Failed(f"{apk.name}: {library} does not name BUILD_SHA {sha}")
 
 
-def check_identity(apk, abi, number, sha):
-    """(versionCode, versionName) of a mock APK of this build, or raises."""
-    check_code(apk, abi, sha)
+def check_store_manifest(apk, flavor, sha):
+    """For a store flavor: its libapp.so does not name the commit."""
+    said = run(
+        [build_tool("aapt2"), "dump", "xmltree",
+         "--file", "AndroidManifest.xml", str(apk)]
+    )  # fmt: skip
+    problems = check_apk_manifest.problems_in(flavor, said, sha)
+    if problems:
+        raise Failed(f"{apk.name}: {'; '.join(problems)}")
+
+
+def check_identity(apk, abi, number, sha, flavor="mock"):
+    """(versionCode, versionName) of this build's APK of the flavor, or raises."""
+    check_code(apk, abi, sha if flavor == "mock" else None)
     package, code, version = badging(apk)
-    if package != PACKAGE:
-        raise Failed(f"{apk.name}: package {package}, not {PACKAGE}")
+    wanted_package = check_apk_manifest.PACKAGES[flavor]
+    if package != wanted_package:
+        raise Failed(f"{apk.name}: package {package}, not {wanted_package}")
+    if flavor != "mock":
+        check_store_manifest(apk, flavor, sha)
     wanted = ABIS[abi] * 1000 + number
     if code != wanted:
         raise Failed(f"{apk.name}: versionCode {code}, expected {wanted}")
@@ -239,14 +266,15 @@ def stop(number, _frame):
     raise Failed(f"stopped by signal {number}")
 
 
-def sign(source, out, work):
+def sign(source, out, work, flavor="mock", rehearsal=False):
+    require_rehearsal(flavor, rehearsal)
     encoded, password = secret(SECRETS[0]), secret(SECRETS[1])
-    apks = inputs(source)
+    apks = inputs(source, flavor)
     apksigner = build_tool("apksigner")
     number, sha = build_number(), build_sha()
     for abi, apk in apks.items():
         check_apk_billing_of(apk)
-        check_identity(apk, abi, number, sha)
+        check_identity(apk, abi, number, sha, flavor)
     try:
         key = base64.b64decode("".join(encoded.split()), validate=True)
     except (binascii.Error, ValueError):
@@ -304,11 +332,12 @@ def expected_certificate():
     return value
 
 
-def verify(source, out):
+def verify(source, out, flavor="mock", rehearsal=False):
     """Returns one row per APK, or raises at the first thing that is wrong."""
+    require_rehearsal(flavor, rehearsal)
     expected = expected_certificate()
     number, sha = build_number(), build_sha()
-    sources, results = inputs(source), inputs(out)
+    sources, results = inputs(source, flavor), inputs(out, flavor)
     rows = []
     for abi, apk in results.items():
         digest, names = signer(apk)
@@ -320,7 +349,7 @@ def verify(source, out):
             raise Failed(
                 f"{apk.name}: certificate {digest}, MOCK_CERT_SHA256 is {expected}"
             )
-        code, version = check_identity(apk, abi, number, sha)
+        code, version = check_identity(apk, abi, number, sha, flavor)
         size = apk.stat().st_size
         if size > MAX_BYTES:
             raise Failed(f"{apk.name}: {size} bytes, over the limit of {MAX_BYTES}")
@@ -380,6 +409,8 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--work")
     parser.add_argument("--rehearsal", action="store_true")
+    parser.add_argument("--flavor", choices=tuple(check_apk_manifest.PACKAGES),
+                        default="mock", help="a store flavor needs --rehearsal")
     args = parser.parse_args(argv)
     if args.action == "sign" and not args.work:
         parser.error("sign needs --work")
@@ -387,9 +418,10 @@ def main(argv=None):
         if args.action == "sign":
             if args.rehearsal:
                 print("REHEARSAL: signing with a throwaway key")
-            sign(args.source, args.out, args.work)
+            sign(args.source, args.out, args.work, args.flavor, args.rehearsal)
         else:
-            text = summary(verify(args.source, args.out), args.rehearsal)
+            rows = verify(args.source, args.out, args.flavor, args.rehearsal)
+            text = summary(rows, args.rehearsal)
             print(text, end="")
             path = os.environ.get("GITHUB_STEP_SUMMARY")
             if path:

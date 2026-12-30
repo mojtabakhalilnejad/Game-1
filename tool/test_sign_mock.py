@@ -80,15 +80,28 @@ config = json.loads((pathlib.Path(__file__).parent / "config.json").read_text())
 with zipfile.ZipFile(sys.argv[-1]) as apk:
     if "number" in apk.namelist():
         config.setdefault("number", int(apk.read("number")))
-abi = pathlib.Path(sys.argv[-1]).name[len("app-"):-len("-mock-release.apk")]
+abi, flavor = pathlib.Path(sys.argv[-1]).name[len("app-"):-len("-release.apk")].rsplit("-", 1)
+ids = {"mock": "ir.gameone.game_app.mock"}
+package = config.get("package", ids.get(flavor, "ir.gameone.game_app"))
+if "xmltree" in sys.argv:
+    android = "http://schemas.android.com/apk/res/android:"
+    sha = config.get("commit", "0123456789abcdef0123456789abcdef01234567")
+    print('E: manifest (line=2)')
+    print('  A: package="%s" (Raw: "%s")' % (package, package))
+    print('    E: application (line=3)')
+    print('        E: meta-data (line=4)')
+    for name, number, value in (("name", "0x01010003", "ir.gameone.game_app.BUILD_COMMIT"),
+                                ("value", "0x01010024", sha)):
+        print('          A: %s%s(%s)="%s" (Raw: "%s")' % (android, name, number, value, value))
+    sys.exit()
 offset = {"armeabi-v7a": 1000, "arm64-v8a": 2000, "x86_64": 4000}[abi]
 print("package: name='%s' versionCode='%d' versionName='0.1.0' x='y'"
-      % (config.get("package", "ir.gameone.game_app.mock"), offset + config.get("number", 7)))
+      % (package, offset + config.get("number", 7)))
 '''
 
 
 def abi_of(path):
-    return path.name[len("app-") : -len("-mock-release.apk")]
+    return path.name[len("app-") : -len("-release.apk")].rsplit("-", 1)[0]
 
 
 def library(abi, sha=SHA):
@@ -275,6 +288,12 @@ class RehearsalStepTest(Fakes):
     with fake build tools and a stand-in for tool/make_mock_key.sh."""
 
     def test_both_sets_are_signed_and_the_key_is_gone(self):
+        self.rehearse("mock")
+
+    def test_a_store_flavor_is_rehearsed_the_same_way(self):
+        self.rehearse("bazaar")
+
+    def rehearse(self, flavor):
         text = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         block = re.search(
             r"- name: Sign both builds with a throwaway key \(rehearsal\)\n"
@@ -286,7 +305,7 @@ class RehearsalStepTest(Fakes):
         repository, temp = self.dir / "repository", self.dir / "temp"
         (repository / "tool").mkdir(parents=True)
         temp.mkdir()
-        for name in ("sign_mock", "check_apk_billing"):
+        for name in ("sign_mock", "check_apk_billing", "check_apk_manifest"):
             shutil.copy(ROOT / f"tool/{name}.py", repository / "tool")
         # The fake APKs have no native libraries to judge.
         (repository / "tool/check_apk_native.py").write_text(
@@ -302,13 +321,15 @@ class RehearsalStepTest(Fakes):
         for which, number in (("old", 7), ("new", 8)):
             (temp / which).mkdir()
             for abi in sign_mock.ABIS:
-                with zipfile.ZipFile(temp / which / sign_mock.apk_name(abi), "w") as apk:
+                name = sign_mock.apk_name(abi, flavor)
+                with zipfile.ZipFile(temp / which / name, "w") as apk:
                     apk.writestr("classes.dex", EMPTY_DEX)
-                    apk.writestr(*library(abi))
+                    apk.writestr(*library(abi, SHA if flavor == "mock" else ""))
                     apk.writestr("number", str(number))
                     apk.writestr("META-INF/FAKE.SF", f"{DEBUG}\nCN=Android Debug")
         env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
         env.update(RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "output"))
+        env["FLAVOR"] = flavor
         done = subprocess.run(
             ["bash", "-e", "-c", script],
             cwd=repository,
@@ -333,6 +354,65 @@ class RehearsalStepTest(Fakes):
             self.assertEqual(len(list((temp / f"signed-{which}").iterdir())), 3)
         self.assertEqual((temp / "output").read_text(), f"certificate={CERT}\n")
         self.assertEqual(len(self.calls()), 6)
+
+
+class StoreFlavorTest(Fakes):
+    """A store APK is signed and checked in a rehearsal only."""
+
+    def store(self, flavor):
+        shutil.rmtree(self.source)
+        self.source.mkdir()
+        for abi in sign_mock.ABIS:
+            # A store build does not keep the commit in libapp.so.
+            make_apk(self.source / sign_mock.apk_name(abi, flavor),
+                     files=[library(abi, "")])  # fmt: skip
+
+    def test_both_store_flavors_in_a_rehearsal(self):
+        for flavor in ("bazaar", "myket"):
+            self.store(flavor)
+            shutil.rmtree(self.out, ignore_errors=True)
+            for action in ("sign", "verify"):
+                code, said = self.main(action, "--rehearsal", "--flavor", flavor)
+                self.assertEqual(code, 0, said)
+            self.assertIn("REHEARSAL", said)
+            self.assertNotIn("Owner test APK", said)
+
+    def test_without_rehearsal_no_store_apk_is_signed_or_verified(self):
+        for flavor in ("bazaar", "myket"):
+            self.store(flavor)
+            for options in (["--flavor", flavor], []):
+                for action in ("sign", "verify"):
+                    with mock.patch.object(sign_mock.base64, "b64decode") as decode:
+                        code, said = self.main(action, *options)
+                    self.assertEqual(code, 1, said)
+                    decode.assert_not_called()
+            self.assertFalse((self.tools / "signed.jsonl").exists())
+            self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_a_store_apk_named_as_mock_is_refused(self):
+        self.configure(package="ir.gameone.game_app")
+        code, said = self.main("sign")
+        self.assertEqual(code, 1)
+        self.assertIn("package", said)
+        self.assertFalse((self.tools / "signed.jsonl").exists())
+
+    def test_a_store_apk_of_another_package_or_commit_is_refused(self):
+        self.store("bazaar")
+        for reason, config in (
+            ("package", {"package": "ir.gameone.game_app.mock"}),
+            ("built from commit", {"commit": "f" * 40}),
+        ):
+            self.configure(**config)
+            code, said = self.main("sign", "--rehearsal", "--flavor", "bazaar")
+            self.assertEqual(code, 1, said)
+            self.assertIn(reason, said)
+            self.assertFalse((self.tools / "signed.jsonl").exists())
+
+    def test_one_flavor_is_not_taken_for_another(self):
+        self.store("bazaar")
+        code, said = self.main("sign", "--rehearsal", "--flavor", "myket")
+        self.assertEqual(code, 1)
+        self.assertIn("must hold exactly", said)
 
 
 class VerifyTest(Fakes):
@@ -449,7 +529,10 @@ class PinTest(unittest.TestCase):
     def test_package_is_the_mock_one(self):
         import emulator_smoke
 
-        self.assertEqual(sign_mock.PACKAGE, emulator_smoke.PACKAGE)
+        self.assertEqual(
+            emulator_smoke.PACKAGES, sign_mock.check_apk_manifest.PACKAGES
+        )
+        self.assertEqual(emulator_smoke.PACKAGE, emulator_smoke.PACKAGES["mock"])
 
 
 class WorkflowTest(unittest.TestCase):
@@ -513,9 +596,13 @@ class WorkflowTest(unittest.TestCase):
         for banned in ("secrets.", "environment:", "vars.", "\n    if:", "GH_TOKEN"):
             self.assertNotIn(banned, job)
         self.assertIn("    needs: apk\n", job)
-        self.assertIn("permissions:\n      contents: read\n    env:", job)
+        self.assertIn("permissions:\n      contents: read\n    strategy:", job)
         self.assertIn("tool/start_emulator.sh 27 ", job)
-        self.assertIn("upgrade_check.py run --rehearsal", job)
+        self.assertIn('upgrade_check.py run --rehearsal --flavor "$FLAVOR"', job)
+        self.assertIn(
+            "fail-fast: false\n      matrix:\n        flavor: [mock, bazaar, myket]\n",
+            job,
+        )
         # The key is gone when the signing step ends, before the emulator.
         self.assertIn('trap \'rm -rf "$work"\' EXIT', job)
         self.assertLess(job.index("make_mock_key.sh"), job.index("start_emulator.sh"))
@@ -528,10 +615,19 @@ class WorkflowTest(unittest.TestCase):
         names = re.findall(r"name: (rehearsal-\S+?)-\$\{\{", self.text)
         patterns = re.findall(r"pattern: (\S+?)-\$\{\{", self.text)
         self.assertEqual(len(patterns), 2)
-        self.assertIn("rehearsal-apk-mock", names)
+        self.assertIn("rehearsal-apk", " ".join(names))
         for name in names:
             for pattern in patterns:
                 self.assertFalse(fnmatch.fnmatch(f"{name}-x", f"{pattern}-x"), name)
+
+    def test_no_store_apk_leaves_the_jobs_that_sign(self):
+        # The real signing job and the update of its APKs stay mock only.
+        for name in ("sign-mock", "upgrade"):
+            job = self.job(name)
+            for banned in ("--flavor", "--rehearsal", "bazaar", "myket", "matrix.flavor"):
+                self.assertNotIn(banned, job)
+        self.assertIn("name: owner-apk-mock-${{", self.job("sign-mock"))
+        self.assertEqual(self.text.count("name: owner-apk-"), 2)  # up and down
 
     def test_every_apk_build_has_the_build_number(self):
         builds = self.text.split("flutter build apk")[1:]

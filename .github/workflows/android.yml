@@ -232,22 +232,22 @@ jobs:
       # Only for upgrade-rehearsal: the same commit with the next version code.
       # Copied aside at once, because the baseline build below writes into the
       # same output folder. Debug-signed like the artifact above.
-      - name: Package the newer mock APKs for the upgrade rehearsal
-        if: matrix.flavor == 'mock'
+      - name: Package the newer APKs for the upgrade rehearsal
+        env:
+          FLAVOR: ${{ matrix.flavor }}
         run: |
-          flutter build apk --release --no-pub --flavor mock --split-per-abi \
+          flutter build apk --release --no-pub --flavor "$FLAVOR" --split-per-abi \
             --build-number="$((BUILD_NUMBER + 1))" \
             --split-debug-info="$PWD/build/symbols" \
             --dart-define=GIT_SHA="$BUILD_SHA"
           mkdir -p build/rehearsal
-          cp build/app/outputs/flutter-apk/app-*-mock-release.apk build/rehearsal/
-          python3 ../tool/check_apk_manifest.py mock --commit "$BUILD_SHA" build/rehearsal/*.apk
+          cp build/app/outputs/flutter-apk/app-*-"$FLAVOR"-release.apk build/rehearsal/
+          python3 ../tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" build/rehearsal/*.apk
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: matrix.flavor == 'mock'
         with:
           # Not apk-*: the emulator job must not take these.
-          name: rehearsal-apk-mock-${{ env.BUILD_SHA }}
+          name: rehearsal-apk-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
           path: app/build/rehearsal/*.apk
           if-no-files-found: error
           retention-days: 3
@@ -360,15 +360,21 @@ jobs:
   # sign-mock and upgrade run only on main after the owner's setup, so this runs
   # their tools on every run, pull requests included: a key made here and thrown
   # away signs this commit twice, and the newer build updates the older one on
-  # an emulator. No secrets, no environment; nothing it signs is uploaded. It
-  # says nothing about the owner's key or setup.
+  # an emulator, for every flavor: the store ones are what the stores would
+  # ship. No secrets, no environment; nothing it signs is uploaded. It says
+  # nothing about the owner's key or setup, or about a store's signing.
   upgrade-rehearsal:
     needs: apk
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [mock, bazaar, myket]
     env:
+      FLAVOR: ${{ matrix.flavor }}
       ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
       ANDROID_SERIAL: emulator-5554
     steps:
@@ -382,11 +388,11 @@ jobs:
           java-version: ${{ env.JAVA_VERSION }}
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: apk-mock-${{ env.BUILD_SHA }}
+          name: apk-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
           path: ${{ runner.temp }}/old
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: rehearsal-apk-mock-${{ env.BUILD_SHA }}
+          name: rehearsal-apk-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
           path: ${{ runner.temp }}/new
       # The key lives in this step only, outside the checkout.
       - name: Sign both builds with a throwaway key (rehearsal)
@@ -408,10 +414,10 @@ jobs:
             if [ "$which" = new ]; then number=$((BUILD_NUMBER + 1)); fi
             BUILD_NUMBER=$number MOCK_KEYSTORE_BASE64=$encoded \
               MOCK_KEYSTORE_PASSWORD=$password \
-              python3 tool/sign_mock.py sign --rehearsal \
+              python3 tool/sign_mock.py sign --rehearsal --flavor "$FLAVOR" \
               --in "$RUNNER_TEMP/$which" --out "$RUNNER_TEMP/signed-$which" \
               --work "$work"
-            BUILD_NUMBER=$number python3 tool/sign_mock.py verify --rehearsal \
+            BUILD_NUMBER=$number python3 tool/sign_mock.py verify --rehearsal --flavor "$FLAVOR" \
               --in "$RUNNER_TEMP/$which" --out "$RUNNER_TEMP/signed-$which"
           done
           echo "certificate=$MOCK_CERT_SHA256" >>"$GITHUB_OUTPUT"
@@ -430,14 +436,14 @@ jobs:
           MOCK_CERT_SHA256: ${{ steps.sign.outputs.certificate }}
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          python3 tool/upgrade_check.py run --rehearsal \
-            --old "$RUNNER_TEMP/signed-old/app-x86_64-mock-release.apk" \
-            --new "$RUNNER_TEMP/signed-new/app-x86_64-mock-release.apk" \
+          python3 tool/upgrade_check.py run --rehearsal --flavor "$FLAVOR" \
+            --old "$RUNNER_TEMP/signed-old/app-x86_64-$FLAVOR-release.apk" \
+            --new "$RUNNER_TEMP/signed-new/app-x86_64-$FLAVOR-release.apk" \
             --old-source "$GITHUB_WORKSPACE" --out upgrade-out
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: rehearsal-upgrade-api27-${{ env.BUILD_SHA }}
+          name: rehearsal-upgrade-${{ matrix.flavor }}-api27-${{ env.BUILD_SHA }}
           path: |
             upgrade-out/
             emulator-out/

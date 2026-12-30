@@ -29,10 +29,14 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
   least 40 minutes.
 - An expired earlier artifact (after 90 days) counts as no earlier build.
 - Until you finish the setup, both jobs show as **Skipped**.
-- `upgrade-rehearsal` runs on every run, pull requests included: it signs two
-  builds of one commit with a key it makes and deletes, and updates one over the
-  other on Android 8.1. It shows that the tools work, not that your key or setup
-  does.
+- `upgrade-rehearsal` runs on every run, pull requests included, once each for
+  mock, bazaar and myket: it signs two builds of one commit (the second with the
+  next version code) with a key it makes and deletes, and updates one over the
+  other on Android 8.1. Nothing it signs is uploaded. Store flavors can be signed
+  in this rehearsal only. It shows that the tools work and that saves survive an
+  update of the same code, not that your key or setup does, and nothing about a
+  store's signing or an update from an older version. `sign-mock` waits for all
+  three.
 
 Anyone who can see the repository's runs can download a signed APK. That gives
 them no way to sign their own.
