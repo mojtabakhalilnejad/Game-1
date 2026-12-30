@@ -1,6 +1,6 @@
 # Store art proposals
 
-Proposals only. The app's launcher icon and label are unchanged; the owner chooses first.
+The owner chose **B** on 30 December 2026. A stays here for the record. The name and icon are applied to the app in a separate change.
 
 | File | What it is |
 |---|---|
