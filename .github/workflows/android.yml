@@ -85,6 +85,7 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: apk-mock-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: apk-
       - name: Install Flutter
         run: |
           tool/install_flutter.sh "$FLUTTER_DIR"
@@ -121,6 +122,12 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: apk-${{ matrix.flavor }}-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          # Any change of those files gives a new key. Without an older cache the
+          # job then downloads everything, which Maven Central has refused (429).
+          # Gradle and pub still take exactly the pinned versions.
+          restore-keys: |
+            apk-${{ matrix.flavor }}-
+            apk-
       - name: Install Flutter
         run: |
           tool/install_flutter.sh "$FLUTTER_DIR"
