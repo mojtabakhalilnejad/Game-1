@@ -1,5 +1,6 @@
 import 'actions.dart';
 import 'code_normalisation.dart';
+import 'conditions.dart';
 import 'events.dart';
 import 'integrity.dart';
 import 'limits.dart';
@@ -420,19 +421,13 @@ class _Draft {
         option,
   ];
 
-  bool holds(Condition condition) => switch (condition) {
-    AllOf(:final conditions) => conditions.every(holds),
-    AnyOf(:final conditions) => conditions.any(holds),
-    Not(condition: final inner) => !holds(inner),
-    FlagIs(:final flag, :final op, :final value) => switch (op) {
-      FlagOp.eq => flags[flag] == value,
-      FlagOp.gte => (flags[flag]! as int) >= (value as int),
-      FlagOp.lte => (flags[flag]! as int) <= (value as int),
-    },
-    HasEvidence(evidence: final id) => evidence.contains(id),
-    PuzzleIsSolved(:final puzzle) => solvedPuzzles.contains(puzzle),
-    Visited(:final node) => visited.contains(node),
-  };
+  bool holds(Condition condition) => conditionHolds(
+    condition,
+    flags: flags,
+    evidence: evidence,
+    solvedPuzzles: solvedPuzzles,
+    visited: visited,
+  );
 
   void apply(Effect effect) {
     void addNew(List<String> list, String id, GameEvent event) {

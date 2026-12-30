@@ -42,7 +42,8 @@ void main() {
     final fixture = File(fixturePath).readAsBytesSync();
     expect(restored(codec.restore(fixture, scenario)), state);
     expect(codec.saveVersion, 1);
-    expect(fixture, bytes);
+    // Written by engine 0.1.0; nothing else has changed since.
+    expect(bodyOf(fixture), {...bodyOf(bytes), 'engine_version': '0.1.0'});
   });
 
   group('damaged', () {

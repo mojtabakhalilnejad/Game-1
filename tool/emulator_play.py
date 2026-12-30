@@ -13,8 +13,9 @@ The route (replies and puzzle answers) is worked out from the case package's
 case.json and locale file, so no case text is copied here. --dry-run prints it
 without a device. On the way it answers a code wrong and then right with the
 keyboard, takes a hint, opens a piece of evidence and its picture, and closes
-and reopens the app in the middle of a chat and with a puzzle open. It fails if
-any of these did not happen.
+and reopens the app in the middle of a chat and with a puzzle open. It reads the
+introduction before the case and finds a total on the report card at the ending.
+It fails if any of these did not happen.
 """
 
 import argparse
@@ -59,10 +60,16 @@ LABELS = {
     "imageUnavailable": "تصویر هنوز آماده نیست",
     "seeEnding": "دیدن پایان",
     "caseEnded": "پرونده به پایان رسید",
+    "introFirstTitle": "شما کارآگاه این پرونده‌اید",
+    "introNext": "بعدی",
+    "introStart": "شروع تحقیق",
+    "reportOldVersion": "این دور در نسخهٔ قبلی بازی شروع شده بود، پس کارنامه ندارد. اگر دوباره شروع کنید، در پایان نمره می‌گیرید.",
 }
 # Labels with a number or a name in them, as the app builds them.
 SHOW_HINT = "دیدن راهنمایی {number} از {total}"
 MOVE_UP = "بالا بردن «{item}»"
+# The total on the report card.
+TOTAL = re.compile("[۰-۹]{1,3} از ۱۰۰")
 
 # A story that goes on longer than this has a loop.
 MAX_STEPS = 1000
@@ -408,6 +415,7 @@ class Player:
         # Nothing was done since the last dump, so it need not be taken again.
         self.fresh = False
         self.done = set()
+        self.intro_read = False
         # Faults that do not stop the playthrough; they fail it at the end.
         self.defects = []
         self.step = "start"
@@ -531,8 +539,14 @@ class Player:
             result = found(screen)
             if result:
                 return result
+            # A build with an introduction shows it before a new case.
+            if not self.intro_read and screen.line(LABELS["introFirstTitle"]):
+                self.intro_read = True
+                self.shot("intro")
             move = None
             for label in (
+                "introNext",
+                "introStart",
                 "startCase",
                 "continueCase",
                 "open",
@@ -545,6 +559,8 @@ class Player:
             waiting = screen.line(LABELS["waitingForYou"], clickable=True)
             move = move or waiting
             if move and move.reachable:
+                if self.intro_read and LABELS["introStart"] in move.lines:
+                    self.done.add("intro")
                 self.tap(move)
             signature = screen.signature()
             if signature != previous:
@@ -887,7 +903,9 @@ class Player:
 
     # ------------------------------------------------------------------ ending
 
-    def ending(self):
+    def ending(self, may_lack_score=False):
+        """may_lack_score: the game may have begun on an older version, which
+        the card says instead of giving a total."""
         title = self.route.text(self.route.ending["title_key"])
 
         def card(screen):
@@ -909,6 +927,21 @@ class Player:
                 )
         self.shot("ending")
         self.done.add("ending")
+        self.report_card(may_lack_score)
+
+    def report_card(self, may_lack_score):
+        def found(screen):
+            for node in screen.nodes:
+                if any(map(TOTAL.fullmatch, node.lines)):
+                    return node
+            if may_lack_score:
+                return screen.line(LABELS["reportOldVersion"])
+            return None
+
+        node = self.scroll_to("the report card's total", found)
+        self.shot("report-card")
+        if any(map(TOTAL.fullmatch, node.lines)):
+            self.done.add("report card")
 
     def required(self):
         return {
@@ -919,6 +952,8 @@ class Player:
             "restart in a chat",
             "restart in a puzzle",
             "ending",
+            "intro",
+            "report card",
         } | {s.puzzle["id"] for s in self.route.steps if s.kind == "puzzle"}
 
     def check_complete(self):

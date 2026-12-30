@@ -18,6 +18,10 @@ APK, plays case 1 to the middle, installs the new one over it with
 --old-source is a checkout of the old build's commit (scenarios and
 app/lib/ui/strings.dart). MOCK_CERT_SHA256 is the expected certificate.
 
+The new build's ending must show a report card with a total if the case and the
+engine version are the same in both. Otherwise, or if --old-source does not hold
+the engine's version, the card may say that the game began on an older one.
+
 "NOT CHECKED" is not a pass: it means there was nothing to upgrade from.
 
 --rehearsal is for the CI job where both APKs are of one commit, signed with a
@@ -221,8 +225,27 @@ def install(apk, *options):
 def old_labels(source):
     """The interface labels of the old build, for the names the player uses."""
     strings = (source / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
-    found = dict(re.findall(r"static const (\w+) = '([^'\\]*)';", strings))
+    found = dict(re.findall(r"static const (\w+) =\s*'([^'\\]*)';", strings))
     return {name: found.get(name, label) for name, label in play.LABELS.items()}
+
+
+def engine_version(source):
+    """The engine version of a checkout, or None if it does not hold it."""
+    path = source / "packages/engine/lib/src/version.dart"
+    if not path.is_file():
+        return None
+    match = re.search(r"const engineVersion = '([^']+)';", path.read_text("utf-8"))
+    return match[1] if match else None
+
+
+def scored_alike(old_source, old_case, new_case):
+    """Whether a game begun on the old build still gets a total on the new one."""
+    old_engine = engine_version(old_source)
+    return (
+        old_engine is not None
+        and old_engine == engine_version(play.ROOT)
+        and old_case["case"]["version"] == new_case["case"]["version"]
+    )
 
 
 @contextlib.contextmanager
@@ -332,7 +355,7 @@ def reopen(player, step):
 
 def check_upgrade(
     phone, old, new, old_route, old_names, new_route, out, rehearsal=False,
-    kept_route=None,
+    kept_route=None, may_lack_score=False,
 ):
     """kept_route is the old case in the new build's texts (default: the old
     route). A save keeps what was played, not what the new case would have said
@@ -383,7 +406,7 @@ def check_upgrade(
     look_at_state(player, new_step, "after the update", added=added)
     player.play_steps(resume, len(new_route.steps), restarts=False)
     player.step = "the ending"
-    player.ending()
+    player.ending(may_lack_score)
     needed = {s.puzzle["id"] for s in new_route.steps[resume:] if s.kind == "puzzle"}
     if not needed | {"ending"} <= player.done:
         player.fail(f"not done: {sorted((needed | {'ending'}) - player.done)}")
@@ -436,6 +459,7 @@ def run(args):
         check_upgrade(
             phone, args.old, args.new, old_route, old_names, new_route, args.out,
             args.rehearsal, kept_route,
+            not scored_alike(args.old_source, old_case, new_case),
         )  # fmt: skip
         crashes = smoke.crash_lines(phone.read_log(), phone.pids)
         if crashes:

@@ -1,7 +1,8 @@
 # game_app
 
 The game client: the theme, the reusable right-to-left components, the session
-layer, the case list, chat, call, evidence, notebook and puzzle screens and, in
+layer, the case list, introduction, chat, call, evidence, notebook and puzzle
+screens, the report card and, in
 the mock flavor only, the technology proof of
 `docs/adr/0001-client-technology.md`. Sample text in the proof and the gallery
 is invented; the screen tests use case 1 and small invented cases.
@@ -17,7 +18,7 @@ Not built yet: sound playback. Case 1 needs none: its one voice message is text.
 | `lib/ui/strings.dart` | Every interface label |
 | `lib/ui/session/` | Loads a bundled case, plays and saves it, and turns its history into chat threads |
 | `lib/ui/case_library.dart`, `home_screen.dart` | Loads the bundled cases and lists them |
-| `lib/ui/play/` | Case shell, thread list, chat, calls, evidence, notebook and puzzles |
+| `lib/ui/play/` | Introduction, case shell, thread list, chat, calls, evidence, notebook, puzzles and report card |
 | `lib/ui/display_text.dart`, `content_text.dart` | Persian digits, mixed-direction text |
 | `lib/proof/` | Benchmark, report, cold start and component gallery; mock flavor only |
 | `assets/fonts/SOURCES.md` | Font origin, hashes and licences |
@@ -46,6 +47,19 @@ and not while scrolled up (a message already being typed still arrives). A tap
 skips the typing delay. With reduced motion there is no delay; with a screen
 reader there is a button for the next message instead. A call is answered and
 ended by the player; leaving it keeps it waiting.
+
+A case with no action yet opens with a short introduction, which can be skipped
+and read again from the case's card on the home screen or from the case's app
+bar. Nothing about it is stored.
+
+## Report card
+
+The ending shows the score of `scoreOf` for a case that has a rubric. It is
+worked out once per finished game on the save worker and is not stored. A game
+begun on another case or engine version has none, and the card says so. The
+introduction states two rules of marking that are interface labels, not read
+from the rubric: hints cost nothing, and in each puzzle only wrong answers after
+the first cost marks. A case whose rubric says otherwise needs new labels.
 
 ## Puzzles and notebook
 

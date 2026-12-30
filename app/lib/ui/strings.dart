@@ -167,6 +167,39 @@ abstract final class Strings {
       'تاریخچهٔ این دور دیگر خوانده نمی‌شود و نمی‌توان آن را ادامه داد. با '
       'شروع دوباره، ذخیرهٔ قبلی هم نگه داشته می‌شود.';
 
+  // Report card.
+  static const reportCard = 'کارنامهٔ کارآگاه';
+  static const reportPreparing = 'کارنامه آماده می‌شود…';
+  static const reportOldVersion =
+      'این دور در نسخهٔ قبلی بازی شروع شده بود، پس کارنامه ندارد. اگر دوباره شروع کنید، در پایان نمره می‌گیرید.';
+  static const reportFailed = 'کارنامهٔ این دور ساخته نشد.';
+  static String outOf(int points, int max) =>
+      toPersianDigits('$points از $max');
+  static const criterionMet = 'انجام شد';
+  static const criterionMissed = 'انجام نشد';
+  static const reviewCase = 'بازبینی پرونده';
+
+  // Introduction and help.
+  static const help = 'راهنمای بازی';
+  static const introFirstTitle = 'شما کارآگاه این پرونده‌اید';
+  static const introFirstText =
+      'با آدم‌ها حرف بزنید، مدرک جمع کنید و معماها را حل کنید. در پایان، گزارش نهایی را خودتان می‌نویسید.';
+  static const introSecondTitle = 'لحن شما مهم است';
+  static const introTone = 'آدم‌ها به کسی که محترمانه می‌پرسد بیشتر می‌گویند.';
+  static const introTools = 'مدرک‌ها و دفترچه همیشه در دسترس‌اند.';
+  static const introHints = 'اگر گیر کردید، راهنمایی بگیرید.';
+  static const introHintsFree =
+      'اگر گیر کردید، راهنمایی بگیرید؛ از نمره کم نمی‌کند.';
+  static const introWrongAnswers =
+      'در هر معما، اولین جواب اشتباه هزینه‌ای ندارد؛ اشتباه‌های بعدی کمی از نمره کم می‌کنند.';
+  static const introScoring = 'در پایان از ۱۰۰ نمره می‌گیرید:';
+  static String points(int count) => toPersianDigits('$count نمره');
+  static String introPage(int page, int count) =>
+      toPersianDigits('صفحهٔ $page از $count');
+  static const introNext = 'بعدی';
+  static const introStart = 'شروع تحقیق';
+  static const introSkip = 'رد کردن';
+
   // Technology proof (mock flavor only).
   static const developerTools = 'ابزار توسعه';
   static const gallery = 'نمونهٔ اجزا';

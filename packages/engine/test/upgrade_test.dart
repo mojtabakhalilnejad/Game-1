@@ -284,7 +284,7 @@ void main() {
     });
 
     test('newer than this engine is refused', () {
-      for (final version in ['999.0.0', '0.1.1', '0.2.0']) {
+      for (final version in ['999.0.0', '0.1.2', '0.2.0']) {
         expectRefused(
           codec.restore(from(version), engine.scenario),
           SaveProblem.newerEngine,
