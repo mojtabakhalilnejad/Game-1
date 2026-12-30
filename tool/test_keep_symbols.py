@@ -5,17 +5,21 @@ import io
 import json
 import os
 import pathlib
+import re
 import stat
 import struct
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
 from unittest import mock
 
 import keep_symbols
 
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHA = "0123456789abcdef0123456789abcdef01234567"
+RUN_ID = "18234567890"
 ARMV7, ARM64, X64 = "armeabi-v7a", "arm64-v8a", "x86_64"
 CODES = {ARMV7: 1007, ARM64: 2007, X64: 4007}
 ID_OF = {ARMV7: b"\x11" * 16, ARM64: b"\x22" * 16, X64: b"\x33" * 16}
@@ -113,6 +117,8 @@ class Fakes(unittest.TestCase):
         self.archive = self.dir / "private/archive"
         self.symbols.mkdir()
         self.apks.mkdir()
+        self.symbols_zip = self.dir / "symbols.zip"
+        self.apks_zip = self.dir / "apks.zip"
         for abi in keep_symbols.ABIS:
             self.symbol_file(abi)
             self.apk(abi)
@@ -140,6 +146,14 @@ class Fakes(unittest.TestCase):
             apk.writestr(f"lib/{abi}/libapp.so", library)
             apk.writestr("meta.json", json.dumps(meta))
 
+    def zip_folder(self, folder, target):
+        """The artifact ZIP of a folder: flat, and the same bytes every time."""
+        with zipfile.ZipFile(target, "w") as archive:
+            for path in sorted(folder.iterdir()):
+                info = zipfile.ZipInfo(path.name, (2020, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(info, path.read_bytes())
+
     def run_tool(self, *argv):
         text = io.StringIO()
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
@@ -147,14 +161,23 @@ class Fakes(unittest.TestCase):
         return code, text.getvalue()
 
     def save(self, **replace):
-        values = {
-            "symbols": self.symbols,
-            "apks": self.apks,
-            "flavor": "bazaar",
-            "commit": SHA,
-            "archive": self.archive,
-            **replace,
-        }
+        """Zips the two folders, unless a ZIP is given, and takes its digest,
+        unless a digest is given."""
+        replace = {k.replace("_", "-"): v for k, v in replace.items()}
+        values = {"flavor": "bazaar", "commit": SHA, "run-id": RUN_ID}
+        values["archive"] = self.archive
+        for name, folder, target in (
+            ("symbols", self.symbols, self.symbols_zip),
+            ("apks", self.apks, self.apks_zip),
+        ):
+            if name not in replace:
+                self.zip_folder(folder, target)
+            values[name] = replace.get(name, target)
+            if pathlib.Path(values[name]).is_file():
+                values[f"{name}-digest"] = keep_symbols.sha256(values[name])
+            else:
+                values[f"{name}-digest"] = "0" * 64
+        values.update(replace)
         return self.run_tool(
             "save", *(x for k, v in values.items() for x in (f"--{k}", v))
         )
@@ -225,6 +248,14 @@ class SaveTest(Fakes):
             apk = self.apks / row["apk"]
             self.assertEqual(row["apkSha256"], keep_symbols.sha256(apk))
         self.assertEqual(sorted(manifest["abis"]), sorted(keep_symbols.ABIS))
+        self.assertEqual(manifest["runId"], RUN_ID)
+        self.assertEqual(
+            manifest["artifactZipSha256"],
+            {
+                "symbols": keep_symbols.sha256(self.symbols_zip),
+                "apks": keep_symbols.sha256(self.apks_zip),
+            },
+        )
         code, said = self.check()
         self.assertEqual(code, 0, said)
         self.assertIn("1 entries OK, 0 bad", said)
@@ -252,7 +283,8 @@ class SaveTest(Fakes):
         self.refused("already exists with other content")
 
     def test_an_empty_folder_in_the_place_of_an_entry(self):
-        self.entry.mkdir(parents=True)
+        self.archive.mkdir(parents=True, mode=0o700)
+        self.entry.mkdir(mode=0o700)
         self.refused("already exists with other content")
 
     def test_the_build_id_must_be_that_of_libapp(self):
@@ -366,6 +398,7 @@ class CheckTest(Fakes):
                     path.unlink()
                 else:
                     path.write_bytes(data)
+                    path.chmod(0o600)
         self.assertEqual(self.check()[0], 0)
 
     def test_one_bad_entry_fails_the_whole_archive(self):
@@ -380,10 +413,260 @@ class CheckTest(Fakes):
         code, said = self.check()
         self.assertEqual(code, 1, said)
         self.assertIn("no archive folder", said)
-        self.archive.mkdir(parents=True)
+        self.archive.mkdir(parents=True, mode=0o700)
         code, said = self.check()
         self.assertEqual(code, 1, said)
         self.assertIn("holds no entry", said)
+
+
+class OriginTest(Fakes):
+    def zipped(self, entries, compression=zipfile.ZIP_DEFLATED):
+        path = self.dir / "made.zip"
+        with (
+            zipfile.ZipFile(path, "w", compression) as archive,
+            warnings.catch_warnings(),
+        ):
+            warnings.simplefilter("ignore")  # the duplicate name
+            for name, data in entries:
+                archive.writestr(name, data)
+        return path
+
+    def good_symbols(self):
+        return [(p.name, p.read_bytes()) for p in sorted(self.symbols.iterdir())]
+
+    def test_a_digest_that_does_not_match(self):
+        for option in ("symbols_digest", "apks_digest"):
+            with self.subTest(option=option):
+                said = self.refused(
+                    "does not have the digest", **{option: "sha256:" + "a" * 64}
+                )
+                # The file's own digest is not offered for copying.
+                self.assertNotRegex(said.replace("a" * 64, ""), "[0-9a-f]{64}")
+
+    def test_the_digest_as_github_shows_it(self):
+        self.saved()
+        digest = keep_symbols.sha256(self.symbols_zip).upper()
+        code, said = self.save(symbols_digest=f"sha256:{digest}")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Already kept", said)
+
+    def test_bad_digests_and_run_ids(self):
+        for replace, reason in (
+            ({"symbols_digest": "abc"}, "--symbols-digest is the sha256:"),
+            ({"apks_digest": "md5:" + "a" * 64}, "--apks-digest is the sha256:"),
+            ({"run_id": "0"}, "--run-id is the number"),
+            ({"run_id": "12a"}, "--run-id is the number"),
+        ):
+            with self.subTest(replace=replace):
+                self.refused(reason, **replace)
+
+    def test_origin_is_required(self):
+        for option in ("run-id", "symbols-digest", "apks-digest"):
+            argv = ["save", "--symbols=s", "--apks=a", "--flavor=bazaar"]
+            argv += [f"--commit={SHA}", "--archive=x"]
+            argv += [
+                f"--{o}=1"
+                for o in ("run-id", "symbols-digest", "apks-digest")
+                if o != option
+            ]
+            with self.subTest(option=option), self.assertRaises(SystemExit):
+                self.run_tool(*argv)
+
+    def test_another_run_does_not_replace_the_entry(self):
+        self.saved()
+        self.refused("already exists with other content", run_id="5")
+
+    def test_a_folder_is_not_a_zip(self):
+        self.refused("not the downloaded ZIP file", symbols=self.symbols)
+
+    def test_a_file_that_is_no_zip(self):
+        path = self.dir / "made.zip"
+        path.write_bytes(b"nothing")
+        self.refused("damaged ZIP", symbols=path)
+
+    def test_only_the_exact_names_once_each(self):
+        good = self.good_symbols()
+        first = good[0][0]
+        for label, entries in (
+            ("missing", good[1:]),
+            ("extra", [*good, ("notes.txt", b"x")]),
+            ("twice", [*good, good[0]]),
+            ("outside", [*good, ("../escaped", b"x")]),
+            ("folder", [*good, ("sub/", b"")]),
+            ("path for a name", [("../" + first, good[0][1]), *good[1:]]),
+            ("absolute", [("/" + first, good[0][1]), *good[1:]]),
+            ("in a folder", [("x/" + n, d) for n, d in good]),
+        ):
+            with self.subTest(label=label):
+                self.refused("--symbols: missing", symbols=self.zipped(entries))
+        self.assertEqual(list(self.dir.rglob("escaped")), [])
+
+    def test_bounded_sizes(self):
+        for name, reason in (
+            ("MAX_ZIP_BYTES", "is too big"),
+            ("MAX_MEMBER_BYTES", ".symbols is too big"),
+        ):
+            with self.subTest(name=name), mock.patch.object(keep_symbols, name, 100):
+                self.refused(reason)
+
+    def test_no_unbounded_compression(self):
+        path = self.zipped(self.good_symbols(), zipfile.ZIP_BZIP2)
+        self.refused("is not plain deflate", symbols=path)
+
+
+@unittest.skipIf(os.name == "nt", "Unix permissions")
+class PrivateTest(Fakes):
+    """Links, other users and access for group or others."""
+
+    def refused_by_both(self, reason):
+        self.refused(reason)
+        code, said = self.check()
+        self.assertEqual(code, 1, said)
+        self.assertIn(reason, said)
+
+    @contextlib.contextmanager
+    def of_another_user(self, target):
+        real = os.lstat
+
+        def lstat(path, *args, **kwargs):
+            info = real(path, *args, **kwargs)
+            if os.fspath(path) != str(target):
+                return info
+            fields = list(info)[:10]
+            fields[4] += 1
+            return os.stat_result(fields)
+
+        with mock.patch.object(keep_symbols.os, "lstat", lstat):
+            yield
+
+    def test_the_archive_must_be_private(self):
+        self.saved()
+        for bit in (0o040, 0o020, 0o010, 0o004, 0o002, 0o001):
+            with self.subTest(bit=oct(bit)):
+                self.archive.chmod(0o700 | bit)
+                self.refused_by_both("group or others can access")
+                self.assertIn("chmod 700", self.check()[1])
+        self.archive.chmod(0o700)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_an_existing_open_folder_is_not_used_or_changed(self):
+        self.archive.mkdir(parents=True)
+        self.archive.chmod(0o755)
+        self.refused("chmod 700")
+        self.assertEqual(stat.S_IMODE(self.archive.stat().st_mode), 0o755)
+        self.assertEqual(list(self.archive.iterdir()), [])
+
+    def test_the_archive_may_not_be_a_link(self):
+        self.saved()
+        real = self.archive.rename(self.dir / "real")
+        self.archive.symlink_to(real)
+        for code, said in (self.save(), self.check()):
+            self.assertEqual(code, 1, said)
+            self.assertIn("is a symlink", said)
+        # Nor a link to nowhere.
+        self.archive.unlink()
+        self.archive.symlink_to(self.dir / "nowhere")
+        code, said = self.save()
+        self.assertEqual(code, 1, said)
+        self.assertIn("is a symlink", said)
+        self.assertFalse((self.dir / "nowhere").exists())
+
+    def test_the_archive_and_entry_must_be_owned_by_this_user(self):
+        self.saved()
+        for path in (self.archive, self.entry, self.entry / "manifest.json"):
+            with self.subTest(path=path.name), self.of_another_user(path):
+                self.refused_by_both("belongs to another user")
+
+    def test_an_entry_and_its_files_must_be_private(self):
+        self.saved()
+        for path, mode, fix in (
+            (self.entry, 0o750, "chmod 700"),
+            (self.entry / "manifest.json", 0o640, "chmod 600"),
+            (self.entry / "SHA256SUMS", 0o604, "chmod 600"),
+            (self.entry / "app.android-x64.symbols", 0o620, "chmod 600"),
+        ):
+            with self.subTest(path=path.name):
+                before = stat.S_IMODE(path.stat().st_mode)
+                path.chmod(mode)
+                self.refused_by_both(fix)
+                path.chmod(before)
+        self.assertEqual(self.check()[0], 0)
+
+    def test_an_entry_that_is_a_link(self):
+        self.saved()
+        real = self.entry.rename(self.dir / "moved")
+        self.entry.symlink_to(real)
+        self.refused_by_both("is a symlink")
+
+    def test_a_file_that_is_a_link_to_the_right_bytes(self):
+        self.saved()
+        for name in ("app.android-arm.symbols", "manifest.json", "SHA256SUMS"):
+            with self.subTest(name=name):
+                path = self.entry / name
+                real = path.rename(self.dir / name)
+                path.symlink_to(real)
+                self.refused_by_both("is a symlink")
+                path.unlink()
+                real.rename(path)
+
+    def test_a_file_that_is_not_regular(self):
+        self.saved()
+        path = self.entry / "app.android-arm.symbols"
+        for make in (os.mkfifo, os.mkdir):
+            with self.subTest(make=make.__name__):
+                path.unlink()
+                make(path, 0o600 if make is os.mkfifo else 0o700)
+                # A pipe must not be opened: that would wait for ever.
+                self.refused_by_both("is not a regular file")
+                if make is os.mkfifo:
+                    path.unlink()
+                    path.write_bytes(b"x")
+
+
+class WorkflowTest(unittest.TestCase):
+    """The repository is public: in the job apk of android.yml the symbols of a
+    build are uploaded only after its checks, and before another build."""
+
+    def test_symbols_are_uploaded_after_the_checks_and_before_a_rebuild(self):
+        text = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        job = re.search(r"^  apk:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S)[1]
+        code = re.sub(r"(?m)^\s*#.*\n", "", job)
+        steps = code.split("\n      - ")
+
+        def where(needle):
+            return [i for i, step in enumerate(steps) if needle in step]
+
+        (symbols,) = where("name: symbols-")
+        builds = where("flutter build apk")
+        self.assertEqual(len(builds), 3)
+        for guard in (
+            "check_access.py",
+            "check_apk_billing.py",
+            "check_apk_manifest.py",
+            "check_apk_launcher.py",
+            "check_apk_cases.py",
+            "check_apk_stand_in.py",
+            "check_apk_native.py",
+            'exit "$too_big"',
+            '"${#symbols[@]}" -ne 3',
+        ):
+            with self.subTest(guard=guard):
+                self.assertLess(where(guard)[0], symbols)
+        self.assertLess(builds[0], symbols)
+        self.assertLess(symbols, builds[1])
+        (apks,) = where("name: apk-")
+        self.assertLess(where("check_apk_cases.py")[0], apks)
+        self.assertLess(apks, builds[1])
+        # Nothing lets a step run after a failed check.
+        for step in steps[: max(symbols, apks) + 1]:
+            self.assertNotRegex(step, r"continue-on-error|always\(|failure\(|cancelled")
+        self.assertIn("path: app/build/symbols/app.android-*.symbols\n", steps[symbols])
+        self.assertIn("retention-days: 90", steps[symbols])
+        # The two builds made after it are uploaded too, once checked themselves.
+        for build in builds[1:]:
+            self.assertIn("uses: actions/upload-artifact", steps[build + 1])
+            for guard in ("billing", "manifest", "cases", "stand_in"):
+                self.assertIn(f"../tool/check_apk_{guard}.py", steps[build])
 
 
 if __name__ == "__main__":

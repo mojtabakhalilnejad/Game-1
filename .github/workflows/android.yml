@@ -158,14 +158,6 @@ jobs:
             --split-debug-info="$PWD/build/symbols" \
             --dart-define=GIT_SHA="$BUILD_SHA"
         working-directory: app
-      # Only these files can decode a Dart stack trace of these exact APKs, so
-      # they are kept even if a later check fails.
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: symbols-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
-          path: app/build/symbols/app.android-*.symbols
-          if-no-files-found: error
-          retention-days: 90
       - name: Check sizes, store SDKs and checksums
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -204,6 +196,15 @@ jobs:
             echo "Expected 3 symbol files, found ${#symbols[@]}"; exit 1
           fi
           exit "$too_big"
+      # Only these files can decode a Dart stack trace of these exact APKs. The
+      # repository is public, so they are uploaded only once every check above
+      # has passed, and before the builds below write build/symbols again.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: symbols-${{ matrix.flavor }}-${{ env.BUILD_SHA }}
+          path: app/build/symbols/app.android-*.symbols
+          if-no-files-found: error
+          retention-days: 90
       # What to install on a real phone (docs/testing/phone-test.md).
       - name: Test APK summary
         if: matrix.flavor == 'mock'
@@ -242,7 +243,12 @@ jobs:
             --dart-define=GIT_SHA="$BUILD_SHA"
           mkdir -p build/rehearsal
           cp build/app/outputs/flutter-apk/app-*-"$FLAVOR"-release.apk build/rehearsal/
+          # The upload below is public too, so the same content checks.
+          python3 ../tool/check_apk_billing.py build/rehearsal/*.apk
           python3 ../tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" build/rehearsal/*.apk
+          python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
+            --access ../packages/bundled_cases/access.json build/rehearsal/*.apk
+          python3 ../tool/check_apk_stand_in.py "$FLAVOR" build/rehearsal/*.apk
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -268,6 +274,9 @@ jobs:
           echo "Baseline: $(stat -c %s "$apk") bytes"
           python3 ../tool/check_apk_billing.py "$apk"
           python3 ../tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "$apk"
+          python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
+            --access ../packages/bundled_cases/access.json "$apk"
+          python3 ../tool/check_apk_stand_in.py "$FLAVOR" "$apk"
           python3 ../tool/check_apk_native.py --libs stored "$apk"
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
