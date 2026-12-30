@@ -1,0 +1,155 @@
+# Throwaway: never merge. One rehearsal of the update from main (save format 1,
+# no personal record) to pull request 32 (format 2), before that is merged.
+name: migration-rehearsal
+on:
+  pull_request:
+    paths: ['.github/workflows/migration-rehearsal.yml']
+permissions:
+  contents: read
+concurrency:
+  group: migration-rehearsal
+  cancel-in-progress: true
+env:
+  JAVA_VERSION: '17.0.16+8'
+  FLUTTER_DIR: ${{ github.workspace }}/../flutter-sdk
+  OLD_SHA: d8e5e183f2929d5997afa0f007f9cd3562b052d8
+  NEW_SHA: a2692cceffc356fb901cd4d93d32103b44d1d7d5
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.NEW_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.OLD_SHA }}
+          path: old-source
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-mock-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: apk-
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - name: Build both commits
+        run: |
+          set -euo pipefail
+          flutter config --no-analytics
+          build() { # source, commit, build number, output
+            test "$(git -C "$1" rev-parse HEAD)" = "$2"
+            (cd "$1/app" && flutter pub get --enforce-lockfile &&
+              flutter build apk --release --no-pub --flavor mock --split-per-abi \
+                --build-number="$3" --split-debug-info="$PWD/build/symbols" \
+                --dart-define=GIT_SHA="$2")
+            mkdir -p "$RUNNER_TEMP/apks/$4"
+            cp "$1"/app/build/app/outputs/flutter-apk/app-*-mock-release.apk "$RUNNER_TEMP/apks/$4/"
+          }
+          build old-source "$OLD_SHA" 1 old
+          build . "$NEW_SHA" 2 new
+      - name: Sign both with a throwaway key
+        id: sign
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/rehearsal.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          bash tool/make_mock_key.sh "$work/key" >/dev/null
+          password=$(cat "$work/key/keystore.password")
+          encoded=$(cat "$work/key/keystore.base64")
+          echo "::add-mask::$password"
+          echo "::add-mask::$encoded"
+          MOCK_CERT_SHA256=$(cat "$work/key/certificate.sha256")
+          export MOCK_CERT_SHA256
+          for which in old new; do
+            if [ "$which" = old ]; then sha=$OLD_SHA number=1; else sha=$NEW_SHA number=2; fi
+            BUILD_SHA=$sha BUILD_NUMBER=$number MOCK_KEYSTORE_BASE64=$encoded \
+              MOCK_KEYSTORE_PASSWORD=$password \
+              python3 tool/sign_mock.py sign --rehearsal \
+              --in "$RUNNER_TEMP/apks/$which" --out "$RUNNER_TEMP/signed/$which" \
+              --work "$work"
+            BUILD_SHA=$sha BUILD_NUMBER=$number python3 tool/sign_mock.py verify --rehearsal \
+              --in "$RUNNER_TEMP/apks/$which" --out "$RUNNER_TEMP/signed/$which"
+          done
+          echo "certificate=$MOCK_CERT_SHA256" >>"$GITHUB_OUTPUT"
+          chmod -R a+rX "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: throwaway-signed-apks
+          path: ${{ runner.temp }}/signed/*/app-x86_64-mock-release.apk
+          if-no-files-found: error
+          retention-days: 1
+    outputs:
+      certificate: ${{ steps.sign.outputs.certificate }}
+  rehearse:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 27]
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.NEW_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.OLD_SHA }}
+          path: old-source
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: throwaway-signed-apks
+          path: ${{ runner.temp }}/signed
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the emulator
+        timeout-minutes: 20
+        env:
+          API: ${{ matrix.api }}
+        run: tool/start_emulator.sh "$API" emulator-out/emulator.log
+      - name: Update main over its saved game
+        timeout-minutes: 32
+        env:
+          MOCK_CERT_SHA256: ${{ needs.build.outputs.certificate }}
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/upgrade_check.py run --rehearsal \
+            --old "$RUNNER_TEMP/signed/old/app-x86_64-mock-release.apk" \
+            --new "$RUNNER_TEMP/signed/new/app-x86_64-mock-release.apk" \
+            --old-source old-source --out upgrade-out
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: migration-api${{ matrix.api }}
+          path: |
+            upgrade-out/
+            emulator-out/
+            !**/*.apk
+          if-no-files-found: warn
+          retention-days: 14
