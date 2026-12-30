@@ -65,6 +65,15 @@ class CrashTest(unittest.TestCase):
         ):
             self.assertEqual(smoke.crash_lines(bad, {100}), [bad])
 
+    def test_a_store_apps_native_crashes_are_found(self):
+        package = smoke.PACKAGES["bazaar"]
+        for signal in ("7 (SIGBUS)", "6 (SIGABRT)", "11 (SIGSEGV)"):
+            for bad in (
+                line(f"Fatal signal {signal}", "libc", "F"),
+                line(f"pid: 100  >>> {package} <<<", "DEBUG", "F"),
+            ):
+                self.assertEqual(smoke.crash_lines(bad, {100}, package), [bad])
+
     def test_other_processes_and_report_lines_are_ignored(self):
         log = "\n".join(
             [

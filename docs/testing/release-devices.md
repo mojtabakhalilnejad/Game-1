@@ -1,7 +1,8 @@
 # Device checks before the first release
 
 Two checks of [store release](../store-release.md): 16 KB memory pages, and a
-weak old phone (ADR 0001, check 2). **Neither has been run.**
+weak old phone (ADR 0001, check 2). **Neither is closed**: the 16 KB check has
+not passed with the store (`bazaar`) app, and the phone check has not been run.
 
 ## A. 16 KB memory pages
 
@@ -13,19 +14,39 @@ libraries are stored compressed, which Google's guide gives as a way to avoid
 the second requirement, 16 KB alignment inside the APK [1]. This reads files. It
 does **not** run the app with 16 KB pages.
 
-### What is officially available
+### The `page-16k` workflow
 
-Google's SDK catalogue (read 30 December 2026) lists 16 KB system images for API
-35 and later, `x86_64` and `arm64-v8a`, free under the SDK licence [2][3]. The
-`x86_64` image can use KVM on an x86_64 Linux computer, and our workflow already
-runs KVM emulators on GitHub's `ubuntu-24.04` runners. The image is about 1.7 GB
-to download. **Not tried here:** booting it, on a runner or anywhere.
+`.github/workflows/page-16k.yml` builds the `x86_64` `bazaar` release APK of one
+commit and runs it on Google's `google_apis_ps16k` `x86_64` images [2][3], API 35
+(revision 5) and API 36 (revision 7), with 4096 MB of memory, on GitHub's
+`ubuntu-24.04` runners. Each emulator job:
 
-Limit: this runs the `x86_64` libraries. The `arm64-v8a` ones, which players
-get, are only checked by reading unless a 16 KB arm64 phone is used (Pixel 8 or
-later has a developer option for it [1]).
+- fails unless `getconf PAGE_SIZE` is `16384`;
+- turns off both compatibility properties as root, reads them back and fails if
+  they did not stick;
+- plays case 1 to the full ending (`tool/emulator_play.py --flavor bazaar`),
+  which fails on a `FATAL EXCEPTION`, `SIGSEGV`, `SIGBUS` or `SIGABRT` of the app
+  and on a Flutter error;
+- on API 36, fails unless `dumpsys package` shows `pageSizeCompat=0`. API 35 does
+  not report it;
+- prints one `PAGE16K| PASS` line with the facts and keeps logs and screenshots
+  as `page-16k-api<level>-<commit>` for 14 days.
 
-### Steps
+**Start it by hand:** Actions > page-16k > Run workflow, and choose the branch
+(GitHub offers the button once the file is on `main`). It also runs on a pull
+request that changes the workflow file, and on no other.
+
+**State:** a trial run with the **mock** app played case 1 on both images
+(14/14 checks) with 16 KB pages, without turning off the compatibility mode. No
+run with the `bazaar` app has passed yet.
+
+Limits: this is an emulator running the `x86_64` libraries. The `arm64-v8a`
+ones, which players get, are only checked by reading unless a 16 KB arm64 phone
+is used (Pixel 8 or later has a developer option for it [1]). The app is closed
+with a force stop, not from recent apps. The APK is built by this run, not the
+one the owner signs.
+
+### Steps by hand, on your own computer
 
 Needs JDK 17, the Android command line tools
 ([release signing](../release-signing.md), step 1) and hardware virtualization.
@@ -43,6 +64,7 @@ In a second terminal, after the phone has started (`adb` is in
 `SDK/platform-tools`):
 
     adb -s emulator-5554 shell getconf PAGE_SIZE
+    adb -s emulator-5554 root
     adb -s emulator-5554 shell setprop bionic.linker.16kb.app_compat.enabled false
     adb -s emulator-5554 shell setprop pm.16kb.app_compat.disabled true
     adb -s emulator-5554 logcat -c
@@ -62,15 +84,6 @@ The two `setprop` lines turn off the compatibility mode that could hide a fault
 - the log has no `FATAL EXCEPTION`, `SIGSEGV`, `SIGBUS` or `SIGABRT` of the app.
 
 Record the commit, the APK's SHA-256, the image and its revision.
-
-### CI: proposal, not added
-
-Run it once by hand before the first release. After that, add one job, started
-by hand only (not on every pull request, because of the download), that boots
-this image with a pinned revision and checksum in `tool/start_emulator.sh`,
-fails unless `PAGE_SIZE` is 16384, and plays case 1 with `tool/emulator_play.py`
-on the **mock** `x86_64` APK (the script only drives the mock app). That script
-has only run on API 24 and 27, so it may need changes for API 35.
 
 ## B. A borrowed 2 GB phone with Android 7 or 8 (15 to 20 minutes)
 

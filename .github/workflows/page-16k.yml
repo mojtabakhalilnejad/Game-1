@@ -1,0 +1,178 @@
+name: page-16k
+# The store app on Google's emulator images with 16 KB memory pages
+# (docs/testing/release-devices.md, A). By hand, because the images are large:
+# Actions > page-16k > Run workflow. A pull request runs it only if it changes
+# this file.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/page-16k.yml']
+permissions:
+  contents: read
+concurrency:
+  group: page-16k-${{ github.ref }}
+  cancel-in-progress: true
+
+# The same pins as android.yml.
+env:
+  JAVA_VERSION: '17.0.16+8'
+  FLUTTER_DIR: ${{ github.workspace }}/../flutter-sdk
+  BUILD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  BUILD_NUMBER: ${{ github.run_number }}
+  FLAVOR: bazaar
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      # The android workflow's cache, read only.
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-bazaar-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            apk-bazaar-
+            apk-
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics && flutter --version
+      - run: python3 tool/check_access.py "$FLAVOR"
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      - name: Build and check the x86_64 APK
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          echo "Building commit $BUILD_SHA"
+          cd app
+          flutter build apk --release --no-pub --flavor "$FLAVOR" --split-per-abi \
+            --target-platform android-x64 --build-number="$BUILD_NUMBER" \
+            --split-debug-info="$PWD/build/symbols" \
+            --dart-define=GIT_SHA="$BUILD_SHA"
+          cd ..
+          apk=app/build/app/outputs/flutter-apk/app-x86_64-$FLAVOR-release.apk
+          python3 tool/check_apk_billing.py "$apk"
+          python3 tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "$apk"
+          python3 tool/check_apk_native.py --libs compressed "$apk"
+          sha256sum "$apk"
+      # Only to hand the APK to the play jobs.
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: page-16k-apk-${{ env.BUILD_SHA }}
+          path: app/build/app/outputs/flutter-apk/app-x86_64-bazaar-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  play:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 36]
+    env:
+      API: ${{ matrix.api }}
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: page-16k-apk-${{ env.BUILD_SHA }}
+          path: apks
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the emulator
+        timeout-minutes: 20
+        run: tool/start_emulator.sh "$API" emulator-out/emulator.log
+      - name: 16 KB pages, compatibility mode off
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 600 adb wait-for-device
+          for _ in $(seq 160); do
+            booted=$(adb shell getprop sys.boot_completed | tr -d '\r') || booted=
+            if [ "$booted" = 1 ]; then break; fi
+            sleep 5
+          done
+          test "$booted" = 1
+          size=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+          echo "Page size: $size"
+          test "$size" = 16384
+          adb root
+          sleep 5
+          timeout 60 adb wait-for-device
+          test "$(adb shell id -u | tr -d '\r')" = 0
+          adb shell setprop bionic.linker.16kb.app_compat.enabled false
+          adb shell setprop pm.16kb.app_compat.disabled true
+          linker=$(adb shell getprop bionic.linker.16kb.app_compat.enabled | tr -d '\r')
+          manager=$(adb shell getprop pm.16kb.app_compat.disabled | tr -d '\r')
+          echo "bionic.linker.16kb.app_compat.enabled=$linker"
+          echo "pm.16kb.app_compat.disabled=$manager"
+          test "$linker" = false
+          test "$manager" = true
+      - name: Play the case through
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          mkdir -p emulator-play
+          python3 tool/emulator_play.py --flavor "$FLAVOR" \
+            --apk "apks/app-x86_64-$FLAVOR-release.apk" --out emulator-play \
+            | tee emulator-play/play.txt
+      - name: Result
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # The app is still installed. API 36 says whether it runs in the page
+          # size compatibility mode; API 35 does not report it.
+          compat='not reported by API 35'
+          if [ "$API" != 35 ]; then
+            compat=$(adb shell dumpsys package ir.gameone.game_app \
+              | grep -oE 'pageSizeCompat=[[:alnum:]]+' | sort -u | tr '\n' ' ') || true
+            echo "dumpsys package: ${compat:-no pageSizeCompat line}"
+            test "$compat" = 'pageSizeCompat=0 '
+          fi
+          size=$(adb shell getconf PAGE_SIZE | tr -d '\r')
+          kernel=$(adb shell uname -r | tr -d '\r')
+          apk=$(sha256sum "apks/app-x86_64-$FLAVOR-release.apk" | cut -d' ' -f1)
+          revision=$(sed -n 's/^Pkg\.Revision=//p' \
+            "$ANDROID_HOME/system-images/android-$API/google_apis_ps16k/x86_64/source.properties")
+          played=$(grep '^PLAY| result: PASS' emulator-play/play.txt)
+          echo "PAGE16K| PASS api=$API image=google_apis_ps16k/x86_64 rev=$revision" \
+            "page_size=$size kernel=$kernel compat_properties=off compat=[${compat% }]" \
+            "flavor=$FLAVOR commit=$BUILD_SHA apk_sha256=$apk play=[${played#PLAY| result: }]" \
+            | tee emulator-play/result.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: page-16k-api${{ matrix.api }}-${{ env.BUILD_SHA }}
+          path: |
+            emulator-play/
+            emulator-out/
+          if-no-files-found: warn
+          retention-days: 14

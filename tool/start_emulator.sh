@@ -1,20 +1,27 @@
 #!/usr/bin/env bash
 # Installs a pinned emulator and system image and starts a headless x86_64
-# phone with 2048 MB of memory, for the CI smoke test. It does not wait for the
+# phone for the CI smoke test (24 and 27, 2048 MB of memory) or the 16 KB page
+# check (35 and 36, 16 KB system images, 4096 MB). It does not wait for the
 # boot: tool/emulator_smoke.py does. The emulator's serial is emulator-5554.
 #
-# Usage: start_emulator.sh {24|27} LOG_FILE
+# Usage: start_emulator.sh {24|27|35|36} LOG_FILE
 # Needs ANDROID_HOME, ANDROID_AVD_HOME and RUNNER_TEMP.
 #
 # Versions, archive names and checksums are those of Google's SDK repository, as
 # listed in nixpkgs pkgs/development/mobile/androidenv/repo.json (2026-12-29).
+# The revisions of the 35 and 36 images are those that booted in a trial run on
+# 2026-12-30.
 set -euo pipefail
 
 api=$1
 log=$2
+tag=default
+memory=2048
 case $api in
   24) image_revision=8 ;;
   27) image_revision=1 ;;
+  35) image_revision=5 tag=google_apis_ps16k memory=4096 ;;
+  36) image_revision=7 tag=google_apis_ps16k memory=4096 ;;
   *) echo "Unsupported API level: $api" >&2; exit 2 ;;
 esac
 emulator_zip=emulator-linux_x64-16970787.zip # Emulator 37.3.10
@@ -28,11 +35,11 @@ sudo apt-get install -yq --no-install-recommends libpulse0 libnss3 libxkbfile1 \
 
 sdk=${ANDROID_HOME:?}
 tools=$sdk/cmdline-tools/latest/bin
-image="system-images;android-$api;default;x86_64"
+image="system-images;android-$api;$tag;x86_64"
 
 # The licences are already accepted on GitHub's runner; a prompt fails the run.
 timeout 900 "$tools/sdkmanager" --install emulator "$image" </dev/null
-properties=$sdk/system-images/android-$api/default/x86_64/source.properties
+properties=$sdk/system-images/android-$api/$tag/x86_64/source.properties
 if ! grep -Eq "^Pkg\.Revision=$image_revision[[:space:]]*$" "$properties"; then
   echo "Expected revision $image_revision of $image:" >&2
   cat "$properties" >&2
@@ -53,7 +60,7 @@ unzip -q "$RUNNER_TEMP/$emulator_zip" -d "$sdk"
 
 config=$ANDROID_AVD_HOME/smoke.avd/config.ini
 sed -i -E '/^(hw\.ramSize|hw\.lcd\.(width|height|density))[[:space:]]*=/d' "$config"
-printf '%s\n' hw.ramSize=2048 hw.lcd.width=720 hw.lcd.height=1280 \
+printf '%s\n' hw.ramSize="$memory" hw.lcd.width=720 hw.lcd.height=1280 \
   hw.lcd.density=320 >>"$config"
 
 # Name every missing system library at once; the emulator stops at the first.
@@ -65,6 +72,6 @@ if [ -n "$missing" ]; then
 fi
 "$sdk/emulator/emulator" -accel-check
 "$sdk/emulator/emulator" -version | head -n 1
-nohup "$sdk/emulator/emulator" -avd smoke -port 5554 -memory 2048 -accel on \
+nohup "$sdk/emulator/emulator" -avd smoke -port 5554 -memory "$memory" -accel on \
   -gpu swiftshader_indirect -no-window -no-audio -no-boot-anim -no-snapshot \
   >"$log" 2>&1 &
