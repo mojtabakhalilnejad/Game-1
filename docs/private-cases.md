@@ -53,8 +53,8 @@ content: how cases are sold and delivered is not decided here.
 ```
 No file, or an empty `locked`, locks nothing, so older checkouts work unchanged.
 The script refuses a bad file, an id that is not bundled, another kind and
-locking case 1. A private preview is a mock build, so its "ad" is the mock: two
-seconds, then watched. No store flavor can lock a case until it has a real
+locking case 1. A private preview is a mock build, so its "ad" is a
+stand-in screen with two buttons: watched to the end, or closed. No store flavor can lock a case until it has a real
 provider (`tool/check_access.py`).
 
 ## What the private side may rely on
@@ -63,7 +63,7 @@ provider (`tool/check_access.py`).
 | Pinned commit | `engine.sha`. Everything below is as that commit defines it |
 | Script | `python3 engine/tool/private_cases.py . [--apk]` (`--target-platform android-arm64` builds one ABI): exit 0 passed, 1 failed, 2 usage or IO problem |
 | Schema | `schema/scenario.schema.json`, `schema_version` 0.1.0 |
-| Engine range | Engine 0.1.1; each case declares `case.engine` `min` and `max_exclusive` |
+| Engine range | Engine 0.1.2; each case declares `case.engine` `min` and `max_exclusive` |
 | Validator | `validate.py --release <case folder>`: exit 0 clean (warnings allowed), 1 errors, 2 usage or IO problem |
 | List package | Named `bundled_cases`, depended on by the app |
 
