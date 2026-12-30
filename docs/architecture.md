@@ -43,6 +43,7 @@ flowchart TB
 - There is one current node per playthrough; threads are places messages appear, not parallel story positions.
 - One action may pass through at most 1000 branches and solved puzzles, so a looping package cannot hang the engine.
 - Events tell the UI what to present (message, call, choice, puzzle, answer result, evidence, timeline, thread, chapter, ending). Typing delays and animation belong to the UI.
+- `scoreOf(playthrough)` gives the optional report card ([scoring](scenario-authoring.md#scoring)). It replays the journal, judges the state just before the accusation and stores nothing, so saves do not change. A run played across versions is not scored.
 - Conditions and effects are closed lists in the schema. A package cannot run code or read device data.
 - A node's effects apply on each entry. Everything except `add_to_flag` is idempotent.
 - `on_solve` applies once, the first time a puzzle is solved. Entering a solved puzzle again goes straight to `next`.

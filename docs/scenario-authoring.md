@@ -36,6 +36,26 @@ scenarios/<case>/
 Conditions: `all`, `any`, `not`, `flag` with `eq/gte/lte`, `has_evidence`, `puzzle_solved`, `visited`.
 Effects: `set_flag`, `add_to_flag`, `add_evidence`, `reveal_timeline`, `unlock_thread`, `enter_chapter`.
 
+## Scoring
+A case may give a report card from 0 to 100, in the optional `scoring` of `case.json`. A case without it gives no score. The engine only reports what was met; showing it is the app's work.
+
+```json
+"scoring": {"version": 1, "sections": [
+  {"id": "sc_clues", "title_key": "score.sc_clues.title", "criteria": [
+    {"id": "cr_note", "points": 100, "when": {"has_evidence": "ev_note"},
+     "met_key": "score.cr_note.met", "missed_key": "score.cr_note.missed"}]}]}
+```
+
+- Points are whole numbers of at least 1 and add up to 100 over all sections. Section ids are unique, criterion ids are unique over the whole rubric. `met_key` and `missed_key` are optional. Raise `version` when the rubric changes.
+- `when` takes any condition, and two that only a score may use, also inside `all`, `any` and `not`:
+  - `{"wrong_answers_at_most": {"puzzle": id, "count": 1}}`: the puzzle is solved and got at most that many wrong answers. Refused input and hints never count. Not for an accusation.
+  - `{"report_correct": ["field_id"]}`: the submitted report has these fields right.
+- A scored case has at most one accusation puzzle.
+- Every other condition is judged on the state just before the report was submitted, so what an ending reveals never scores. A run that submitted none is judged at its ending.
+- 100 must be possible in one playthrough (`SCORE_UNREACHABLE`): two criteria that exclude each other are an error.
+- No score is given before an ending, or when part of the run was played on another case or engine version.
+- A case with `scoring` sets `engine.min` to 0.1.1 or higher.
+
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:
 
@@ -70,7 +90,7 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 - Evidence text states facts. Conclusions belong to characters and to the player.
 
 ## Validator
-`python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.0]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
+`python3 tools/validator/validate.py scenarios/<case> [--release] [--json] [--engine 0.1.1]`. Exit code 0 means clean, 1 errors, 2 cannot read the package.
 
 It checks the schema, ids, references, text keys, media paths, the format of each finished media file, that every picture is still, decodes fully and is at most 2048 pixels a side, and their total size (600,000 bytes a case), reachability, dead ends, conditions that can never be true, evidence missing when a puzzle opens (all compared images, or a contradiction's solution), solutions, hints that state a code, endings and version ranges. It walks the real play states, not only the graph, and reports an error rather than passing if it hits its limit.
 

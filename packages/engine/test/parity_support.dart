@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
+import 'package:detective_engine/src/conditions.dart';
 import 'package:test/test.dart';
 
 import 'support.dart';
@@ -58,7 +59,11 @@ String canonical(Object? value) => jsonEncode(switch (value) {
         if (value is int && value + 1 > (largest[flag] ?? value)) {
           largest[flag] = value + 1;
         }
-      case HasEvidence() || PuzzleIsSolved() || Visited() || null:
+      case HasEvidence() ||
+          PuzzleIsSolved() ||
+          Visited() ||
+          ScoreCondition() ||
+          null:
         break;
     }
   }
@@ -84,6 +89,11 @@ String canonical(Object? value) => jsonEncode(switch (value) {
   }
   for (final puzzle in scenario.puzzles.values) {
     effects(puzzle.onSolve);
+  }
+  for (final section in scenario.scoring?.sections ?? const <ScoreSection>[]) {
+    for (final criterion in section.criteria) {
+      look(criterion.when);
+    }
   }
   largest.removeWhere((flag, _) => shrinking.contains(flag));
   return (compared, largest);
@@ -221,7 +231,29 @@ class Compared {
   Set<String> endings = {};
   int deadEnds = 0;
   int softlocks = 0;
+
+  /// Whether some state a report can be made from meets every score criterion
+  /// for a player with no wrong answers and an all-correct report.
+  bool fullMarks = false;
 }
+
+bool _meetsAll(Scenario scenario, GameState state) => scenario.scoring!.sections
+    .expand((s) => s.criteria)
+    .every(
+      (c) => conditionHolds(
+        c.when,
+        flags: state.flags,
+        evidence: state.evidence,
+        solvedPuzzles: state.solvedPuzzles,
+        visited: state.visited,
+        score: (s) => switch (s) {
+          WrongAnswersAtMost(:final puzzle) => state.solvedPuzzles.contains(
+            puzzle,
+          ),
+          ReportCorrect() => true,
+        },
+      ),
+    );
 
 /// Explores [engine] on its own and requires the same states, actions,
 /// transitions, refusals, endings, dead ends and softlocks as [export].
@@ -280,6 +312,14 @@ Compared compareWith(
     final from = key(state);
     String at() => 'at $from $context';
     final node = scenario.nodes[state.nodeId]!;
+    if (scenario.scoring != null) {
+      final reports = scenario.puzzles.values.any((p) => p is AccusationPuzzle);
+      final judged = reports
+          ? node is PuzzleNode &&
+                scenario.puzzles[node.puzzle] is AccusationPuzzle
+          : node is EndingNode;
+      if (judged && _meetsAll(scenario, state)) result.fullMarks = true;
+    }
     if (node is EndingNode) {
       endings[from] = node.ending;
     } else {

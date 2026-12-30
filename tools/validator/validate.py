@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draft scenario package validator (Phase 0). See schema/scenario.schema.json.
 
-Usage: validate.py scenarios/<case> [--engine 0.1.0] [--release] [--json]
+Usage: validate.py scenarios/<case> [--engine 0.1.1] [--release] [--json]
 Exit codes: 0 clean (warnings allowed), 1 errors, 2 usage or IO problem.
 
 Play semantics assumed by the exploration (the schema does not define them):
@@ -36,6 +36,8 @@ ROUTE_BUDGET = 200_000
 # packages/engine/test/fixtures/strict_json.json.
 MAX_SAFE_INTEGER = 2**53 - 1
 MAX_JSON_DEPTH = 64
+# What the criteria of a score add up to, scoreTotal in the engine.
+SCORE_TOTAL = 100
 # Nodes one action may pass through, maxAutomaticSteps in the engine.
 MAX_AUTOMATIC_STEPS = 1000
 BOUND_CODES = {"NUMBER_NOT_SAFE_INTEGER", "JSON_TOO_DEEP"}
@@ -215,6 +217,11 @@ def all_conditions(case):
             yield from conditions(value, path)
 
 
+def criteria(case):
+    """The score criteria, in order; none without a rubric."""
+    return [c for s in case.get("scoring", {}).get("sections", []) for c in s["criteria"]]
+
+
 def all_effects(case):
     for path, key, value in walk(case):
         if key in ("effects", "on_solve"):
@@ -287,6 +294,8 @@ def check_duplicate_ids(case, report):
 
     for name in COLLECTIONS:
         unique([x["id"] for x in case[name]], name)
+    unique([s["id"] for s in case.get("scoring", {}).get("sections", [])], "scoring.sections")
+    unique([c["id"] for c in criteria(case)], "scoring.criteria")
     for node in case["nodes"]:
         unique([o["id"] for o in node.get("options", [])], f"nodes[{node['id']}].options")
     for puzzle in case["puzzles"]:
@@ -335,10 +344,17 @@ def check_references(case, report):
             ref(e, "evidence", where)
         if "character" in p:
             ref(p["character"], "characters", f"{where}.character")
+    fields = {f["id"] for p in case["puzzles"] if p["type"] == "accusation"
+              for f in p["fields"]}
     for where, leaf in all_conditions(case):
         for key, collection in CONDITION_REFS.items():
             if key in leaf:
                 ref(leaf[key], collection, where)
+        if "wrong_answers_at_most" in leaf:
+            ref(leaf["wrong_answers_at_most"]["puzzle"], "puzzles", where)
+        for name in leaf.get("report_correct", []):
+            if name not in fields:
+                report.add("BROKEN_REF", where, f"'{name}' is not a field of the accusation")
     for where, effect in all_effects(case):
         for key, collection in EFFECT_REFS.items():
             if key in effect:
@@ -682,6 +698,26 @@ def check_flag_types(case, report):
             mismatch(where, flag, f"compared with {c['op']} {c['value']!r}")
 
 
+def check_scoring(case, report):
+    """What the loader requires of a rubric beyond the schema and references."""
+    if "scoring" not in case:
+        return
+    total = sum(c["points"] for c in criteria(case))
+    if total != SCORE_TOTAL:
+        report.add("SCORE_TOTAL", "scoring",
+                   f"the points of all criteria add up to {total}, not {SCORE_TOTAL}")
+    accusations = {p["id"] for p in case["puzzles"] if p["type"] == "accusation"}
+    if sum(p["type"] == "accusation" for p in case["puzzles"]) > 1:
+        report.add("SCORE_ACCUSATIONS", "scoring",
+                   "a scored case has at most one accusation puzzle")
+    for criterion in criteria(case):
+        for where, leaf in conditions(criterion["when"], f"scoring[{criterion['id']}].when"):
+            puzzle = leaf.get("wrong_answers_at_most", {}).get("puzzle")
+            if puzzle in accusations:
+                report.add("SCORE_ON_ACCUSATION", where,
+                           f"'{puzzle}' is an accusation; its answers are never 'wrong'")
+
+
 def parse_version(text):
     if not re.fullmatch(r"\d+\.\d+\.\d+", text, re.ASCII):
         raise IOProblem(f"invalid version '{text}'")
@@ -845,6 +881,30 @@ def explore(case, cap, report, trace=None, full=False):
     truth = {}  # condition path -> was it ever true
     selected = set()  # (branch node id, case index) that ever won
 
+    def best(state):
+        """holds(), for a score with no wrong answers and an all-correct report."""
+        def met(c):
+            if "all" in c:
+                return all(met(x) for x in c["all"])
+            if "any" in c:
+                return any(met(x) for x in c["any"])
+            if "not" in c:
+                return not met(c["not"])
+            if "wrong_answers_at_most" in c:
+                return c["wrong_answers_at_most"]["puzzle"] in state[4]
+            if "report_correct" in c:
+                return True
+            return holds(c, state)
+        return {c["id"] for c in criteria(case) if met(c["when"])}
+
+    def judged(state):
+        """Whether a score can be decided on this state."""
+        node = nodes[state[0]]
+        if not accusation_routes:
+            return node["type"] == "ending"
+        return (node["type"] == "puzzle" and node["puzzle"] in accusation_routes
+                and node["puzzle"] not in state[4])
+
     def test(cond, path, state):
         result = holds(cond, state)
         truth[path] = truth.get(path, False) or result
@@ -975,6 +1035,8 @@ def explore(case, cap, report, trace=None, full=False):
                    f"stopped at the cap of {cap} states; results are not conclusive")
     else:
         check_chains(states, edges_out, automatic, report)
+        if "scoring" in case:
+            check_score_reachable(case, [best(s) for s in states if judged(s)], report)
         for path, ever in truth.items():
             if not ever:
                 report.add("CONDITION_NEVER_TRUE", path, "false in every reachable state")
@@ -1010,6 +1072,23 @@ def explore(case, cap, report, trace=None, full=False):
                        "a reachable state here can no longer reach any ending")
     return {"states_explored": len(states), "shortest_playthrough_nodes": shortest,
             "endings_reached": sorted(endings)}
+
+
+def check_score_reachable(case, met, report):
+    """Full marks must be possible in one playthrough, not only one by one.
+
+    `met` holds, for each state a report can be made from, the criteria a
+    faultless player would meet there.
+    """
+    points = {c["id"]: c["points"] for c in criteria(case)}
+    most = max(met, key=lambda ids: sum(points[i] for i in ids), default=set())
+    if set(points) <= most:
+        return
+    never = sorted(set(points).difference(*met))
+    detail = (f"never met: {', '.join(never)}" if never else
+              f"not met together with the rest: {', '.join(sorted(set(points) - most))}")
+    report.add("SCORE_UNREACHABLE", "scoring",
+               f"full marks are not possible in one playthrough; {detail}")
 
 
 def check_chains(states, edges_out, automatic, report):
@@ -1060,7 +1139,7 @@ def longest_route(case, graph):
 
 # ---------------------------------------------------------------- entry points
 
-def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
+def validate(package, engine="0.1.1", release=False, cap=DEFAULT_CAP):
     """Return (Report, summary or None). Raises IOProblem."""
     package, report = Path(package), Report()
     parse_version(engine)
@@ -1087,6 +1166,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
     check_puzzles(case, report)
     check_compared_pictures(case, report)
     check_flag_types(case, report)
+    check_scoring(case, report)
     check_engine(case, engine, report)
 
     broken = {"DUPLICATE_ID", "BROKEN_REF", "FLAG_TYPE", "DUPLICATE_KEY",
@@ -1107,7 +1187,7 @@ def validate(package, engine="0.1.0", release=False, cap=DEFAULT_CAP):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Validate a scenario package.")
     parser.add_argument("package")
-    parser.add_argument("--engine", default="0.1.0")
+    parser.add_argument("--engine", default="0.1.1")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--max-states", type=int, default=DEFAULT_CAP)

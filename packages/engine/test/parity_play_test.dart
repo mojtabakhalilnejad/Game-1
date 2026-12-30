@@ -31,6 +31,7 @@ void main() {
     expect(compared.deadEnds, 0);
     expect(compared.softlocks, 0);
     expect(compared.endings, scenario.endings.keys.toSet());
+    if (scenario.scoring != null) expect(compared.fullMarks, isTrue);
     printOnFailure('$compared');
     stdout.writeln(
       'parity case: ${compared.states} states, '
@@ -47,6 +48,7 @@ void main() {
             .cast<Map<String, Object?>>();
     var states = 0, transitions = 0, compared = 0;
     var stuck = 0, trapped = 0, finished = 0;
+    var fullMarks = 0, noFullMarks = 0;
     final reasons = <String, int>{};
     for (final item in generated) {
       if (item['skipped'] == true) continue;
@@ -116,12 +118,21 @@ void main() {
           result.endings.length < scenario.endings.length,
           reason: context,
         );
+        if (scenario.scoring != null) {
+          result.fullMarks ? fullMarks++ : noFullMarks++;
+          expect(
+            codes.contains('SCORE_UNREACHABLE'),
+            !result.fullMarks,
+            reason: context,
+          );
+        }
       }
     }
     stdout.writeln(
       'parity random: $compared of $seeds packages, $states states, '
       '$transitions transitions; with endings $finished, dead ends $stuck, '
-      'softlocks $trapped; refusals $reasons',
+      'softlocks $trapped; refusals $reasons; '
+      'full marks possible $fullMarks, not $noFullMarks',
     );
     // The generator must keep producing every kind of case.
     expect(compared, greaterThan(seeds * 0.95));
@@ -135,5 +146,7 @@ void main() {
     expect(stuck, greaterThan(10));
     expect(trapped, greaterThan(10));
     expect(finished, greaterThan(100));
+    expect(fullMarks, greaterThan(10));
+    expect(noFullMarks, greaterThan(10));
   }, timeout: const Timeout.factor(4));
 }

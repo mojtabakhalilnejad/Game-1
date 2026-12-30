@@ -379,6 +379,73 @@
         ]
       },
       "minItems": 1
+    },
+    "scoring": {
+      "description": "Optional report card. The points of all criteria add up to 100.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "title_key": {
+                "$ref": "#/$defs/textKey"
+              },
+              "criteria": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "points": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "when": {
+                      "$ref": "#/$defs/scoreCondition"
+                    },
+                    "met_key": {
+                      "$ref": "#/$defs/textKey"
+                    },
+                    "missed_key": {
+                      "$ref": "#/$defs/textKey"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "points",
+                    "when"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "id",
+              "title_key",
+              "criteria"
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "version",
+        "sections"
+      ]
     }
   },
   "required": [
@@ -458,67 +525,7 @@
           ]
         },
         {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "flag": {
-              "$ref": "#/$defs/id"
-            },
-            "op": {
-              "enum": [
-                "eq",
-                "gte",
-                "lte"
-              ]
-            },
-            "value": {
-              "type": [
-                "boolean",
-                "integer"
-              ]
-            }
-          },
-          "required": [
-            "flag",
-            "op",
-            "value"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "has_evidence": {
-              "$ref": "#/$defs/id"
-            }
-          },
-          "required": [
-            "has_evidence"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "puzzle_solved": {
-              "$ref": "#/$defs/id"
-            }
-          },
-          "required": [
-            "puzzle_solved"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "visited": {
-              "$ref": "#/$defs/id"
-            }
-          },
-          "required": [
-            "visited"
-          ]
+          "$ref": "#/$defs/conditionLeaf"
         }
       ]
     },
@@ -1216,6 +1223,168 @@
             "hints",
             "fields",
             "outcomes"
+          ]
+        }
+      ]
+    },
+    "conditionLeaf": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "flag": {
+              "$ref": "#/$defs/id"
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "gte",
+                "lte"
+              ]
+            },
+            "value": {
+              "type": [
+                "boolean",
+                "integer"
+              ]
+            }
+          },
+          "required": [
+            "flag",
+            "op",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "has_evidence": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "has_evidence"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "puzzle_solved": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "puzzle_solved"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "visited": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "required": [
+            "visited"
+          ]
+        }
+      ]
+    },
+    "scoreCondition": {
+      "description": "A condition of a score criterion: any condition, or one of the two that only a score may use.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scoreCondition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "all"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/scoreCondition"
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "any"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/scoreCondition"
+            }
+          },
+          "required": [
+            "not"
+          ]
+        },
+        {
+          "$ref": "#/$defs/conditionLeaf"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "wrong_answers_at_most": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "puzzle": {
+                  "$ref": "#/$defs/id"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "puzzle",
+                "count"
+              ]
+            }
+          },
+          "required": [
+            "wrong_answers_at_most"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "report_correct": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "report_correct"
           ]
         }
       ]

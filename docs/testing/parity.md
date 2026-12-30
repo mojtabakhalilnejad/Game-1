@@ -7,6 +7,7 @@ Python validator judges them. These tests keep them agreeing.
 |---|---|---|
 | One case plays alike, every ending reached | `scenarios/nilan-folio`, or the folder in `CASE_DIR` | `parity_play_test.dart` |
 | Small packages play alike | 600 seeded random packages | `parity_play_test.dart` |
+| Full marks possible or not | Random packages with a rubric, and case 1 | `parity_play_test.dart` |
 | Same packages accepted | `fixtures/packages.json`, both languages | `parity_packages_test.dart`, `test_parity.py` |
 | Same file bytes | `fixtures/text_packages.json` | `app/test/text_parity_test.dart`, `test_parity.py` |
 | Same verdict on damage | About 5,000 damaged copies of a fixture | `parity_packages_test.dart` |
@@ -77,8 +78,8 @@ and for every state the equal set of transitions.
 | Timeline, chapter, order of collection, hints, events | Not modelled | Kept | Not compared; no condition reads them |
 | Texts, media files, reachability, solvability | Checked | Not read | Validator-only codes, listed in `fixtures/packages.json` |
 
-For case 1 (0.4.0) the validator's verdict uses 2153 states. Tracking everything
-gives 88,039, of which 83,559 are states where the player waits.
+For case 1 (0.5.0) the validator's verdict uses 2721 states. Tracking everything
+gives 124,391, of which 118,375 are states where the player waits.
 
 ## Not proven
 - Agreement is shown for case 1 and for the generated and damaged packages, not

@@ -113,7 +113,7 @@ class _StateKey {
           _evidence.add(evidence);
         case Visited(:final node):
           _visited.add(node);
-        case PuzzleIsSolved() || null:
+        case PuzzleIsSolved() || ScoreCondition() || null:
           break;
       }
     }
