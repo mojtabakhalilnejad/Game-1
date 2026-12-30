@@ -29,12 +29,15 @@ Stacks need a root adb, so without one they are reported as unavailable. Only a
 live process whose command line is the package is asked for them.
 
 While the emulator does not answer, use_emulator() asks again for up to
-VERIFY_BOUND seconds, with read-only questions only.
+VERIFY_BOUND seconds, with read-only questions only. become_root() asks the same
+questions again whenever a try for a root shell did not go cleanly.
 """
 
 import argparse
 import contextlib
 import dataclasses
+import functools
+import math
 import os
 import pathlib
 import re
@@ -155,13 +158,17 @@ class Unanswered(NotVerified):
     """The device did not answer, so it may only be slow."""
 
 
-def _ask(*args, timeout):
-    """For use_emulator() only, with read-only commands: stdout, or raises."""
+def _ask(*args, timeout, deadline=math.inf):
+    """For _verify() only, with read-only commands: stdout, or raises."""
     name = f"adb {' '.join(args)}"
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise Unanswered(f"'{name}' not run, no time left")
+    timeout = min(timeout, left)
     try:
         done = subprocess.run(["adb", *args], capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise Unanswered(f"'{name}' gave no answer in {timeout} s")
+        raise Unanswered(f"'{name}' gave no answer in {timeout:g} s")
     except OSError as error:
         raise NotVerified(f"adb cannot be run: {error}")
     if done.returncode != 0:
@@ -171,13 +178,15 @@ def _ask(*args, timeout):
     return done.stdout.decode(errors="replace")
 
 
-def _verify(serial):
-    """One round of questions. Returns what the emulator said about itself."""
+def _verify(serial, deadline=math.inf):
+    """One round of questions, none past the deadline. Returns what the emulator
+    said about itself."""
+    ask = functools.partial(_ask, deadline=deadline)
     try:
-        _ask("-s", serial, "wait-for-device", timeout=DEVICE_WAIT)
+        ask("-s", serial, "wait-for-device", timeout=DEVICE_WAIT)
     except NotVerified:
         pass  # The list below says what is wrong.
-    listing = _ask("devices", timeout=VERIFY_TIMEOUT).splitlines()
+    listing = ask("devices", timeout=VERIFY_TIMEOUT).splitlines()
     if "List of devices attached" not in listing:
         raise NotVerified(f"'adb devices' answered {listing[:5]!r}")
     rows = listing[listing.index("List of devices attached") + 1 :]
@@ -189,7 +198,7 @@ def _verify(serial):
         raise kind(f"{serial} is not ready, 'adb devices' says: {found}")
     answers = {}
     for name in QEMU_PROPERTIES:
-        answers[name] = _ask(
+        answers[name] = ask(
             "-s", serial, "shell", "getprop", name, timeout=VERIFY_TIMEOUT
         ).strip()
         if answers[name] not in ("1", ""):
@@ -423,35 +432,77 @@ def _adb_until(deadline, limit, *args):
     return True, done.stdout.decode(errors="replace").strip()
 
 
+def _verify_again(deadline):
+    """Proves anew that the serial in use is an emulator, asking again while
+    there is no answer. Raises NotVerified on a definite no, or Unanswered at
+    the deadline.
+    """
+    while True:
+        try:
+            _verify(_serial, deadline)
+            return
+        except Unanswered as silent:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise
+            print(f"No answer yet, asking again: {silent.reason}", flush=True)
+            time.sleep(min(VERIFY_PAUSE, left))
+
+
 def become_root():
     """Asks for root until `id -u` answers 0, for ROOT_SECONDS at most; being
     root already is fine, so asking again is safe. Returns what the last
-    `adb root` said, "" if it failed. Prints one line if one try was not enough.
+    `adb root` said, "" if it failed.
+
+    If the first try did not go cleanly, the connection may have dropped and
+    another device may be behind the serial. So it is verified again before
+    every further `adb root` and before a root shell counts, and one ROOT-RETRY
+    line is printed on success. On any failure the serial is forgotten, so that
+    nothing more can be sent to the device.
     """
+    global _serial
     deadline = time.monotonic() + ROOT_SECONDS
     tries, failures = 0, []
-    while time.monotonic() < deadline:
-        tries += 1
-        asked, said = _adb_until(deadline, 20, "root")
-        time.sleep(max(0, min(ROOT_PAUSE, deadline - time.monotonic())))
-        waited, waiting = _adb_until(deadline, 30, "wait-for-device")
-        answered, uid = _adb_until(deadline, 10, "shell", "id", "-u")
-        if answered and uid == "0":
-            if tries > 1:
-                print(
-                    f"ROOT-RETRY root shell after {tries} tries, before: "
-                    f"{' '.join('; '.join(failures).split())}",
-                    flush=True,
-                )
-            return said if asked else ""
-        # A try that the deadline cut off does not hide the last real answer.
-        if answered is None and failures:
-            continue
-        # adb can exit 0 and still refuse, as on a production build.
-        failures = [said] if said else []
-        if not waited:
-            failures.append(waiting)
-        failures.append(f"id -u answered {uid!r}" if answered else uid)
+    command("root")  # Without a verified emulator, stop here.
+    try:
+        while time.monotonic() < deadline:
+            if tries:
+                _verify_again(deadline)
+                if time.monotonic() >= deadline:
+                    break
+            tries += 1
+            asked, said = _adb_until(deadline, 20, "root")
+            time.sleep(max(0, min(ROOT_PAUSE, deadline - time.monotonic())))
+            waited, waiting = _adb_until(deadline, 30, "wait-for-device")
+            answered, uid = _adb_until(deadline, 10, "shell", "id", "-u")
+            # adb can exit 0 and still refuse, as on a production build.
+            found = [said] if said else []
+            if not waited:
+                found.append(waiting)
+            if answered and uid == "0":
+                if tries > 1 or not (asked and waited):
+                    _verify_again(deadline)
+                    before = "; ".join(failures or found)
+                    print(
+                        f"ROOT-RETRY root shell after {tries} "
+                        f"{'try' if tries == 1 else 'tries'}, before: "
+                        f"{' '.join(before.split())}",
+                        flush=True,
+                    )
+                return said if asked else ""
+            # A try the deadline cut off does not hide the last real answer.
+            if answered is None and failures:
+                continue
+            found.append(f"id -u answered {uid!r}" if answered else uid)
+            failures = found
+    except NotVerified as refused:
+        serial, _serial = _serial, None
+        raise SmokeFailure(
+            f"STOPPED, nothing more is sent to the device: {serial} could not be "
+            f"verified again after {tries} root tries: {refused.reason}; before: "
+            f"{'; '.join(failures or found)}"
+        )
+    _serial = None
     raise SmokeFailure(
         f"no root shell after {tries} tries in {ROOT_SECONDS} s: "
         f"{'; '.join(failures)}"

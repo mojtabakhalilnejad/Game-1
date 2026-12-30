@@ -227,6 +227,9 @@ class RootTest(unittest.TestCase):
     CLOSED = (1, b"adb: unable to connect for root: closed\n")
     GONE = (1, b"adb: device 'emulator-5554' not found\n")
     ROOT, SHELL, HANG = (0, b"0\n"), (0, b"2000\n"), None
+    LISTED = (0, b"List of devices attached\nemulator-5554\tdevice\n")
+    EMULATOR, PHONE = (0, b"1\n"), (0, b"\n")
+    UNREADABLE = (1, b"error: closed")
 
     def setUp(self):
         self.now, self.calls, self.answers = 0.0, [], {}
@@ -243,24 +246,34 @@ class RootTest(unittest.TestCase):
         self.now += seconds
 
     def run_adb(self, line, timeout, **_):
-        self.assertEqual(line[:3], ["adb", "-s", "emulator-5554"])
-        name = line[3]
+        if line == ["adb", "devices"]:
+            name = "devices"
+        else:
+            self.assertEqual(line[:3], ["adb", "-s", "emulator-5554"])
+            name = "getprop" if line[3:5] == ["shell", "getprop"] else line[3]
         self.calls.append(name)
         answers = self.answers[name]
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if answer is self.HANG:
             self.now += timeout
             raise smoke.subprocess.TimeoutExpired(line, timeout)
-        return smoke.subprocess.CompletedProcess(line, answer[0], answer[1], b"")
+        out, err = answer[1], b""
+        if answer[0]:
+            out, err = err, out
+        return smoke.subprocess.CompletedProcess(line, answer[0], out, err)
 
-    def become_root(self, root, shell, wait=((0, b""),)):
+    def become_root(self, root, shell, wait=((0, b""),), prop=None):
         self.answers = {
-            "root": list(root), "shell": list(shell), "wait-for-device": list(wait)
+            "root": list(root), "shell": list(shell), "wait-for-device": list(wait),
+            "devices": [self.LISTED], "getprop": list(prop or [self.EMULATOR]),
         }  # fmt: skip
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        self.out = io.StringIO()
+        with contextlib.redirect_stdout(self.out):
             said = smoke.become_root()
-        return said, out.getvalue().splitlines()
+        return said, self.out.getvalue().splitlines()
+
+    def retry_lines(self, lines):
+        return [x for x in lines if x.startswith("ROOT-RETRY")]
 
     def test_works_the_first_time_and_says_nothing(self):
         said, lines = self.become_root([self.OK], [self.ROOT])
@@ -289,9 +302,63 @@ class RootTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason, root=root, shell=shell):
                 self.now = 0.0
-                with self.assertRaisesRegex(smoke.SmokeFailure, reason):
+                with (
+                    mock.patch.object(smoke, "_serial", "emulator-5554"),
+                    contextlib.redirect_stderr(io.StringIO()),
+                    self.assertRaisesRegex(smoke.SmokeFailure, reason),
+                ):
                     self.become_root([root], [shell], [wait])
                 self.assertEqual(self.now, smoke.ROOT_SECONDS)
+
+    def test_a_real_device_after_closed_is_refused_at_once(self):
+        for shell in (self.ROOT, self.SHELL, self.GONE):
+            with self.subTest(shell=shell), mock.patch.object(
+                smoke, "_serial", "emulator-5554"
+            ):
+                self.now, self.calls = 0.0, []
+                with self.assertRaisesRegex(
+                    smoke.SmokeFailure, "does not say it is an emulator"
+                ):
+                    self.become_root([self.CLOSED], [shell], prop=[self.PHONE])
+                self.assertEqual(self.calls.count("root"), 1)
+                self.assertEqual(self.calls[-1], "getprop")
+                self.assertEqual(self.now, smoke.ROOT_PAUSE)
+                with self.assertRaises(smoke.NotVerified):
+                    smoke.command("uninstall", "x")
+
+    def test_unreadable_for_a_while_after_closed(self):
+        unreadable = [self.UNREADABLE, self.HANG, self.UNREADABLE, self.EMULATOR]
+        _, lines = self.become_root(
+            [self.CLOSED, self.OK], [self.GONE, self.ROOT], prop=unreadable
+        )
+        self.assertEqual(self.calls.count("root"), 2)
+        second = [i for i, name in enumerate(self.calls) if name == "root"][1]
+        self.assertGreaterEqual(self.calls[:second].count("getprop"), 4)
+        self.assertEqual(len(self.retry_lines(lines)), 1)
+        self.assertIn("after 2 tries", lines[-1])
+        self.assertEqual(smoke.command("x")[2], "emulator-5554")
+
+    def test_unreadable_to_the_end(self):
+        for answer in (self.UNREADABLE, self.HANG):
+            with self.subTest(answer=answer), mock.patch.object(
+                smoke, "_serial", "emulator-5554"
+            ):
+                self.now, self.calls = 0.0, []
+                with self.assertRaisesRegex(smoke.SmokeFailure, "verified again"):
+                    self.become_root([self.CLOSED], [self.ROOT], prop=[answer])
+                self.assertEqual(self.now, smoke.ROOT_SECONDS)
+                self.assertEqual(self.calls.count("root"), 1)
+                self.assertEqual(self.retry_lines(self.out.getvalue().split("\n")), [])
+                with self.assertRaises(smoke.NotVerified):
+                    smoke.command("uninstall", "x")
+
+    def test_first_root_error_but_already_root_is_logged(self):
+        said, lines = self.become_root([self.CLOSED], [self.ROOT])
+        self.assertEqual((said, len(lines)), ("", 1))
+        self.assertIn("after 1 try, before:", lines[0])
+        self.assertIn("unable to connect for root: closed", lines[0])
+        self.assertEqual(self.calls.count("root"), 1)
+        self.assertIn("getprop", self.calls)
 
     def test_nothing_is_run_without_a_verified_emulator(self):
         with mock.patch.object(smoke, "_serial", None):
