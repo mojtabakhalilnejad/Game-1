@@ -131,6 +131,21 @@ void main() {
       showing.closed(here, third.token);
       expect(await third.result, AdResult.dismissed);
     });
+
+    test('a repeated shown does not extend the show timeout', () async {
+      final showing = AdAttempts(showTimeout: const Duration(milliseconds: 50));
+      final attempt = showing.start(here)!;
+      showing.shown(here, attempt.token);
+      final repeats = Timer.periodic(
+        const Duration(milliseconds: 5),
+        (_) => showing.shown(here, attempt.token),
+      );
+      addTearDown(repeats.cancel);
+      expect(
+        await attempt.result.timeout(const Duration(seconds: 2)),
+        AdResult.failed,
+      );
+    });
   });
 
   test('the fake follows its script and shows one ad at a time', () async {

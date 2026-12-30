@@ -76,10 +76,12 @@ class AdAttempts {
     return _running = attempt;
   }
 
-  /// The ad is on screen.
+  /// The ad is on screen. Only the first report of an attempt starts
+  /// [showTimeout]; a repeated one does not extend it.
   void shown(String placement, AdToken token) {
     final attempt = _match(placement, token);
-    if (attempt == null) return;
+    if (attempt == null || attempt._shown) return;
+    attempt._shown = true;
     attempt._timer.cancel();
     attempt._timer = Timer(showTimeout, () => attempt._end(AdResult.failed));
   }
@@ -120,6 +122,7 @@ class AdAttempt {
 
   final _result = Completer<AdResult>();
   late Timer _timer;
+  bool _shown = false;
 
   Future<AdResult> get result => _result.future;
 
