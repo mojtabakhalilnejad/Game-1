@@ -14,7 +14,9 @@ and removed before the script ends. The password reaches apksigner through the
 environment, never on a command line. Before the key is written, every input
 must be a mock APK of this build: no store's billing SDK, the mock
 applicationId, a manifest that check_apk_manifest.py accepts, the versionCode of BUILD_NUMBER, native libraries of its own ABI
-only, BUILD_SHA inside that ABI's libapp.so and no entry name twice.
+only, BUILD_SHA inside that ABI's libapp.so and no entry name twice. A rehearsal
+also reads REHEARSAL_CERT_SHA256, and before the first signature keytool reads the
+certificate in the keystore: it must be that one and not the fixed mock one.
 
 verify needs no secret. It reads MOCK_CERT_SHA256 (the expected certificate;
 with --rehearsal REHEARSAL_CERT_SHA256),
@@ -35,7 +37,7 @@ applicationId; the build commit is read from the manifest alone, as a store buil
 does not keep it in libapp.so.
 
 Both use apksigner, aapt2 and zipalign of the pinned build tools under
-ANDROID_HOME.
+ANDROID_HOME; a rehearsal's sign also uses the JDK's keytool.
 """
 
 import argparse
@@ -48,6 +50,7 @@ import pathlib
 import re
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import zipfile
@@ -289,9 +292,42 @@ def stop(number, _frame):
     raise Failed(f"stopped by signal {number}")
 
 
+def keytool():
+    home = os.environ.get("JAVA_HOME")
+    found = shutil.which("keytool", path=os.path.join(home, "bin") if home else None)
+    if not found:
+        raise Failed("no keytool: install JDK 17 and set JAVA_HOME")
+    return found
+
+
+def check_rehearsal_key(keystore, expected, env):
+    """Fails unless the certificate that would sign is the expected throwaway
+    one. Signs nothing; keytool takes the password from env."""
+    pem = run(
+        [keytool(), "-exportcert", "-rfc", "-J-Duser.language=en",
+         "-keystore", str(keystore), "-storetype", "PKCS12", "-alias", KEY_ALIAS,
+         "-storepass:env", REHEARSAL_SECRETS[1]],
+        env=env,
+    )  # fmt: skip
+    found = re.search(
+        r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S
+    )
+    if not found:
+        raise Failed("keytool printed no certificate")
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(found[0])).hexdigest()
+    if digest == MOCK_CERT:
+        raise Failed("a rehearsal was given the fixed mock key; nothing was signed")
+    if digest != expected:
+        raise Failed(
+            f"the rehearsal key's certificate is {digest}, expected {expected}; "
+            "nothing was signed"
+        )
+
+
 def sign(source, out, work, flavor="mock", rehearsal=False):
     require_rehearsal(flavor, rehearsal)
     check_environment(rehearsal)
+    expected = expected_certificate(True) if rehearsal else None
     names = REHEARSAL_SECRETS if rehearsal else SECRETS
     encoded, password = secret(names[0]), secret(names[1])
     apks = inputs(source, flavor)
@@ -316,6 +352,8 @@ def sign(source, out, work, flavor="mock", rehearsal=False):
             with os.fdopen(handle, "wb") as file:
                 file.write(key)
             env = {**clean_environment(), names[1]: password}
+            if rehearsal:
+                check_rehearsal_key(keystore, expected, env)
             for apk in apks.values():
                 run(
                     [apksigner, "sign",
@@ -331,9 +369,6 @@ def sign(source, out, work, flavor="mock", rehearsal=False):
                      "--out", str(out / apk.name), str(apk)],
                     env=env,
                 )  # fmt: skip
-                if rehearsal and signer(out / apk.name)[0] == MOCK_CERT:
-                    (out / apk.name).unlink()
-                    raise Failed("a rehearsal was given the fixed mock key")
                 print(f"signed {apk.name}")
         finally:
             keystore.unlink(missing_ok=True)

@@ -4,6 +4,7 @@ uses the real ones and throwaway keys, where they are (CI)."""
 import base64
 import contextlib
 import fnmatch
+import hashlib
 import io
 import json
 import os
@@ -23,7 +24,9 @@ from unittest import mock
 import sign_mock
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CERT = "ab" * 32
+# What the fake keytool finds in the keystore, and its fingerprint.
+KEY_DER = b"not a real certificate"
+CERT = hashlib.sha256(KEY_DER).hexdigest()
 DEBUG = "cd" * 32
 PASSWORD = "throwaway-password-0123"
 KEYSTORE = b"not a real keystore"
@@ -72,6 +75,27 @@ else:
     print("Signer #1 certificate SHA-256 digest: " + cert)
     print("Signer #1 public key SHA-256 digest: " + "ef" * 32)
     print("Source Stamp Signer certificate SHA-256 digest: " + "12" * 32)
+'''
+# Prints the certificate in the keystore, as keytool -exportcert -rfc does.
+FAKE_KEYTOOL = r'''
+import base64, json, os, pathlib, stat, sys
+
+here = pathlib.Path(__file__).parent
+args = sys.argv[1:]
+with (here / "keytool.jsonl").open("a") as file:
+    file.write(json.dumps({
+        "args": args,
+        "secret": any(k.endswith("KEYSTORE_BASE64") for k in os.environ),
+        "password": os.environ.get(args[args.index("-storepass:env") + 1]),
+        "signed_before": (here / "signed.jsonl").exists(),
+    }) + "\n")
+config = json.loads((here / "config.json").read_text())
+if config.get("keytool_fails"):
+    sys.exit("bad password " + os.environ["REHEARSAL_KEYSTORE_PASSWORD"])
+if not config.get("no_certificate"):
+    print("-----BEGIN CERTIFICATE-----")
+    print(base64.b64encode(config["key_der"].encode()).decode())
+    print("-----END CERTIFICATE-----")
 '''
 FAKE_AAPT2 = r'''
 import json, pathlib, sys, zipfile
@@ -139,10 +163,13 @@ class Fakes(unittest.TestCase):
             ("apksigner", FAKE_APKSIGNER),
             ("aapt2", FAKE_AAPT2),
             ("zipalign", ""),
+            ("keytool", FAKE_KEYTOOL),
         ):
             path = self.tools / name
             path.write_text(f"#!{sys.executable} -IS\n{text}")
             path.chmod(0o755)
+        (self.dir / "jdk").mkdir()
+        (self.dir / "jdk/bin").symlink_to(self.tools)
         self.configure()
         self.source, self.out, self.work = (self.dir / n for n in ("in", "out", "work"))
         self.source.mkdir()
@@ -154,6 +181,7 @@ class Fakes(unittest.TestCase):
                 os.environ,
                 {
                     "ANDROID_HOME": str(self.dir / "sdk"),
+                    "JAVA_HOME": str(self.dir / "jdk"),
                     "MOCK_KEYSTORE_BASE64": base64.b64encode(KEYSTORE).decode() + "\n",
                     "MOCK_KEYSTORE_PASSWORD": PASSWORD + "\n",
                     "MOCK_CERT_SHA256": CERT,
@@ -169,7 +197,8 @@ class Fakes(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def configure(self, **changes):
-        config = {"cert": CERT, "dn": "CN=mock test only - not for release"}
+        config = {"cert": CERT, "dn": "CN=mock test only - not for release",
+                  "key_der": KEY_DER.decode()}  # fmt: skip
         (self.tools / "config.json").write_text(json.dumps({**config, **changes}))
 
     def main(self, action, *options):
@@ -508,16 +537,60 @@ class RehearsalEnvironmentTest(Fakes):
             self.assertIn("must not use the fixed mock certificate", said)
             with self.assertRaisesRegex(sign_mock.Failed, "fixed mock"):
                 sign_mock.expected_certificate(True)
-        # Signing needs no expected certificate, so it looks at what it made.
-        self.configure(cert=sign_mock.MOCK_CERT)
-        with self.rehearsal():
+            code, said = self.main("sign", "--rehearsal")
+            self.assertEqual(code, 1, said)
+            self.assertIn("must not use the fixed mock certificate", said)
+        self.nothing_signed()
+
+    def refused(self, reason, cert=CERT):
+        """The rehearsal's sign fails, and apksigner sign never ran."""
+        with self.rehearsal(REHEARSAL_CERT_SHA256=cert):
             code, said = self.main("sign", "--rehearsal")
         self.assertEqual(code, 1, said)
-        self.assertIn("given the fixed mock key", said)
+        self.assertIn(reason, said)
+        self.assertNotIn(PASSWORD, said)
+        self.assertFalse((self.tools / "signed.jsonl").exists())
         self.assertEqual(list(self.out.iterdir()), [])
         self.assertEqual(list(self.work.iterdir()), [])
-        # The real signing is as before.
+
+    def test_the_fixed_mock_key_is_refused_before_any_signature(self):
+        with mock.patch.object(sign_mock, "MOCK_CERT", CERT):
+            self.refused("given the fixed mock key; nothing was signed", cert=DEBUG)
+        # The real signing is as before, and asks keytool nothing.
+        (self.tools / "keytool.jsonl").unlink()
         self.assertEqual(self.main("sign")[0], 0)
+        self.assertFalse((self.tools / "keytool.jsonl").exists())
+
+    def test_another_key_than_the_expected_one_is_refused_before_any_signature(self):
+        self.refused(f"certificate is {CERT}, expected {DEBUG}", cert=DEBUG)
+
+    def test_an_unreadable_key_is_refused_before_any_signature(self):
+        self.configure(keytool_fails=True)
+        self.refused("bad password ***")
+        self.configure(no_certificate=True)
+        self.refused("printed no certificate")
+        with mock.patch.dict(os.environ, {"JAVA_HOME": str(self.dir)}):
+            self.refused("no keytool")
+
+    def test_signing_needs_the_expected_certificate(self):
+        with self.rehearsal(REHEARSAL_CERT_SHA256=""):
+            code, said = self.main("sign", "--rehearsal")
+        self.assertEqual(code, 1, said)
+        self.assertIn("REHEARSAL_CERT_SHA256 is unset", said)
+        self.nothing_signed()
+
+    def test_the_key_is_checked_once_first_with_the_password_in_the_environment(self):
+        with self.rehearsal():
+            code, said = self.main("sign", "--rehearsal")
+        self.assertEqual(code, 0, said)
+        self.assertEqual(len(self.calls()), 3)
+        lines = (self.tools / "keytool.jsonl").read_text().splitlines()
+        self.assertEqual(len(lines), 1)
+        call = json.loads(lines[0])
+        self.assertFalse(call["signed_before"])
+        self.assertFalse(call["secret"])
+        self.assertEqual(call["password"], PASSWORD)
+        self.assertNotIn(PASSWORD, " ".join(call["args"]))
 
 
 class VerifyTest(Fakes):
@@ -825,7 +898,29 @@ class RealToolsTest(unittest.TestCase):
                 sign_mock.sign(source, out, work)
                 rows = sign_mock.verify(source, out)
             self.assertEqual(len(rows), 3)
+            self.rehearse(source, top / "rehearsal", work, secrets, keys[0])
             self.assertEqual(list(work.iterdir()), [])
+
+    def rehearse(self, source, out, work, secrets, other):
+        """The real keytool passes the right key and stops another one."""
+        values = {
+            k.replace("MOCK_", "REHEARSAL_"): v.strip() for k, v in secrets.items()
+        }
+        wrong = (other / "certificate.sha256").read_text().strip()
+        with (
+            mock.patch.dict(os.environ, values),
+            mock.patch.object(sign_mock.check_apk_billing, "check", return_value=[]),
+            mock.patch.object(sign_mock.check_apk_native, "check", return_value=[]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with (
+                mock.patch.dict(os.environ, {"REHEARSAL_CERT_SHA256": wrong}),
+                self.assertRaisesRegex(sign_mock.Failed, "nothing was signed"),
+            ):
+                sign_mock.sign(source, out, work, rehearsal=True)
+            self.assertEqual(list(out.iterdir()), [])
+            sign_mock.sign(source, out, work, rehearsal=True)
+            self.assertEqual(len(sign_mock.verify(source, out, rehearsal=True)), 3)
 
 
 if __name__ == "__main__":

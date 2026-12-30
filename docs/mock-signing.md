@@ -38,7 +38,9 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
   store's signing or an update from an older version. `sign-mock` waits for all
   three. The rehearsal reads only `REHEARSAL_KEYSTORE_BASE64`, `REHEARSAL_KEYSTORE_PASSWORD`
   and `REHEARSAL_CERT_SHA256`, and refuses the `MOCK_*` variables and the fixed
-  mock certificate. Every APK's manifest names its flavor, so a renamed bazaar
+  mock certificate. Before the first signature `keytool` reads the certificate
+  in the keystore; unless it is `REHEARSAL_CERT_SHA256` and not the fixed mock
+  one, nothing is signed. Every APK's manifest names its flavor, so a renamed bazaar
   or myket APK is refused.
 
 Anyone who can see the repository's runs can download a signed APK. That gives
@@ -134,7 +136,10 @@ Losing the key, or suspecting that someone else has it, costs one more reinstall
 
 1. run the script again with a new folder;
 2. replace both secrets and `MOCK_CERT_SHA256`;
-3. if the old key may have leaked, do not install anything signed with it that
+3. in a pull request, set `MOCK_CERT` in `tool/sign_mock.py` to the same new
+   value. Rehearsals and `tool/sign_release.py` use it to recognise the fixed mock
+   key and refuse it; until it is changed they only recognise the old one;
+4. if the old key may have leaked, do not install anything signed with it that
    you did not download from this repository's own runs.
 
 The next `upgrade` job says NOT checked, because the old build has the old key.
