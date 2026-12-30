@@ -175,7 +175,9 @@ jobs:
             # For the record: native libraries, unpacked and as stored.
             unzip -v "$apk" 'lib/*'
           done
-          python3 tool/check_apk_billing.py "$FLAVOR" "${apks[@]}"
+          python3 tool/check_apk_billing.py "${apks[@]}"
+          # Id, permissions and no debug or test flag, in the merged manifest.
+          python3 tool/check_apk_manifest.py "$FLAVOR" "${apks[@]}"
           # The flavor's launcher label and the adaptive icon.
           python3 tool/check_apk_launcher.py "$FLAVOR" "${apks[@]}"
           # The public build holds case 1 and no other case or unnamed file.
@@ -249,7 +251,7 @@ jobs:
           apk=build/baseline/app-x86_64-$FLAVOR-release.apk
           cp "build/app/outputs/flutter-apk/app-x86_64-$FLAVOR-release.apk" "$apk"
           echo "Baseline: $(stat -c %s "$apk") bytes"
-          python3 ../tool/check_apk_billing.py "$FLAVOR" "$apk"
+          python3 ../tool/check_apk_billing.py "$apk"
           python3 ../tool/check_apk_native.py --libs stored "$apk"
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

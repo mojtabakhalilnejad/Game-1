@@ -1,8 +1,10 @@
 import contextlib
 import copy
+import hashlib
 import io
 import os
 import pathlib
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -258,6 +260,82 @@ class Device:
         if args[:2] == ("exec-out", "cat"):
             return self.now["save"]
         return b""
+
+
+class SavesReadTest(unittest.TestCase):
+    """The reads of the saves through a fake adb that loses commands."""
+
+    def saves(self, lose):
+        data = b"\x00save\xff\n"
+        ran, left = [], dict(lose)
+
+        def adb(args, **kwargs):
+            command = args[3:]
+            ran.append(command)
+            name = command[1]
+            if left.get(name):
+                left[name] -= 1
+                return subprocess.CompletedProcess(args, 255, b"", b"")
+            out = {
+                "find": f"{upgrade.SAVES}/case.json\n".encode(),
+                "cat": data,
+                "ls": f"7 {upgrade.DATA}\n".encode(),
+            }[name]
+            return subprocess.CompletedProcess(args, 0, out, b"")
+
+        printed = io.StringIO()
+        with (
+            mock.patch.object(smoke, "_serial", "emulator-5554"),
+            mock.patch.object(smoke, "unanswered", []),
+            mock.patch.object(smoke, "use_emulator"),
+            mock.patch.object(smoke.time, "sleep"),
+            mock.patch.object(smoke.subprocess, "run", side_effect=adb),
+            contextlib.redirect_stdout(printed),
+        ):
+            found = upgrade.saved_files()
+        self.assertEqual(
+            found["files"],
+            {f"{upgrade.SAVES}/case.json": hashlib.sha256(data).hexdigest()},
+        )
+        return [c[1] for c in ran], printed.getvalue()
+
+    def test_a_lost_find_cat_or_ls_is_asked_again(self):
+        ran, printed = self.saves({"find": 1, "cat": 1, "ls": 1})
+        self.assertEqual(ran, ["find", "find", "cat", "cat", "ls", "ls"])
+        self.assertEqual(printed.count("ADB-RETRY"), 3)
+
+    def test_empty_or_invalid_answers_fail(self):
+        good = {
+            "find": f"{upgrade.SAVES}/case.json\n",
+            "cat": "save",
+            "ls": f"7 {upgrade.DATA}\n",
+        }
+        for name, said, reason in (
+            ("find", "", "no saved game"),
+            ("find", "find: No such file or directory\n", "no saved game"),
+            ("ls", "", "no inode"),
+            ("ls", "ls: error\n", "no inode"),
+            ("dumpsys", "", "names no code"),
+            ("dumpsys", "Unable to find package\n", "names no code"),
+        ):
+            answers = {**good, name: said}
+
+            def adb(args, **kwargs):
+                return subprocess.CompletedProcess(
+                    args, 0, answers[args[4]].encode(), b""
+                )
+
+            read = upgrade.package_state if name == "dumpsys" else upgrade.saved_files
+            with (
+                mock.patch.object(smoke, "_serial", "emulator-5554"),
+                mock.patch.object(smoke.subprocess, "run", side_effect=adb),
+                self.assertRaisesRegex(upgrade.Failed, reason, msg=(name, said)),
+            ):
+                read()
+
+    def test_a_find_that_stays_silent_fails_and_is_no_empty_save(self):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "find .*asked 3 times"):
+            self.saves({"find": 3})
 
 
 class UpgradeTest(unittest.TestCase):

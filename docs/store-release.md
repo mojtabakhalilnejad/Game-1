@@ -41,8 +41,8 @@ So both stores must get the **same version code for the same release**, from one
 The mock app has another id (`.mock`), so it stays beside the store app and its saved game does not move to it.
 
 ## Work before the first upload
-1. Take the billing SDKs out of the store flavors for this version. They are compiled in today. Bazaar may refuse extra permissions, and an app that sells nothing should ask for none.
-2. CI check on the finished APK: no `INTERNET`, no billing permission, not debuggable, the expected id.
+1. Done in branch `phase-1/store-build-without-billing`: no flavor has a billing SDK. Bazaar may refuse extra permissions, and an app that sells nothing should ask for none.
+2. Done in the same branch: CI reads each finished APK (`tool/check_apk_manifest.py`, `tool/check_apk_billing.py`) and fails on a wrong id, a debuggable or test-only app, any permission but the one androidx adds for itself (so no `INTERNET` or billing), or a trace of a store SDK.
 3. Final name, icon, label and at least one screenshot, without spoilers.
 4. The save test above on the store flavor, on API 24 and 27, and one real arm64 phone.
 5. ADR 0001 check 2 on a 2 GB phone, the 16 KB page check, and the debug symbols kept outside CI ([roadmap](roadmap.md)).

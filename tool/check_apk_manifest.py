@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Checks the merged binary manifest of a finished APK.
+
+Usage: check_apk_manifest.py {mock|bazaar|myket} APK [APK ...]
+
+Fails unless the package id is the flavor's, the app is neither debuggable nor
+testOnly, it requests and declares no permission but the one androidx adds for
+its own receivers (so no INTERNET and no billing), and no value names a store's
+app or SDK (in <queries> or anywhere else). Output that cannot be read fails.
+
+Reads the manifest with aapt2 of the pinned build tools under ANDROID_HOME.
+"""
+
+import re
+import subprocess
+import sys
+
+import sign_mock
+
+# applicationId and applicationIdSuffix in app/android/app/build.gradle.kts
+# (checked by the test).
+ID = "ir.gameone.game_app"
+PACKAGES = {"mock": f"{ID}.mock", "bazaar": ID, "myket": ID}
+# Added by androidx.core; only this app's own signature can hold it.
+ALLOWED = "{}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+STORES = ("bazaar", "myket", "mservices", "billing")
+
+ANDROID = "http://schemas.android.com/apk/res/android:"
+# aapt2 also prints the resource id, which is what Android itself goes by.
+NAME, DEBUGGABLE, TEST_ONLY, PROTECTION = (
+    0x01010003, 0x0101000F, 0x01010272, 0x01010009,
+)  # fmt: skip
+IDS = {
+    "name": NAME,
+    "debuggable": DEBUGGABLE,
+    "testOnly": TEST_ONLY,
+    "protectionLevel": PROTECTION,
+}
+
+
+def android(name):
+    """The key of an android: attribute. No name aapt2 prints can contain '='."""
+    return f"={name}"
+NAMESPACE = re.compile(r" *N: \S+=\S+( \(line=\d+\))?")
+ELEMENT = re.compile(r"( *)E: ([\w.-]+) \(line=\d+\)")
+ATTRIBUTE = re.compile(r" *A: ([^=(]*)(?:\((0x[0-9a-f]{8})\))?=(.*)")
+STRING = re.compile(r'"(.*)" \(Raw: ".*"\)')
+
+
+def parse(text):
+    """The elements of `aapt2 dump xmltree`, as (name, attributes). The
+    attributes of IDS are under android(name), every other one under the name
+    as printed. Raises ValueError on a line that is not understood, or on an
+    attribute that would replace another."""
+    elements = []
+    for line in text.splitlines():
+        if element := ELEMENT.fullmatch(line):
+            if not elements and element[2] != "manifest":
+                raise ValueError("the root element is not <manifest>")
+            elements.append((element[2], {}))
+        elif attribute := ATTRIBUTE.fullmatch(line):
+            if not elements:
+                raise ValueError(f"an attribute outside an element: {line!r}")
+            name, number, value = attribute.groups()
+            known = next(
+                (k for k, v in IDS.items() if number and v == int(number, 16)), None
+            )
+            if known:
+                name = android(known)
+            elif name.startswith(ANDROID) and name.removeprefix(ANDROID) in IDS:
+                raise ValueError(f"not the resource id of its name: {line!r}")
+            if name in elements[-1][1]:
+                raise ValueError(f"the same attribute twice: {line!r}")
+            string = STRING.fullmatch(value)
+            elements[-1][1][name] = string[1] if string else value
+        elif not NAMESPACE.fullmatch(line):
+            raise ValueError(f"unexpected line: {line!r}")
+    names = [name for name, _ in elements]
+    if names.count("manifest") != 1 or names.count("application") != 1:
+        raise ValueError("not one <manifest> with one <application>")
+    return elements
+
+
+def problems_in(flavor, text):
+    """A list of problems; empty means the manifest is correct."""
+    try:
+        elements = parse(text)
+    except ValueError as error:
+        return [f"cannot read the manifest: {error}"]
+    package = PACKAGES[flavor]
+    allowed = ALLOWED.format(package)
+    problems = []
+    found = elements[0][1].get("package")
+    if found != package:
+        problems.append(f"package {found}, not {package}")
+    for element, attributes in elements:
+        for flag in ("debuggable", "testOnly"):
+            if attributes.get(android(flag), "false") != "false":
+                problems.append(f"<{element}> sets {flag}")
+        # Also uses-permission-sdk-23 and any later kind of request.
+        if element.startswith("uses-permission"):
+            name = attributes.get(android("name"))
+            if name != allowed:
+                problems.append(f"requests permission {name}")
+        if element.startswith("permission"):
+            # 0x2 is signature.
+            name = attributes.get(android("name"))
+            level = attributes.get(android("protectionLevel"), "")
+            if name != allowed or level not in ("2", "0x00000002"):
+                problems.append(f"declares permission {name}, level {level}")
+        for value in attributes.values():
+            if any(store in value.lower() for store in STORES):
+                problems.append(f"<{element}> names a store or billing: {value}")
+    return problems
+
+
+def check(flavor, path):
+    said = sign_mock.run(
+        [sign_mock.build_tool("aapt2"), "dump", "xmltree",
+         "--file", "AndroidManifest.xml", str(path)]
+    )  # fmt: skip
+    return problems_in(flavor, said)
+
+
+def main(argv):
+    if len(argv) < 2 or argv[0] not in PACKAGES:
+        print(__doc__, file=sys.stderr)
+        return 2
+    failed = False
+    for path in argv[1:]:
+        print(f"{argv[0]}: {path}")
+        try:
+            problems = check(argv[0], path)
+        except (sign_mock.Failed, OSError, subprocess.TimeoutExpired) as error:
+            problems = [str(error)]
+        for problem in problems:
+            print(f"  FAIL: {problem}")
+            failed = True
+        if not problems:
+            print("  manifest OK")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
