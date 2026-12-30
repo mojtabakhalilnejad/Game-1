@@ -13,6 +13,9 @@ never a release of paid content.
    the owner decides on the repository and the budget; only then move it to
    `.github/workflows/cases.yml`.
 2. Put the full SHA of a public commit in `engine.sha` (the zeros are refused).
+   To lock a case behind a rewarded ad, name it in `bundled_cases/access.json`:
+   `{"access_version": 1, "locked": {"<case id>": "rewarded_ad"}}`. Case 1
+   cannot be locked.
 3. Put each case in `cases/<name>/` with a `pubspec.yaml` like `cases/example`,
    and list it in `bundled_cases/pubspec.yaml`. `cases/example` holds no case:
    replace it.

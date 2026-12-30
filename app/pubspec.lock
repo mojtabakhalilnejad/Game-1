@@ -63,6 +63,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.8"
+  detective_billing:
+    dependency: "direct main"
+    description:
+      path: "../packages/billing"
+      relative: true
+    source: path
+    version: "0.1.0"
   detective_engine:
     dependency: "direct main"
     description:

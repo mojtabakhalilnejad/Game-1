@@ -115,6 +115,10 @@ class Private(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    def make_tree_clean(self):
+        engine = self.private / "engine"
+        private_cases.git(engine, "checkout", "app/pubspec.lock")
+
     def edit(self, name, old, new):
         text = (self.private / name).read_text(encoding="utf-8")
         self.assertIn(old, text)
@@ -134,6 +138,7 @@ class Private(unittest.TestCase):
                     "tool/check_apk_billing.py",
                     "tool/check_apk_native.py",
                     "tool/check_apk_cases.py",
+                    "tool/check_apk_stand_in.py",
                 )
             },
             "tool/check_apk_manifest.py":
@@ -206,6 +211,7 @@ class TemplateTest(Private):
         self.assertIn("check_apk_billing.py", calls)
         self.assertIn("check_apk_native.py", calls)
         self.assertIn("check_apk_cases.py", calls)
+        self.assertIn("check_apk_stand_in.py", calls)
         # The commit expected in the APKs is the public engine's, never one of
         # the private repository.
         pin = (self.private / "engine.sha").read_text().strip()
@@ -313,7 +319,32 @@ class RefusalTest(Private):
     def test_a_flutter_section_in_the_list(self):
         with (self.private / "bundled_cases/pubspec.yaml").open("a") as pubspec:
             pubspec.write("flutter:\n  assets:\n    - a\n")
-        self.refused("keys not allowed")
+        self.refused("repeated")
+
+    def test_another_asset_in_the_list(self):
+        self.edit("bundled_cases/pubspec.yaml", "- access.json", "- other.json")
+        self.refused("exactly access.json")
+
+    def test_the_access_file(self):
+        def lock(case):
+            self.write("bundled_cases/access.json",
+                       '{"access_version": 1, "locked": {"%s": "rewarded_ad"}}' % case)
+
+        lock("invented")
+        code, output, _ = self.run_script()
+        self.assertEqual(code, 0, output)
+        self.make_tree_clean()
+        lock("nobody")
+        code, output, _ = self.run_script()
+        self.assertEqual(code, 1, output)
+        self.assertIn("not a bundled case", output)
+
+    def test_no_access_file_as_before(self):
+        (self.private / "bundled_cases/access.json").unlink()
+        text = (self.private / "bundled_cases/pubspec.yaml").read_text()
+        self.write("bundled_cases/pubspec.yaml", text.replace("flutter:\n  assets:\n    - access.json\n", ""))
+        code, output, _ = self.run_script()
+        self.assertEqual(code, 0, output)
 
     def test_dependencies_of_a_case(self):
         self.pubspec("flutter:", "dependencies:\n  extra: any\nflutter:")
@@ -453,7 +484,8 @@ class PublicTreeTest(unittest.TestCase):
         local = {name for name, lines in packages.items() if "source: path" in lines}
         # Add a new package of this repository here.
         self.assertLessEqual(
-            local, {"bundled_cases", "case_nilan_folio", "detective_engine"}
+            local, {"bundled_cases", "case_nilan_folio", "detective_billing",
+                    "detective_engine"}
         )
 
 

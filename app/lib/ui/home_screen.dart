@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../access/case_access.dart';
 import 'case_library.dart';
 import 'components/app_bars.dart';
 import 'components/states.dart';
@@ -31,14 +32,20 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<CaseView>? _cases;
   List<GameSession> _sessions = const [];
   bool _failed = false;
 
+  /// What the last ad for each case came to, to say it on its card.
+  final Map<String, WatchResult> _watched = {};
+
+  CaseAccess? get _access => _sessions.firstOrNull?.access;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_load());
   }
 
@@ -65,11 +72,38 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// The list is shown again: an unwritten unlock is tried once more.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) ?? true) _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
+  }
+
+  void _refresh() {
+    if (_access case final access?) unawaited(access.refresh());
+  }
+
+  Future<void> _watchAd(GameSession session) async {
+    final id = session.bundle.scenario.info.id;
+    if (!isOnTop(context) || session.access!.stateOf(id) is! CaseLocked) return;
+    setState(() => _watched.remove(id));
+    final result = await session.access!.watchAd(id);
+    if (mounted) setState(() => _watched[id] = result);
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    final access = _access;
     for (final view in _cases ?? const <CaseView>[]) {
       view.session.dispose();
     }
+    access?.dispose();
     super.dispose();
   }
 
@@ -114,7 +148,12 @@ class _HomeScreenState extends State<HomeScreen> {
         _ => ListView.builder(
           padding: const EdgeInsets.all(Spacing.lg),
           itemCount: cases.length,
-          itemBuilder: (context, i) => _CaseCard(cases[i]),
+          itemBuilder: (context, i) => _CaseCard(
+            cases[i],
+            watched: _watched[cases[i].session.bundle.scenario.info.id],
+            onWatchAd: () => _watchAd(cases[i].session),
+            onRefresh: _refresh,
+          ),
         ),
       },
       bottomNavigationBar: widget.footer,
@@ -123,9 +162,17 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _CaseCard extends StatelessWidget {
-  const _CaseCard(this.view);
+  const _CaseCard(
+    this.view, {
+    required this.watched,
+    required this.onWatchAd,
+    required this.onRefresh,
+  });
 
   final CaseView view;
+  final WatchResult? watched;
+  final VoidCallback onWatchAd;
+  final VoidCallback onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -133,8 +180,10 @@ class _CaseCard extends StatelessWidget {
     final info = bundle.scenario.info;
     const muted = TextStyle(color: AppColors.textMuted);
     return ListenableBuilder(
-      listenable: view.session,
+      listenable: Listenable.merge([view.session, view.session.access]),
       builder: (context, _) {
+        final access =
+            view.session.access?.stateOf(info.id) ?? const CaseOpen();
         final state = view.session.state;
         final game = state.game;
         final started = game != null && game.state.actionCount > 0;
@@ -199,28 +248,35 @@ class _CaseCard extends StatelessWidget {
                       Strings.caseEnded,
                       style: TextStyles.small.copyWith(color: AppColors.amber),
                     ),
-                  FilledButton(
-                    onPressed: state is SessionLoading
-                        ? null
-                        // Nothing done yet: say first how the game goes.
-                        : state is SessionPlaying && !started
-                        ? () => openIntro(context, view, start: true)
-                        : () => openCase(context, view),
-                    child: Text(switch (state) {
-                      SessionLoading() => Strings.loading,
-                      SessionPlaying() when !started => Strings.startCase,
-                      SessionPlaying() => Strings.continueCase,
-                      SessionRefused() ||
-                      SessionEnded() ||
-                      SessionHistoryFull() => Strings.openCase,
-                    }),
-                  ),
-                  // On the card, so that there is always a case to explain.
-                  TextButton.icon(
-                    onPressed: () => openIntro(context, view),
-                    icon: const Icon(Icons.help_outline),
-                    label: const Text(Strings.help),
-                  ),
+                  if (access case CaseOpen(:final stored)) ...[
+                    if (!stored)
+                      _Line(Icons.info_outline, Strings.unlockNotStored)
+                    else if (watched == WatchResult.unlocked)
+                      _Line(Icons.lock_open, Strings.caseUnlocked),
+                    FilledButton(
+                      onPressed: state is SessionLoading
+                          ? null
+                          // Nothing done yet: say first how the game goes.
+                          : state is SessionPlaying && !started
+                          ? () => openIntro(context, view, start: true)
+                          : () => openCase(context, view),
+                      child: Text(switch (state) {
+                        SessionLoading() => Strings.loading,
+                        SessionPlaying() when !started => Strings.startCase,
+                        SessionPlaying() => Strings.continueCase,
+                        SessionRefused() ||
+                        SessionEnded() ||
+                        SessionHistoryFull() => Strings.openCase,
+                      }),
+                    ),
+                    // On the card, so that there is always a case to explain.
+                    TextButton.icon(
+                      onPressed: () => openIntro(context, view),
+                      icon: const Icon(Icons.help_outline),
+                      label: const Text(Strings.help),
+                    ),
+                  ] else
+                    ..._locked(access),
                 ],
               ),
             ),
@@ -229,4 +285,68 @@ class _CaseCard extends StatelessWidget {
       },
     );
   }
+
+  /// In place of the buttons of an open case.
+  List<Widget> _locked(CaseAccessState access) {
+    if (access case CaseProblem(:final problem)) {
+      return [
+        _Line(Icons.lock_outline, switch (problem) {
+          AccessProblem.badRules => Strings.accessBadRules,
+          AccessProblem.newerFormat => Strings.accessNewer,
+          AccessProblem.unreadable => Strings.accessUnreadable,
+        }),
+        if (problem == AccessProblem.unreadable)
+          OutlinedButton(
+            onPressed: onRefresh,
+            child: const Text(Strings.retry),
+          ),
+      ];
+    }
+    final showing = access is CaseShowingAd;
+    final message = switch (watched) {
+      _ when showing => null,
+      WatchResult.dismissed => Strings.adDismissed,
+      WatchResult.unavailable => Strings.adUnavailable,
+      WatchResult.failed => Strings.adFailed,
+      _ => null,
+    };
+    return [
+      const _Line(Icons.lock_outline, Strings.caseLocked),
+      if (message != null) _Line(Icons.error_outline, message),
+      FilledButton.icon(
+        onPressed: showing ? null : onWatchAd,
+        // Still, so there is nothing to reduce for reduced motion.
+        icon: Icon(
+          showing ? Icons.hourglass_top : Icons.smart_display_outlined,
+        ),
+        label: Text(showing ? Strings.adShowing : Strings.unlockWithAd),
+      ),
+      Text(
+        Strings.unlockExplain,
+        style: TextStyles.small.copyWith(color: AppColors.textMuted),
+      ),
+    ];
+  }
+}
+
+/// An icon and a sentence; read out when it appears.
+class _Line extends StatelessWidget {
+  const _Line(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    container: true,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: Spacing.sm,
+      children: [
+        Icon(icon, color: AppColors.amber),
+        Expanded(child: Text(text, style: TextStyles.small)),
+      ],
+    ),
+  );
 }

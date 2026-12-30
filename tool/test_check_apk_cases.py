@@ -52,6 +52,19 @@ class CaseAssetsTest(unittest.TestCase):
         code, output = self.run_check({**self.entries, **own})
         self.assertEqual(code, 0, output)
 
+    def test_the_access_file_of_the_build(self):
+        access = self.root / "access.json"
+        access.write_text("{}", encoding="utf-8")
+        self.cases += ["--access", str(access)]
+        name = PACKAGES + "bundled_cases/access.json"
+        code, output = self.run_check({**self.entries, name: "{}"})
+        self.assertEqual(code, 0, output)
+        for entries, why in ((self.entries, "missing"),
+                             ({**self.entries, name: "x"}, "differs")):
+            code, output = self.run_check(entries)
+            self.assertEqual(code, 1, output)
+            self.assertIn(why, output)
+
     def test_an_extra_entry_is_refused(self):
         for name in ("case_two/assets/extra.png", "case_two/assets/notes.txt",
                      "case_two/assets/2x/a%20b.png", "case_two/assets/.hidden",

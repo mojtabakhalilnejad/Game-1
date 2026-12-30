@@ -14,6 +14,8 @@ dependencies:
   material_ui: 1.14.0
   detective_engine:
     path: ../packages/engine
+  detective_billing:
+    path: ../packages/billing
   # The bundled cases are listed in that package, one per line.
   bundled_cases:
     path: ../packages/bundled_cases

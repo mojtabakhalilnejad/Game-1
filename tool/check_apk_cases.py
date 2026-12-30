@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Checks that an APK bundles exactly the files its cases name.
 
-Usage: check_apk_cases.py --case CASE_DIR [--case CASE_DIR ...] APK [APK ...]
+Usage: check_apk_cases.py --case CASE_DIR [--case CASE_DIR ...] [--access FILE]
+                          APK [APK ...]
 
 For each case: case.json, the locale files of case.locales and every asset that
 is not planned, each with the bytes of the file in CASE_DIR. Any other asset of a
 case package is refused: another case, an unnamed file, a resolution variant. A
 case package is one named case_* or bundled_cases, or one given here; any
-case.json counts too. The app's and its libraries' own assets are not judged.
+case.json counts too. FILE is the build's access.json, bundled by
+bundled_cases. The app's and its libraries' own assets are not judged.
 
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 """
@@ -64,6 +66,7 @@ def check(files, path):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check the case assets of APKs.")
     parser.add_argument("--case", action="append", required=True, type=pathlib.Path)
+    parser.add_argument("--access", type=pathlib.Path)
     parser.add_argument("apk", nargs="+")
     args = parser.parse_args(argv)
     failed = False
@@ -71,13 +74,17 @@ def main(argv=None):
         files = {}
         for folder in args.case:
             files.update(expected(folder))
+        if args.access:
+            files[f"{PACKAGES}bundled_cases/access.json"] = args.access
         for path in args.apk:
             print(f"case assets: {path}")
             problems = check(files, path)
             for problem in problems:
                 print(f"  FAIL: {problem}")
             if not problems:
-                print(f"  exactly the {len(files)} files of {len(args.case)} case(s)")
+                extra = " and access.json" if args.access else ""
+                print(f"  exactly the {len(files) - bool(args.access)} files of "
+                      f"{len(args.case)} case(s){extra}")
             failed = failed or bool(problems)
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
         print(f"error: {error}", file=sys.stderr)

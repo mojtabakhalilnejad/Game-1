@@ -13,6 +13,7 @@
 ///                  save.tmp           a write in progress; never read
 ///                  save.kept-N.json   refused or replaced by starting over
 /// <root>/profile.json, results.json   the local profile, written the same way
+/// <root>/unlocks.json                 opened cases, written the same way
 /// ```
 ///
 /// Data is flushed to disk before it is renamed into place. Dart cannot flush a
@@ -25,9 +26,11 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'detective_engine.dart';
+import 'src/loader.dart' show idPattern;
 import 'src/save.dart' show readSigned, signJson;
 
 part 'src/profile_files.dart';
+part 'src/unlock_files.dart';
 
 /// The file operations the store uses, so that tests can interrupt them.
 /// Failures are [FileSystemException]s.
@@ -280,6 +283,18 @@ class SaveFiles {
     }
   });
 
+  /// Whether the case has a save: the newest, the backup or one set aside,
+  /// usable or not. Null if that cannot be told.
+  Future<bool?> hasSave(String caseId) => _inTurn(() async {
+    final name = RegExp(r'[/\\]save(\.backup|\.kept-[0-9]+)?\.json$');
+    try {
+      final paths = _Paths(root, caseId);
+      return (await files.list(paths.directory)).any(name.hasMatch);
+    } on FileSystemException {
+      return null;
+    }
+  });
+
   /// The run ids of every save file of every case, kept ones included. Null if
   /// something could not be read.
   Future<Set<String>?> runIds() => _inTurn(() async {
@@ -400,7 +415,7 @@ class _Paths {
     : directory = '$root/$caseId',
       name = 'save' {
     // The loader's id format; keeps the id from leaving the root.
-    if (!RegExp(r'^[a-z][a-z0-9_]{1,63}$').hasMatch(caseId)) {
+    if (!idPattern.hasMatch(caseId)) {
       throw ArgumentError.value(caseId, 'caseId', 'not a case id');
     }
   }

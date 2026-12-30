@@ -1,10 +1,10 @@
 name: android
 on:
   pull_request:
-    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
   # By hand (Actions > android > Run workflow): a second signed build of main
   # without a code change (docs/mock-signing.md).
   workflow_dispatch:
@@ -142,6 +142,8 @@ jobs:
           grep -E 'compileSdk|targetSdk|minSdk|buildToolsVersion|ndkVersion' app/android/app/build.gradle.kts
           echo "Android SDK: $ANDROID_HOME"
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+      # A store flavor may not lock a case without a real ad provider (ADR 0004).
+      - run: python3 tool/check_access.py "${{ matrix.flavor }}"
       - run: flutter pub get --enforce-lockfile
         working-directory: app
       - name: Build APKs
@@ -189,7 +191,11 @@ jobs:
           # The flavor's launcher label and the adaptive icon.
           python3 tool/check_apk_launcher.py "$FLAVOR" "${apks[@]}"
           # The public build holds case 1 and no other case or unnamed file.
-          python3 tool/check_apk_cases.py --case scenarios/nilan-folio "${apks[@]}"
+          python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
+            --access packages/bundled_cases/access.json "${apks[@]}"
+          # The stand-in ad screen is in the mock APKs (the positive control)
+          # and in no store APK.
+          python3 tool/check_apk_stand_in.py "$FLAVOR" "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"

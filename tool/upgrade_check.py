@@ -663,14 +663,17 @@ def show_nickname_field(player, texts):
     player.fail("the nickname field cannot be brought wholly into view")
 
 
-def wait_focus(player):
-    """After one tap on the input. Never taps again."""
+def keyboard_open():
+    return "mInputShown=true" in smoke.shell_read("dumpsys", "input_method")
+
+
+def wait_focus(player, was_open):
+    """After one tap on the input. Never taps again. The keyboard tells of the
+    focus only if it was closed before the tap."""
     end = time.monotonic() + FOCUS_SECONDS
     while True:
         field = player.look(again=True).field()
-        if (field and field.focused) or "mInputShown=true" in smoke.shell_read(
-            "dumpsys", "input_method"
-        ):
+        if (field and field.focused) or (not was_open and keyboard_open()):
             return
         if time.monotonic() > end:
             player.shot("nickname-field-not-focused")
@@ -686,17 +689,18 @@ def set_nickname(player, expect):
     # The field's node also covers its heading; the input is just above the
     # count, so tap one count's height above it.
     top, bottom = count.bounds[1], count.bounds[3]
+    was_open = keyboard_open()
     player.tap(
         dataclasses.replace(
             field, bounds=(field.bounds[0], 2 * top - bottom, field.bounds[2], top)
         )
     )
-    wait_focus(player)
+    wait_focus(player, was_open)
     player.act("input", "text", NICKNAME)
     player.wait(
         "the typed nickname", lambda s: s.field() and s.field().text == NICKNAME
     )
-    if "mInputShown=true" in smoke.shell_read("dumpsys", "input_method"):
+    if keyboard_open():
         player.back()
         time.sleep(1)
     player.press("the button to save the nickname", texts["saveNickname"])
