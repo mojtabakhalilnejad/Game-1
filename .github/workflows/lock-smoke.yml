@@ -1,0 +1,152 @@
+# Throwaway: never merge. The case lock (ADR 0004) on emulators, with case 1 and
+# one invented locked case in a temporary copy of the tree. Mock flavor only.
+name: lock-smoke
+on:
+  pull_request:
+    paths: ['.github/workflows/lock-smoke.yml', 'tool/lock_smoke.py']
+permissions:
+  contents: read
+concurrency:
+  group: lock-smoke
+  cancel-in-progress: true
+env:
+  JAVA_VERSION: '17.0.16+8'
+  FLUTTER_DIR: ${{ github.workspace }}/../flutter-sdk
+  BUILD_SHA: ${{ github.event.pull_request.head.sha }}
+  BUILD_NUMBER: ${{ github.run_number }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          echo "Head commit: $BUILD_SHA"
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-mock-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: apk-
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - name: Copy the tree and add the invented locked case
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r tools/validator/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" tool/lock_smoke.py prepare "$RUNNER_TEMP/copy"
+      - name: Build and check the mock APKs of the copy
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/copy/tree"
+          python3 tool/check_access.py mock
+          # The same tree must be refused for a store flavor.
+          if python3 tool/check_access.py bazaar; then exit 1; fi
+          flutter config --no-analytics
+          (cd app && flutter pub get --enforce-lockfile &&
+            flutter build apk --release --no-pub --flavor mock --split-per-abi \
+              --build-number="$BUILD_NUMBER" \
+              --split-debug-info="$PWD/build/symbols" \
+              --dart-define=GIT_SHA="$BUILD_SHA")
+          mkdir "$RUNNER_TEMP/unsigned"
+          cp app/build/app/outputs/flutter-apk/app-*-mock-release.apk "$RUNNER_TEMP/unsigned/"
+          apks=("$RUNNER_TEMP"/unsigned/*.apk)
+          python3 tool/check_apk_billing.py "${apks[@]}"
+          python3 tool/check_apk_manifest.py mock --commit "$BUILD_SHA" "${apks[@]}"
+          python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
+            --case scenarios/lock-smoke \
+            --access packages/bundled_cases/access.json "${apks[@]}"
+          python3 tool/check_apk_stand_in.py mock "${apks[@]}"
+          python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
+      - name: Sign with a throwaway key
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/rehearsal.XXXXXX")
+          trap 'rm -rf "$work"' EXIT
+          bash tool/make_mock_key.sh "$work/key" >/dev/null
+          password=$(cat "$work/key/keystore.password")
+          encoded=$(cat "$work/key/keystore.base64")
+          echo "::add-mask::$password"
+          echo "::add-mask::$encoded"
+          MOCK_CERT_SHA256=$(cat "$work/key/certificate.sha256")
+          export MOCK_CERT_SHA256
+          MOCK_KEYSTORE_BASE64=$encoded MOCK_KEYSTORE_PASSWORD=$password \
+            python3 tool/sign_mock.py sign --rehearsal \
+            --in "$RUNNER_TEMP/unsigned" --out "$RUNNER_TEMP/signed" \
+            --work "$work"
+          python3 tool/sign_mock.py verify --rehearsal \
+            --in "$RUNNER_TEMP/unsigned" --out "$RUNNER_TEMP/signed"
+          chmod -R a+rX "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: throwaway-lock-apk
+          path: ${{ runner.temp }}/signed/app-x86_64-mock-release.apk
+          if-no-files-found: error
+          retention-days: 1
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 27]
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+          persist-credentials: false
+      - run: |
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          echo "Head commit: $BUILD_SHA"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: throwaway-lock-apk
+          path: ${{ runner.temp }}/apk
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the emulator
+        timeout-minutes: 20
+        env:
+          API: ${{ matrix.api }}
+        run: tool/start_emulator.sh "$API" emulator-out/emulator.log
+      - name: Check the case lock
+        timeout-minutes: 20
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/lock_smoke.py run \
+            --apk "$RUNNER_TEMP/apk/app-x86_64-mock-release.apk" --out lock-out
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: lock-smoke-api${{ matrix.api }}
+          path: |
+            lock-out/
+            emulator-out/
+            !**/*.apk
+          if-no-files-found: warn
+          retention-days: 14
