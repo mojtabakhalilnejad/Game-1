@@ -936,6 +936,22 @@ class NicknameFieldTest(screens.PlayerCase):
         self.assertEqual([c for c in app.commands if c[:2] == ("input", "text")], [])
         self.assertIn("nickname-field-not-focused", app.shots[-1])
 
+    def test_a_keyboard_that_was_open_before_the_tap_is_no_focus(self):
+        app = ScrolledRecordApp(offset=298, deaf=True)
+        with (
+            mock.patch.object(upgrade, "keyboard_open", lambda: True),
+            self.assertRaisesRegex(smoke.SmokeFailure, "did not give it focus"),
+        ):
+            self.store(app)
+        self.assertEqual([c for c in app.commands if c[:2] == ("input", "text")], [])
+
+    def test_a_keyboard_that_the_tap_opened_tells_of_the_focus(self):
+        player = mock.Mock()
+        player.look.return_value.field.return_value = None
+        with mock.patch.object(upgrade, "keyboard_open", lambda: True):
+            upgrade.wait_focus(player, was_open=False)
+        player.fail.assert_not_called()
+
 
 class RecordTest(screens.PlayerCase):
     """check_record() with the real player, on the fake app."""
