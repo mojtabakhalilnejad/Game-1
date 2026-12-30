@@ -36,6 +36,11 @@ IDS = {
     "testOnly": TEST_ONLY,
     "protectionLevel": PROTECTION,
 }
+
+
+def android(name):
+    """The key of an android: attribute. No name aapt2 prints can contain '='."""
+    return f"={name}"
 NAMESPACE = re.compile(r" *N: \S+=\S+( \(line=\d+\))?")
 ELEMENT = re.compile(r"( *)E: ([\w.-]+) \(line=\d+\)")
 ATTRIBUTE = re.compile(r" *A: ([^=(]*)(?:\((0x[0-9a-f]{8})\))?=(.*)")
@@ -43,8 +48,10 @@ STRING = re.compile(r'"(.*)" \(Raw: ".*"\)')
 
 
 def parse(text):
-    """The elements of `aapt2 dump xmltree`, as (name, attributes). Raises
-    ValueError on any line that is not understood."""
+    """The elements of `aapt2 dump xmltree`, as (name, attributes). The
+    attributes of IDS are under android(name), every other one under the name
+    as printed. Raises ValueError on a line that is not understood, or on an
+    attribute that would replace another."""
     elements = []
     for line in text.splitlines():
         if element := ELEMENT.fullmatch(line):
@@ -55,11 +62,15 @@ def parse(text):
             if not elements:
                 raise ValueError(f"an attribute outside an element: {line!r}")
             name, number, value = attribute.groups()
-            name = name.removeprefix(ANDROID)
-            if number:
-                name = next(
-                    (k for k, v in IDS.items() if v == int(number, 16)), name
-                )
+            known = next(
+                (k for k, v in IDS.items() if number and v == int(number, 16)), None
+            )
+            if known:
+                name = android(known)
+            elif name.startswith(ANDROID) and name.removeprefix(ANDROID) in IDS:
+                raise ValueError(f"not the resource id of its name: {line!r}")
+            if name in elements[-1][1]:
+                raise ValueError(f"the same attribute twice: {line!r}")
             string = STRING.fullmatch(value)
             elements[-1][1][name] = string[1] if string else value
         elif not NAMESPACE.fullmatch(line):
@@ -84,19 +95,19 @@ def problems_in(flavor, text):
         problems.append(f"package {found}, not {package}")
     for element, attributes in elements:
         for flag in ("debuggable", "testOnly"):
-            if attributes.get(flag, "false") != "false":
+            if attributes.get(android(flag), "false") != "false":
                 problems.append(f"<{element}> sets {flag}")
         # Also uses-permission-sdk-23 and any later kind of request.
         if element.startswith("uses-permission"):
-            if attributes.get("name") != allowed:
-                problems.append(f"requests permission {attributes.get('name')}")
+            name = attributes.get(android("name"))
+            if name != allowed:
+                problems.append(f"requests permission {name}")
         if element.startswith("permission"):
             # 0x2 is signature.
-            level = attributes.get("protectionLevel", "")
-            if attributes.get("name") != allowed or level not in ("2", "0x00000002"):
-                problems.append(
-                    f"declares permission {attributes.get('name')}, level {level}"
-                )
+            name = attributes.get(android("name"))
+            level = attributes.get(android("protectionLevel"), "")
+            if name != allowed or level not in ("2", "0x00000002"):
+                problems.append(f"declares permission {name}, level {level}")
         for value in attributes.values():
             if any(store in value.lower() for store in STORES):
                 problems.append(f"<{element}> names a store or billing: {value}")

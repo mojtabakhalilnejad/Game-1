@@ -140,6 +140,51 @@ class CheckApkManifestTest(unittest.TestCase):
                 checker.problems_in("bazaar", RECORDED.replace(APP, APP + line)), []
             )
 
+    def test_an_attribute_that_would_replace_another_fails(self):
+        internet = "android.permission.INTERNET"
+        request = permission_request(internet)
+        own = f"{checker.ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        for second in (
+            f'{URI}name(0x01010003)="{own}" (Raw: "{own}")',
+            f'{URI}other(0x01010003)="{own}" (Raw: "{own}")',
+            f'name(0x01010003)="{own}" (Raw: "{own}")',
+        ):
+            text = with_lines(f"{request}        A: {second}\n")
+            self.assert_fails(text, "cannot read")
+        package = '    A: package="ir.gameone.game_app" (Raw: "ir.gameone.game_app")\n'
+        self.assert_fails(RECORDED.replace(package, package * 2), "cannot read")
+
+    def test_an_android_name_without_its_resource_id_fails(self):
+        for attribute in (f"{URI}debuggable=false", f"{URI}name(0x01010099)=1"):
+            text = RECORDED.replace(APP, f"{APP}        A: {attribute}\n")
+            self.assert_fails(text, "cannot read")
+
+    def test_an_attribute_that_is_not_androids_is_not_taken_as_it(self):
+        own = f"{checker.ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        for space in ("", "http://example.invalid/x:", "android:"):
+            plain = f'        A: {space}name="{own}" (Raw: "{own}")\n'
+            # It cannot hide the android one ...
+            request = permission_request("android.permission.INTERNET")
+            for text in (request + plain, request.replace("\n", f"\n{plain}", 1)):
+                self.assert_fails(
+                    with_lines(text),
+                    "requests permission android.permission.INTERNET",
+                )
+            # ... nor stand in for it.
+            self.assert_fails(
+                with_lines(f"      E: uses-permission (line=30)\n{plain}"),
+                "requests permission None",
+            )
+            # Android does not read it as the flag, beside the real one or alone.
+            line = f"        A: {space}debuggable=false\n"
+            real = f"        A: {URI}debuggable(0x0101000f)=true\n"
+            for lines in (real + line, line + real):
+                self.assert_fails(
+                    RECORDED.replace(APP, APP + lines), "sets debuggable"
+                )
+            text = RECORDED.replace(APP, f"{APP}        A: {space}debuggable=true\n")
+            self.assertEqual(checker.problems_in("bazaar", text), [])
+
     def test_a_store_package_in_queries_fails(self):
         for name in ("com.farsitel.bazaar", "ir.mservices.market"):
             query = permission_request(name, "package")
