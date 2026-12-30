@@ -215,14 +215,6 @@ def install(apk, *options):
         raise Failed(f"install failed: {said.decode(errors='replace')}")
 
 
-def become_root():
-    smoke.adb("root")
-    time.sleep(5)  # adbd restarts; do not talk to the one that is leaving.
-    smoke.adb("wait-for-device", timeout=60)
-    if smoke.shell("id", "-u") != "0":
-        raise Failed("no root shell, the saves cannot be compared")
-
-
 # ---------------------------------------------------------------------- playing
 
 
@@ -430,7 +422,7 @@ def run(args):
 
     phone = smoke.Phone(args.out)
     phone.wait_for_boot()
-    become_root()
+    smoke.become_root()  # The saves can only be compared as root.
     for name in ("window_animation", "transition_animation", "animator_duration"):
         smoke.shell("settings", "put", "global", f"{name}_scale", "0")
     smoke.shell("svc", "power", "stayon", "true")

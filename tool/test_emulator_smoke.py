@@ -219,5 +219,86 @@ class UiTest(unittest.TestCase):
         self.assertIn(f"'{smoke.PREFIX.strip()}'", report_dart)
 
 
+class RootTest(unittest.TestCase):
+    """become_root() against scripted answers and a clock that only sleep() and
+    a hanging command move."""
+
+    OK = (0, b"restarting adbd as root\n")
+    CLOSED = (1, b"adb: unable to connect for root: closed\n")
+    GONE = (1, b"adb: device 'emulator-5554' not found\n")
+    ROOT, SHELL, HANG = (0, b"0\n"), (0, b"2000\n"), None
+
+    def setUp(self):
+        self.now, self.calls, self.answers = 0.0, [], {}
+        for patch in (
+            mock.patch.object(smoke, "_serial", "emulator-5554"),
+            mock.patch.object(smoke.time, "monotonic", lambda: self.now),
+            mock.patch.object(smoke.time, "sleep", self.sleep),
+            mock.patch.object(smoke.subprocess, "run", self.run_adb),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def run_adb(self, line, timeout, **_):
+        self.assertEqual(line[:3], ["adb", "-s", "emulator-5554"])
+        name = line[3]
+        self.calls.append(name)
+        answers = self.answers[name]
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if answer is self.HANG:
+            self.now += timeout
+            raise smoke.subprocess.TimeoutExpired(line, timeout)
+        return smoke.subprocess.CompletedProcess(line, answer[0], answer[1], b"")
+
+    def become_root(self, root, shell, wait=((0, b""),)):
+        self.answers = {
+            "root": list(root), "shell": list(shell), "wait-for-device": list(wait)
+        }  # fmt: skip
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            said = smoke.become_root()
+        return said, out.getvalue().splitlines()
+
+    def test_works_the_first_time_and_says_nothing(self):
+        said, lines = self.become_root([self.OK], [self.ROOT])
+        self.assertEqual((said, lines), ("restarting adbd as root", []))
+        self.assertEqual(self.calls, ["root", "wait-for-device", "shell"])
+
+    def test_closed_at_first(self):
+        _, lines = self.become_root([self.CLOSED, self.OK], [self.GONE, self.ROOT])
+        self.assertEqual(self.calls.count("root"), 2)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("after 2 tries", lines[0])
+        self.assertIn("unable to connect for root: closed", lines[0])
+
+    def test_still_the_shell_user_at_first(self):
+        _, lines = self.become_root([self.OK], [self.SHELL, self.ROOT])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("id -u answered '2000'", lines[0])
+
+    def test_never_works(self):
+        for root, shell, wait, reason in (
+            (self.CLOSED, self.SHELL, (0, b""), "root: closed"),
+            (self.OK, self.SHELL, (0, b""), "id -u answered '2000'"),
+            (self.GONE, self.GONE, self.GONE, "not found"),
+            (self.HANG, self.HANG, self.HANG, "no answer in"),
+            (self.OK, self.HANG, (0, b""), "no answer in"),
+        ):
+            with self.subTest(reason=reason, root=root, shell=shell):
+                self.now = 0.0
+                with self.assertRaisesRegex(smoke.SmokeFailure, reason):
+                    self.become_root([root], [shell], [wait])
+                self.assertEqual(self.now, smoke.ROOT_SECONDS)
+
+    def test_nothing_is_run_without_a_verified_emulator(self):
+        with mock.patch.object(smoke, "_serial", None):
+            with self.assertRaises(smoke.NotVerified):
+                self.become_root([self.OK], [self.ROOT])
+        self.assertEqual(self.calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()

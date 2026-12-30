@@ -73,7 +73,8 @@ probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is aske
 again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
 the same serial once more. If that fails, nothing more is sent to the device and
 the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
-them. Commands that change the device are never repeated.
+them. Commands that change the device are never repeated, except `adb root`
+before anything is installed (smoke.become_root(), which prints ROOT-RETRY).
 The results are printed at the end and written to DIR/results.json.
 """
 
@@ -984,10 +985,7 @@ def prepare(problems):
     """Root shell, API level and the device of /data. Each may fail alone."""
 
     def root():
-        print(smoke.adb("root").decode(errors="replace").strip(), flush=True)
-        time.sleep(5)  # adbd restarts; do not talk to the one that is leaving.
-        smoke.adb("wait-for-device", timeout=60)
-        ask_read(lambda output: True if output.strip() == "0" else None, "id", "-u")
+        print(smoke.become_root(), flush=True)
 
     def api_level(output):
         return output.strip() if output.strip().isdecimal() else None

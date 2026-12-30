@@ -129,6 +129,10 @@ VERIFY_PAUSE = 5
 # this shorter bound through GITHUB_ENV.
 LATER_BOUND = 30
 BOUND_VARIABLE = "EMULATOR_VERIFY_SECONDS"
+# become_root() gives up after ROOT_SECONDS. ROOT_PAUSE is the pause after each
+# `adb root`: adbd restarts, and the one that is leaving must not be asked.
+ROOT_SECONDS = 90
+ROOT_PAUSE = 5
 # A real emulator says "1" in at least one of these. ro.kernel.qemu is the old
 # name, ro.boot.qemu the new one; the one an image does not know is empty.
 QEMU_PROPERTIES = ("ro.kernel.qemu", "ro.boot.qemu")
@@ -397,6 +401,61 @@ def adb(*args, timeout=60, check=True):
 
 def shell(*args, **kwargs):
     return adb("shell", *args, **kwargs).decode(errors="replace").strip()
+
+
+def _adb_until(deadline, limit, *args):
+    """(True, stdout) of one adb command, or (False, what went wrong). It gets
+    limit seconds at most, none past the deadline. (None, why) if not run."""
+    line = command(*args)
+    name = f"adb {' '.join(args)}"
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None, f"{name}: not run, no time left"
+    try:
+        done = subprocess.run(line, capture_output=True, timeout=min(limit, left))
+    except subprocess.TimeoutExpired as expired:
+        return False, f"{name}: no answer in {expired.timeout:.0f} s"
+    except OSError as error:
+        return False, f"{name}: {error}"
+    if done.returncode != 0:
+        output = (done.stdout + done.stderr).decode(errors="replace").strip()
+        return False, f"{name} failed, exit {done.returncode}: {output[:300]}"
+    return True, done.stdout.decode(errors="replace").strip()
+
+
+def become_root():
+    """Asks for root until `id -u` answers 0, for ROOT_SECONDS at most; being
+    root already is fine, so asking again is safe. Returns what the last
+    `adb root` said, "" if it failed. Prints one line if one try was not enough.
+    """
+    deadline = time.monotonic() + ROOT_SECONDS
+    tries, failures = 0, []
+    while time.monotonic() < deadline:
+        tries += 1
+        asked, said = _adb_until(deadline, 20, "root")
+        time.sleep(max(0, min(ROOT_PAUSE, deadline - time.monotonic())))
+        waited, waiting = _adb_until(deadline, 30, "wait-for-device")
+        answered, uid = _adb_until(deadline, 10, "shell", "id", "-u")
+        if answered and uid == "0":
+            if tries > 1:
+                print(
+                    f"ROOT-RETRY root shell after {tries} tries, before: "
+                    f"{' '.join('; '.join(failures).split())}",
+                    flush=True,
+                )
+            return said if asked else ""
+        # A try that the deadline cut off does not hide the last real answer.
+        if answered is None and failures:
+            continue
+        # adb can exit 0 and still refuse, as on a production build.
+        failures = [said] if said else []
+        if not waited:
+            failures.append(waiting)
+        failures.append(f"id -u answered {uid!r}" if answered else uid)
+    raise SmokeFailure(
+        f"no root shell after {tries} tries in {ROOT_SECONDS} s: "
+        f"{'; '.join(failures)}"
+    )
 
 
 @dataclasses.dataclass
