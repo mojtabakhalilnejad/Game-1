@@ -103,6 +103,11 @@ abstract final class Strings {
   static String showHint(int number, int total) =>
       toPersianDigits('دیدن راهنمایی $number از $total');
   static const allHintsShown = 'همهٔ راهنمایی‌ها را دیدید';
+  static String nextHintCosts(int points) =>
+      toPersianDigits('راهنمایی بعدی $points نمره کم می‌کند.');
+  static const nextHintFree =
+      'سقف کسر راهنمایی پر شده؛ راهنمایی بعدی از نمره کم نمی‌کند.';
+  static const rereadFree = 'دوباره خواندن راهنمایی‌ها از نمره کم نمی‌کند.';
 
   // Notices.
   static const historyFullTitle = 'این دور به پایان طول مجاز رسید';
@@ -181,6 +186,12 @@ abstract final class Strings {
   static const criterionMet = 'انجام شد';
   static const criterionMissed = 'انجام نشد';
   static const reviewCase = 'بازبینی پرونده';
+  static String hintsTaken(int count) =>
+      toPersianDigits('راهنمایی‌های گرفته‌شده: $count');
+  static String hintDeduction(int points) =>
+      points == 0 ? 'چیزی کم نشد' : toPersianDigits('$points نمره کم شد');
+  static String recordedHintDeduction(int points) =>
+      toPersianDigits('کسر برای راهنمایی: $points نمره');
 
   // Personal record.
   static const profileTitle = 'کارنامهٔ شخصی';
@@ -254,12 +265,17 @@ abstract final class Strings {
   static const introFirstTitle = 'شما کارآگاه این پرونده‌اید';
   static const introFirstText =
       'با آدم‌ها حرف بزنید، مدرک جمع کنید و معماها را حل کنید. در پایان، گزارش نهایی را خودتان می‌نویسید.';
-  static const introSecondTitle = 'لحن شما مهم است';
-  static const introTone = 'آدم‌ها به کسی که محترمانه می‌پرسد بیشتر می‌گویند.';
+  static const introSecondTitle = 'تحقیق به شیوهٔ شما';
+  static const introTone =
+      'خودتان انتخاب می‌کنید چه بگویید و چه بپرسید؛ هر انتخاب پیامدی دارد.';
   static const introTools = 'مدرک‌ها و دفترچه همیشه در دسترس‌اند.';
   static const introHints = 'اگر گیر کردید، راهنمایی بگیرید.';
   static const introHintsFree =
       'اگر گیر کردید، راهنمایی بگیرید؛ از نمره کم نمی‌کند.';
+  static String introHintsCost(int points, int max) => toPersianDigits(
+    'اگر گیر کردید، راهنمایی بگیرید؛ هر راهنمایی تازه $points نمره کم می‌کند، '
+    'در مجموع حداکثر $max نمره.',
+  );
   static const introWrongAnswers =
       'در هر معما، اولین جواب اشتباه هزینه‌ای ندارد؛ اشتباه‌های بعدی کمی از نمره کم می‌کنند.';
   static const introScoring = 'در پایان از ۱۰۰ نمره می‌گیرید:';

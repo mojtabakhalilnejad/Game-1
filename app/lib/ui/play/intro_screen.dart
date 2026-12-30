@@ -69,9 +69,12 @@ class _IntroScreenState extends State<IntroScreen> {
           const Text(Strings.introTools),
           if (scoring == null)
             const Text(Strings.introHints)
-          else ...const [
-            Text(Strings.introHintsFree),
-            Text(Strings.introWrongAnswers),
+          else ...[
+            Text(switch (scoring.hintCost) {
+              null => Strings.introHintsFree,
+              final cost => Strings.introHintsCost(cost.points, cost.max),
+            }),
+            const Text(Strings.introWrongAnswers),
           ],
         ],
       ),

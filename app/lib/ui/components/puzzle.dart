@@ -202,7 +202,15 @@ class HintPanel extends StatelessWidget {
     required this.revealed,
     required this.onRequest,
     this.total = 3,
+    this.costNote,
+    this.rereadNote,
   });
+
+  /// What the next hint takes, said before it is asked for.
+  final String? costNote;
+
+  /// Said under the shown hints.
+  final String? rereadNote;
 
   /// Texts of the hints shown so far, in order.
   final List<String> revealed;
@@ -244,6 +252,9 @@ class HintPanel extends StatelessWidget {
               ),
             ),
           ),
+        if (rereadNote != null && revealed.isNotEmpty)
+          _note(rereadNote!, AppColors.textMuted),
+        if (costNote != null && !done) _note(costNote!, AppColors.amber),
         OutlinedButton.icon(
           onPressed: done ? null : onRequest,
           icon: const Icon(Icons.lightbulb_outline),
@@ -257,4 +268,9 @@ class HintPanel extends StatelessWidget {
       ],
     );
   }
+
+  Widget _note(String text, Color color) => Padding(
+    padding: const EdgeInsets.only(bottom: Spacing.sm),
+    child: Text(text, style: TextStyles.small.copyWith(color: color)),
+  );
 }
