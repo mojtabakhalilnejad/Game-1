@@ -24,3 +24,21 @@ Text uses the app's bundled Lalezar and Vazirmatn, under the SIL Open Font Licen
 From the repository root, with Playwright and its Chromium installed:
 
     node docs/store/art/render.js
+
+## Screenshots (previews)
+
+**These are previews, not the final store screenshots.** The final ones must be taken on a phone from the final store build. These are rendered by the app's own widgets in a test, at 360 x 640 dp and pixel ratio 3, with case 1 at the stopping points in [listing.fa.md](../listing.fa.md). There is no status or navigation bar, and fonts and shadows may differ slightly from a phone.
+
+| Files in `screens/` | What they are |
+|---|---|
+| `plain-1` to `plain-5` | The screen alone, 1080 x 1920 |
+| `store-1` to `store-5` | The table's caption above the framed screen, 1080 x 1920 |
+
+All are reduced to 256 colours to stay under 500 KB. The order is the table's order. The size the store accepts is still to be read from its panel.
+
+Make them again, from the repository root:
+
+    cd app && flutter test --update-goldens test/store_screens.dart && cd ..
+    node docs/store/art/compose_screens.js
+
+The second step also needs Python with Pillow. The generator has no `_test` suffix, so `flutter test` alone does not run it.
