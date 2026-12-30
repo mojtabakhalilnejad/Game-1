@@ -29,6 +29,25 @@ class FrameSample {
   int get workUs => buildUs > rasterUs ? buildUs : rasterUs;
 }
 
+/// What happened between the tap on Start and the measured window. It is
+/// reported so that no work is hidden, and it enters no figure or verdict.
+class Preparation {
+  const Preparation({
+    required this.tapToWindowUs,
+    required this.rebuiltList,
+    this.rebuild,
+  });
+
+  /// From the tap on Start to the first tick of the window, or null.
+  final int? tapToWindowUs;
+
+  /// Whether a new list was built, because the chat had been scrolled.
+  final bool rebuiltList;
+
+  /// The timing of the frame that built it, or null if none was reported.
+  final FrameSample? rebuild;
+}
+
 /// What one automatic scroll recorded.
 class BenchmarkRun {
   const BenchmarkRun({

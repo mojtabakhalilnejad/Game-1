@@ -1,8 +1,11 @@
+import 'dart:ui';
+
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/main.dart';
 import 'package:game_app/proof/sample_bubble.dart';
 import 'package:game_app/ui/strings.dart';
+import 'package:material_ui/material_ui.dart' show SelectableText;
 
 import 'support.dart';
 
@@ -65,7 +68,70 @@ Future<void> expectScrolling(WidgetTester tester) async {
   expect(tester.takeException(), isNull);
 }
 
+/// Lets the run finish and returns the report's line about what came before.
+Future<String> preparationLine(WidgetTester tester) async {
+  // The window's first tick, past its 30 s, then the delay for late timings.
+  await tester.pump(const Duration(milliseconds: 16));
+  await tester.pump(const Duration(seconds: 31));
+  await tester.pump(const Duration(seconds: 2));
+  await tester.pumpAndSettle();
+  final report = tester
+      .widgetList<SelectableText>(find.byType(SelectableText))
+      .map((t) => t.data!)
+      .single;
+  return report
+      .split('\n')
+      .singleWhere((line) => line.startsWith('Before the window'));
+}
+
+/// As the engine would report the frame it is now on.
+void reportTiming({required int buildUs, required int rasterUs}) {
+  final dispatcher = PlatformDispatcher.instance;
+  dispatcher.onReportTimings!([
+    FrameTiming(
+      vsyncStart: 0,
+      buildStart: 0,
+      buildFinish: buildUs,
+      rasterStart: buildUs,
+      rasterFinish: buildUs + rasterUs,
+      rasterFinishWallTime: buildUs + rasterUs,
+      frameNumber: dispatcher.frameData.frameNumber,
+    ),
+  ]);
+}
+
 void main() {
+  testWidgets('the report times the rebuild of a scrolled list', (
+    tester,
+  ) async {
+    await openChat(tester);
+    await readBack(tester);
+    await tester.tap(button);
+    await tester.pump();
+    reportTiming(buildUs: 41000, rasterUs: 12000);
+    expect(
+      await preparationLine(tester),
+      matches(
+        r'^Before the window \(outside it and every verdict\): \d+\.\d ms '
+        r'from the tap on Start; list rebuilt, that frame: '
+        r'build 41\.0 ms, raster 12\.0 ms$',
+      ),
+    );
+  });
+
+  testWidgets('the report says no list was rebuilt on a fresh screen', (
+    tester,
+  ) async {
+    await openChat(tester);
+    await tester.tap(button);
+    await tester.pump();
+    reportTiming(buildUs: 41000, rasterUs: 12000);
+    expect(
+      await preparationLine(tester),
+      matches(r'ms from the tap on Start; no list was rebuilt$'),
+    );
+  });
+
   testWidgets('start after reading lays out one screen, before the run', (
     tester,
   ) async {

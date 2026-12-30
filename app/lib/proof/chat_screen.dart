@@ -55,6 +55,13 @@ class _ChatScreenState extends State<ChatScreen>
   /// Changes when a run is abandoned, so its pending steps stop.
   int _run = 0;
 
+  // Before the window, for the report only.
+  final _sinceTap = Stopwatch();
+  bool _rebuiltList = false;
+  int? _rebuildNumber;
+  FrameTiming? _rebuildTiming;
+  bool _awaitingRebuild = false;
+
   @override
   void initState() {
     super.initState();
@@ -66,6 +73,7 @@ class _ChatScreenState extends State<ChatScreen>
     if (!_running || state == AppLifecycleState.resumed) return;
     _run++;
     _ticker.stop();
+    _stopAwaitingRebuild();
     _stopCollecting();
     unawaited(widget.platform.stopRefreshRateWatch());
     setState(() {
@@ -80,6 +88,12 @@ class _ChatScreenState extends State<ChatScreen>
     // Jumping back to the newest message would lay out everything in between,
     // inside the measured window. A reader who scrolled gets a new list.
     final scrolled = _scroll.offset != 0;
+    _sinceTap
+      ..reset()
+      ..start();
+    _rebuiltList = scrolled;
+    _rebuildNumber = null;
+    _rebuildTiming = null;
     setState(() {
       _running = true;
       _interrupted = false;
@@ -88,9 +102,12 @@ class _ChatScreenState extends State<ChatScreen>
     if (!scrolled) return _measure();
     // The new list is built in a frame of its own, before the window, so that
     // the run then starts as it does on a fresh screen.
+    _awaitingRebuild = true;
+    SchedulerBinding.instance.addTimingsCallback(_onRebuildTimings);
     final run = _run;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || run != _run) return;
+      _rebuildNumber = PlatformDispatcher.instance.frameData.frameNumber;
       // Like the tap on a fresh screen, rebuild in the first measured frame.
       setState(() {});
       _measure();
@@ -112,6 +129,26 @@ class _ChatScreenState extends State<ChatScreen>
 
   void _onTimings(List<FrameTiming> timings) => _timings.addAll(timings);
 
+  /// Waits for the timing of the frame that built the new list. Separate from
+  /// [_onTimings], so that the window collects exactly as without it.
+  void _onRebuildTimings(List<FrameTiming> timings) {
+    final number = _rebuildNumber;
+    // An unknown number would match any other unknown frame.
+    if (number == null || number < 0) return;
+    for (final t in timings) {
+      if (t.frameNumber != number) continue;
+      _rebuildTiming = t;
+      _stopAwaitingRebuild();
+      return;
+    }
+  }
+
+  void _stopAwaitingRebuild() {
+    if (!_awaitingRebuild) return;
+    _awaitingRebuild = false;
+    SchedulerBinding.instance.removeTimingsCallback(_onRebuildTimings);
+  }
+
   void _onTick(Duration elapsed) {
     final now =
         SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
@@ -121,6 +158,7 @@ class _ChatScreenState extends State<ChatScreen>
       return;
     }
     _windowStartUs ??= now;
+    _sinceTap.stop();
     // Read after the frame: during the tick the engine still reports the
     // previous frame's number (dart:ui updates it after onBeginFrame).
     SchedulerBinding.instance.addPostFrameCallback(
@@ -149,6 +187,7 @@ class _ChatScreenState extends State<ChatScreen>
     final pssKb = await platform.totalPssKb();
     await Future<void>.delayed(timingsFlushDelay);
     if (!mounted || run != _run) return;
+    _stopAwaitingRebuild();
     _stopCollecting();
     final device = await platform.deviceInfo();
     final store = await platform.storeName();
@@ -157,20 +196,16 @@ class _ChatScreenState extends State<ChatScreen>
 
     final report = buildReport(
       run: BenchmarkRun(
-        delivered: [
-          for (final t in _timings)
-            FrameSample(
-              frameNumber: t.frameNumber,
-              vsyncStartUs: t.timestampInMicroseconds(FramePhase.vsyncStart),
-              buildUs: t.buildDuration.inMicroseconds,
-              rasterUs: t.rasterDuration.inMicroseconds,
-              totalUs: t.totalSpan.inMicroseconds,
-            ),
-        ],
+        delivered: [for (final t in _timings) _sample(t)],
         begun: {..._begun},
         windowStartUs: _windowStartUs,
         windowEndUs: _windowEndUs,
         refreshRates: refreshRates,
+      ),
+      preparation: Preparation(
+        tapToWindowUs: _sinceTap.elapsedMicroseconds,
+        rebuiltList: _rebuiltList,
+        rebuild: _rebuildTiming == null ? null : _sample(_rebuildTiming!),
       ),
       device: device,
       store: store,
@@ -186,6 +221,14 @@ class _ChatScreenState extends State<ChatScreen>
     );
   }
 
+  static FrameSample _sample(FrameTiming t) => FrameSample(
+    frameNumber: t.frameNumber,
+    vsyncStartUs: t.timestampInMicroseconds(FramePhase.vsyncStart),
+    buildUs: t.buildDuration.inMicroseconds,
+    rasterUs: t.rasterDuration.inMicroseconds,
+    totalUs: t.totalSpan.inMicroseconds,
+  );
+
   void _stopCollecting() {
     if (!_collecting) return;
     _collecting = false;
@@ -196,6 +239,7 @@ class _ChatScreenState extends State<ChatScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     if (_running) unawaited(widget.platform.stopRefreshRateWatch());
+    _stopAwaitingRebuild();
     _stopCollecting();
     _ticker.dispose();
     _scroll.dispose();

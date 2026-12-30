@@ -19,6 +19,7 @@ void logReport(String report) {
 /// pasted into an issue or a review unchanged.
 String buildReport({
   required BenchmarkRun run,
+  required Preparation preparation,
   required DeviceInfo device,
   required String? store,
   required String buildMode,
@@ -60,19 +61,27 @@ String buildReport({
 
   // Positions count frames from 1 and time from the window start, which is one
   // refresh before the first frame timestamp, as in CadenceStats.
-  var worstFrameAt = na;
-  if (hasFrames) {
-    final i = frames.indexWhere((f) => f.workUs == work.worstUs);
+  String frameAt(int Function(FrameSample) duration, int worstUs) {
+    if (!hasFrames) return na;
+    final i = frames.indexWhere((f) => duration(f) == worstUs);
     final worst = frames[i];
     final start = run.windowStartUs;
     final from = rate == null || rate <= 0 || start == null
         ? null
         : worst.vsyncStartUs - (start - (1e6 / rate).round());
-    worstFrameAt =
-        'frame ${i + 1} of ${total.count}, '
+    return 'frame ${i + 1} of ${total.count}, '
         '${from == null ? 'time $na' : '${ms(from)} into the window'}, '
-        'build ${ms(worst.buildUs)}, raster ${ms(worst.rasterUs)}';
+        'build ${ms(worst.buildUs)}, raster ${ms(worst.rasterUs)}, '
+        'total ${ms(worst.totalUs)}';
   }
+
+  final tap = preparation.tapToWindowUs;
+  final rebuild = preparation.rebuild;
+  final rebuilt = !preparation.rebuiltList
+      ? 'no list was rebuilt'
+      : 'list rebuilt, that frame: '
+            '${rebuild == null ? 'times $na' : 'build ${ms(rebuild.buildUs)}, raster ${ms(rebuild.rasterUs)}'}';
+
   var worstGapAt = na;
   if (cadence != null) {
     final at = cadence.worstGapAt;
@@ -121,8 +130,11 @@ String buildReport({
     '  over 33 ms: ${hasFrames ? pct(total.share33) : na}',
     '  worst frame: ${hasFrames ? ms(total.worstUs) : na}',
     'Where the worst was (information only)',
-    '  worst frame at: $worstFrameAt',
+    '  worst frame by build/raster: ${frameAt((f) => f.workUs, work.worstUs)}',
+    '  worst frame by total span: ${frameAt((f) => f.totalUs, total.worstUs)}',
     '  worst gap at: $worstGapAt',
+    'Before the window (outside it and every verdict): '
+        '${tap == null ? 'time $na' : ms(tap)} from the tap on Start; $rebuilt',
     '',
     'Total PSS after scroll: ${mb(pssKb == null ? null : pssKb * 1024)}'
         ' (limit 250 MB) ${verdicts.memory.label}',

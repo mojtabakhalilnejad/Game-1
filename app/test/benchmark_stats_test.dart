@@ -76,8 +76,13 @@ String report(
   String commit = testSha,
   int? pssKb = 1000,
   List<ColdStartAttempt> coldStarts = _goodStarts,
+  Preparation preparation = const Preparation(
+    tapToWindowUs: 4000,
+    rebuiltList: false,
+  ),
 }) => buildReport(
   run: data,
+  preparation: preparation,
   device: device,
   store: 'mock',
   buildMode: buildMode,
@@ -372,18 +377,24 @@ void main() {
     final base = run(
       refreshes: Iterable<int>.generate(1800).where((i) => i < 500 || i > 506),
     );
-    FrameSample slow(FrameSample s, {int? buildUs, int? rasterUs}) =>
-        FrameSample(
-          frameNumber: s.frameNumber,
-          vsyncStartUs: s.vsyncStartUs,
-          buildUs: buildUs ?? s.buildUs,
-          rasterUs: rasterUs ?? s.rasterUs,
-          totalUs: s.totalUs,
-        );
+    FrameSample slow(
+      FrameSample s, {
+      int? buildUs,
+      int? rasterUs,
+      int? totalUs,
+    }) => FrameSample(
+      frameNumber: s.frameNumber,
+      vsyncStartUs: s.vsyncStartUs,
+      buildUs: buildUs ?? s.buildUs,
+      rasterUs: rasterUs ?? s.rasterUs,
+      totalUs: totalUs ?? s.totalUs,
+    );
     final frames = [...base.delivered];
     // The larger of build and raster decides, not their sum.
     frames[10] = slow(frames[10], buildUs: 40000, rasterUs: 39000);
-    frames[60] = slow(frames[60], rasterUs: 50000);
+    frames[60] = slow(frames[60], rasterUs: 50000, totalUs: 61000);
+    // Another frame waited longest between its two threads.
+    frames[700] = slow(frames[700], totalUs: 90000);
     final text = report(
       BenchmarkRun(
         delivered: frames,
@@ -396,8 +407,17 @@ void main() {
     expect(
       text,
       contains(
-        'worst frame at: frame 61 of 1793, 1000.0 ms into the window, '
-        'build 9.0 ms, raster 50.0 ms',
+        'worst frame by build/raster: frame 61 of 1793, '
+        '1000.0 ms into the window, '
+        'build 9.0 ms, raster 50.0 ms, total 61.0 ms\n',
+      ),
+    );
+    expect(
+      text,
+      contains(
+        'worst frame by total span: frame 701 of 1793, '
+        '11783.3 ms into the window, '
+        'build 9.0 ms, raster 9.0 ms, total 90.0 ms\n',
       ),
     );
     expect(
@@ -405,6 +425,52 @@ void main() {
       contains(
         'worst gap at: between frames 500 and 501, '
         'from 8316.7 ms into the window',
+      ),
+    );
+  });
+
+  test('preparation is reported and judged by nothing', () {
+    const slow = Preparation(
+      tapToWindowUs: 450000,
+      rebuiltList: true,
+      rebuild: FrameSample(
+        frameNumber: 1,
+        vsyncStartUs: 0,
+        buildUs: 300000,
+        rasterUs: 120000,
+        totalUs: 430000,
+      ),
+    );
+    const before = 'Before the window (outside it and every verdict): ';
+    final fresh = report(run());
+    final rebuilt = report(run(), preparation: slow);
+    expect(
+      fresh,
+      contains('${before}4.0 ms from the tap on Start; no list was rebuilt\n'),
+    );
+    expect(
+      rebuilt,
+      contains(
+        '${before}450.0 ms from the tap on Start; '
+        'list rebuilt, that frame: build 300.0 ms, raster 120.0 ms\n',
+      ),
+    );
+    expect(rebuilt, hasResult('PASS'));
+    List<String> others(String text) => [
+      for (final line in text.split('\n'))
+        if (!line.startsWith(before)) line,
+    ];
+    expect(others(rebuilt), others(fresh));
+
+    final untimed = report(
+      run(),
+      preparation: const Preparation(tapToWindowUs: null, rebuiltList: true),
+    );
+    expect(
+      untimed,
+      contains(
+        '${before}time unavailable from the tap on Start; '
+        'list rebuilt, that frame: times unavailable\n',
       ),
     );
   });
@@ -430,7 +496,12 @@ void main() {
         refreshRates: const [],
       ),
     );
-    expect(text, contains('worst frame at: frame 1 of 1800, time unavailable'));
+    for (final by in ['build/raster', 'total span']) {
+      expect(
+        text,
+        contains('worst frame by $by: frame 1 of 1800, time unavailable'),
+      );
+    }
     expect(text, contains('worst gap at: unavailable'));
   });
 
