@@ -12,9 +12,12 @@ set -euo pipefail
 
 api=$1
 log=$2
+tag=default
 case $api in
   24) image_revision=8 ;;
   27) image_revision=1 ;;
+  35) image_revision=5; tag=google_apis_ps16k ;;
+  36) image_revision=7; tag=google_apis_ps16k ;;
   *) echo "Unsupported API level: $api" >&2; exit 2 ;;
 esac
 emulator_zip=emulator-linux_x64-16970787.zip # Emulator 37.3.10
@@ -28,11 +31,11 @@ sudo apt-get install -yq --no-install-recommends libpulse0 libnss3 libxkbfile1 \
 
 sdk=${ANDROID_HOME:?}
 tools=$sdk/cmdline-tools/latest/bin
-image="system-images;android-$api;default;x86_64"
+image="system-images;android-$api;$tag;x86_64"
 
 # The licences are already accepted on GitHub's runner; a prompt fails the run.
 timeout 900 "$tools/sdkmanager" --install emulator "$image" </dev/null
-properties=$sdk/system-images/android-$api/default/x86_64/source.properties
+properties=$sdk/system-images/android-$api/$tag/x86_64/source.properties
 if ! grep -Eq "^Pkg\.Revision=$image_revision[[:space:]]*$" "$properties"; then
   echo "Expected revision $image_revision of $image:" >&2
   cat "$properties" >&2
@@ -53,7 +56,7 @@ unzip -q "$RUNNER_TEMP/$emulator_zip" -d "$sdk"
 
 config=$ANDROID_AVD_HOME/smoke.avd/config.ini
 sed -i -E '/^(hw\.ramSize|hw\.lcd\.(width|height|density))[[:space:]]*=/d' "$config"
-printf '%s\n' hw.ramSize=2048 hw.lcd.width=720 hw.lcd.height=1280 \
+printf '%s\n' hw.ramSize=4096 hw.lcd.width=720 hw.lcd.height=1280 \
   hw.lcd.density=320 >>"$config"
 
 # Name every missing system library at once; the emulator stops at the first.
@@ -65,6 +68,6 @@ if [ -n "$missing" ]; then
 fi
 "$sdk/emulator/emulator" -accel-check
 "$sdk/emulator/emulator" -version | head -n 1
-nohup "$sdk/emulator/emulator" -avd smoke -port 5554 -memory 2048 -accel on \
+nohup "$sdk/emulator/emulator" -avd smoke -port 5554 -memory 4096 -accel on \
   -gpu swiftshader_indirect -no-window -no-audio -no-boot-anim -no-snapshot \
   >"$log" 2>&1 &
