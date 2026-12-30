@@ -285,20 +285,62 @@ def same_step(old_route, index, new_route):
     return places[visit]
 
 
-def look_at_state(player, step, when):
-    """At a reply: the chat's messages, the reply on offer and the evidence."""
+def added_items(new_step, kept_step):
+    """(messages, evidence titles) the new case has by this reply and the save
+    must not: they were added before the point it had reached."""
+    return tuple(
+        [item for item in dict.fromkeys(new) if item not in kept]
+        for new, kept in (
+            (new_step.history, kept_step.history),
+            (new_step.collected, kept_step.collected),
+        )
+    )
+
+
+def shows(text, message, kept):
+    """Whether this text of the screen has the message, other than as a part of
+    a kept message."""
+    for longer in kept:
+        if message in longer:
+            text = text.replace(longer, "\n")
+    return message in text
+
+
+def look_at_state(player, step, when, added=((), ())):
+    """At a reply: the chat's messages, the reply on offer and the evidence.
+    added is what must be in neither: (messages, evidence titles). Absence is
+    judged on the same reading that found the kept ones."""
+    messages, titles = added
     player.step = when
     player.offered(step)
-    player.check_history(step, when)
+    seen = player.check_history(step, when)
+    for message in messages:
+        if any(shows(text, message, step.history) for text in seen):
+            player.fail(
+                f"a message added before the save is in the chat {when}: {message}"
+            )
     player.shot(f"state-{when.replace(' ', '-')}")
     # A chat is a screen of its own; the tabs are under it.
     player.back()
     player.press("the evidence tab", play.LABELS["navEvidence"])
+    player.wait(
+        f"the evidence list {when}",
+        lambda s: any(s.button(title) for title in step.pictured),
+    )
+
+    def evidence_list():
+        areas = player.screen.scrollables()
+        return max(areas, key=lambda n: n.bounds[3] - n.bounds[1]) if areas else None
+
+    screens = player.read_through("the evidence list", evidence_list)
     for title in step.pictured:
-        player.scroll_to(
-            f"the evidence '{title}' {when}",
-            lambda s: s.button(title),
-        )
+        if not any(s.button(title) for s in screens):
+            player.fail(f"the evidence '{title}' is not in the list {when}")
+    for title in titles:
+        if any(s.line(title) for s in screens):
+            player.fail(
+                f"evidence added before the save is in the list {when}: {title}"
+            )
     player.shot(f"evidence-{when.replace(' ', '-')}")
     player.press("the messages tab", play.LABELS["navMessages"])
 
@@ -330,8 +372,10 @@ def check_upgrade(
     resume = same_step(old_route, stop, new_route)
     old_step = old_route.steps[stop]
     kept = (kept_route or old_route).steps[stop]
+    new_step = new_route.steps[resume]
+    added = added_items(new_step, kept)
     new_step = dataclasses.replace(
-        new_route.steps[resume], history=kept.history, pictured=kept.pictured
+        new_step, history=kept.history, pictured=kept.pictured
     )
 
     smoke.adb("uninstall", smoke.PACKAGE, timeout=120, check=False)
@@ -367,7 +411,7 @@ def check_upgrade(
 
     player = play.Player(phone, new_route, time.monotonic() + PHASE_TIMEOUT)
     reopen(player, new_step)
-    look_at_state(player, new_step, "after the update")
+    look_at_state(player, new_step, "after the update", added=added)
     player.play_steps(resume, len(new_route.steps), restarts=False)
     player.step = "the ending"
     player.ending(may_lack_score)
@@ -378,7 +422,8 @@ def check_upgrade(
     note(
         f"{'the steps passed' if rehearsal else 'PASS'}, versionCode "
         f"{before['code']} to {after['code']}, same signer, saves unchanged, "
-        f"continued at {old_step.node} and reached the ending"
+        f"continued at {old_step.node} and reached the ending, "
+        f"{sum(map(len, added))} added items checked for absence"
         + (" (the case text before that point changed)" if changed else ""),
         rehearsal=rehearsal,
     )

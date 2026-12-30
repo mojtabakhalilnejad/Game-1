@@ -111,7 +111,7 @@ never on the broken alibi alone.
 - `end_truth` full: culprit, copy and proof all correct. The original comes home, and if the backing note was found the painter's name goes on the label; if not, the label waits for proof.
   Laleh explains in her own words on both routes.
 - `end_partial` partial: culprit correct but not the swap. The report showed that Laleh came that night, not what left
-  the frame or how the swap happened, so the insurer files it as incomplete evidence. The family frames a copy and the
+  the frame or how the swap happened, so the insurer files it as incomplete evidence. The family frames a new copy to fill the gap and the
   original stays missing. The ending says the full answer is in the collected evidence and that the player can look
   again or start over. It names no wrong field, no right answer and no motive.
 - `end_wrong` wrong: another culprit. The uncle or caretaker is blamed; Laleh stops answering. Final beat: her status line «آخرین بازدید: خیلی وقت پیش».

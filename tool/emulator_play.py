@@ -109,6 +109,8 @@ class Step:
     history: list = field(default_factory=list)
     # Pictured evidence collected so far, as titles.
     pictured: list = field(default_factory=list)
+    # choice: all evidence collected so far, pictured or not, as titles.
+    collected: list = field(default_factory=list)
 
 
 @dataclass
@@ -229,6 +231,7 @@ def plan_route(case, texts):
                     text=text(option["text_key"]),
                     history=list(history),
                     pictured=pictured(),
+                    collected=[text(evidence_of[i]["title_key"]) for i in evidence],
                 )
             )
             history.append(text(option["text_key"]))
@@ -669,22 +672,31 @@ class Player:
                 self.defects.append(defect)
                 self.shot("chat-will-not-scroll")
 
+    def read_through(self, what, list_of):
+        """The screens seen while scrolling the list list_of() to its top and
+        then to its end. An end is where two swipes in a row change nothing."""
+        screens = []
+        for down in (False, True):
+            previous, still = None, 0
+            for _ in range(30):
+                screens.append(self.look())
+                area = list_of()
+                signature = self.screen.signature()
+                still = still + 1 if signature == previous else 0
+                if area is None or still == 2:
+                    break
+                previous = signature
+                self.swipe(area, down)
+            else:
+                self.fail(f"{what} never stops scrolling")
+        return screens
+
     def transcript(self):
         """Every text of the open chat, from its top to its end."""
         seen = {clean(t) for t in self.look().texts()}
         self.leave_the_end()
-        for down in (False, True):
-            previous = None
-            for _ in range(30):
-                screen = self.look()
-                seen.update(clean(t) for t in screen.texts())
-                area = self.chat_list()
-                if area is None or screen.signature() == previous:
-                    break
-                previous = screen.signature()
-                self.swipe(area, down)
-            else:
-                self.fail("the chat never stops scrolling")
+        for screen in self.read_through("the chat", self.chat_list):
+            seen.update(clean(t) for t in screen.texts())
         return seen
 
     def check_history(self, step, when):
@@ -695,6 +707,7 @@ class Player:
                 f"{len(missing)} of {len(step.history)} messages are missing from "
                 f"the chat {when}, the first: {missing[0]}"
             )
+        return seen
 
     def restart_in_chat(self, step):
         self.check_history(step, "before closing the app")
