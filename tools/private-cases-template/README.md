@@ -26,5 +26,11 @@ git -C engine checkout "$(cat engine.sha)"
 python3 engine/tool/private_cases.py .
 ```
 
+With `--apk` it also builds a private test APK. Its id is
+`ir.gameone.game_app.mock.privatetest` and its launcher label is «بازدید خصوصی»,
+so it installs next to the public mock app and its saved game. It is signed with
+the debug key of the computer that built it: an APK built on another computer
+(or CI runner) cannot update it without removing it, and its saved game, first.
+
 Before running it again, put the public checkout back:
 `git -C engine checkout app/pubspec.lock`.

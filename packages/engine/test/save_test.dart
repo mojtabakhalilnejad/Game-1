@@ -12,6 +12,7 @@ import 'save_support.dart';
 import 'support.dart';
 
 const fixturePath = 'test/fixtures/saves/v1_basic.json';
+const fixtureTwoPath = 'test/fixtures/saves/v2_basic.json';
 
 void main() {
   final engine = engineFor(basicPackage());
@@ -37,13 +38,58 @@ void main() {
     expect(codec.encode(result.playthrough), bytes);
   });
 
-  // When the format changes, keep this file and add its successor.
-  test('the version 1 save fixture still loads', () {
+  // When the format changes, keep these files and add a successor.
+  test('the version 1 save fixture still loads, without a run id', () {
     final fixture = File(fixturePath).readAsBytesSync();
-    expect(restored(codec.restore(fixture, scenario)), state);
-    expect(codec.saveVersion, 1);
+    final loaded = codec.restore(fixture, scenario) as Restored;
+    expect(loaded.state, state);
+    expect(loaded.playthrough.runId, isNull);
     // Written by engine 0.1.0; nothing else has changed since.
-    expect(bodyOf(fixture), {...bodyOf(bytes), 'engine_version': '0.1.0'});
+    expect(bodyOf(fixture), {
+      ...bodyOf(bytes)..remove('run_id'),
+      'save_version': 1,
+      'engine_version': '0.1.0',
+    });
+  });
+
+  test('the version 2 save fixture loads with its run id', () {
+    final fixture = File(fixtureTwoPath).readAsBytesSync();
+    expect(codec.saveVersion, 2);
+    final loaded = codec.restore(fixture, scenario) as Restored;
+    expect(loaded.state, state);
+    expect(loaded.playthrough.runId, 'fx-run-1');
+    expect(SaveCodec.runIdOf(fixture), 'fx-run-1');
+    expect(bodyOf(codec.encode(loaded.playthrough)), {
+      ...bodyOf(fixture),
+      'engine_version': engineVersion,
+    });
+  });
+
+  test('the run id is kept through play, a save and a restore', () {
+    var game = Playthrough.start(engine, runId: 'fx-run-1');
+    game = advance(game, const Continue());
+    final loaded = codec.restore(codec.encode(game), scenario) as Restored;
+    expect(loaded.playthrough.runId, 'fx-run-1');
+    expect(advance(loaded.playthrough, const Continue()).runId, 'fx-run-1');
+  });
+
+  // An app from before format 2 knows no migration: to it, this is format 2.
+  test('the codec of an older app refuses a version 2 save', () {
+    expectRefused(
+      const SaveCodec(formatMigrations: [])
+          .restore(File(fixtureTwoPath).readAsBytesSync(), scenario),
+      SaveProblem.newerSaveFormat,
+    );
+  });
+
+  test('a run id that is not one is corrupt', () {
+    for (final id in <Object>['', 'x' * 65, 7]) {
+      expectRefused(
+        codec.restore(sign(bodyOf(bytes)..['run_id'] = id), scenario),
+        SaveProblem.corrupt,
+        '$id',
+      );
+    }
   });
 
   group('damaged', () {
@@ -113,7 +159,7 @@ void main() {
 
   test('a newer save format', () {
     final body = bodyOf(bytes)
-      ..['save_version'] = 2
+      ..['save_version'] = 3
       ..['something_new'] = true;
     expectRefused(
       codec.restore(sign(body), scenario),
@@ -328,16 +374,16 @@ void main() {
   });
 
   group('save format migration', () {
-    // A test-only version 2 that records nothing new.
-    Map<String, Object?> toTwo(Map<String, Object?> envelope) => {...envelope};
-    final two = SaveCodec(formatMigrations: [toTwo]);
+    // A test-only next version that records nothing new.
+    Map<String, Object?> next(Map<String, Object?> envelope) => {...envelope};
+    final three = SaveCodec(formatMigrations: [...saveMigrations, next]);
     final fixture = File(fixturePath).readAsBytesSync();
 
-    test('a version 1 save loads and is written as version 2', () {
-      expect(two.saveVersion, 2);
-      final loaded = two.restore(fixture, scenario) as Restored;
+    test('a version 1 save loads and is written as the newest version', () {
+      expect(three.saveVersion, 3);
+      final loaded = three.restore(fixture, scenario) as Restored;
       expect(loaded.state, state);
-      expect(bodyOf(two.encode(loaded.playthrough))['save_version'], 2);
+      expect(bodyOf(three.encode(loaded.playthrough))['save_version'], 3);
     });
 
     test('steps run in order, each on the result of the one before', () {
@@ -347,14 +393,15 @@ void main() {
         return envelope;
       }
 
-      final three = SaveCodec(formatMigrations: [record, record]);
-      restored(three.restore(fixture, scenario));
-      expect(seen, [1, 2]);
-      seen.clear();
-      restored(
-        three.restore(sign(bodyOf(fixture)..['save_version'] = 2), scenario),
+      final four = SaveCodec(
+        formatMigrations: [...saveMigrations, record, record],
       );
-      expect(seen, [2]);
+      restored(four.restore(fixture, scenario));
+      expect(seen, [2, 3]);
+      seen.clear();
+      final two = File(fixtureTwoPath).readAsBytesSync();
+      restored(four.restore(sign(bodyOf(two)..['save_version'] = 3), scenario));
+      expect(seen, [3]);
     });
 
     test('a throwing step is refused', () {

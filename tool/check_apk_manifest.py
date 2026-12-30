@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the merged binary manifest of a finished APK.
 
-Usage: check_apk_manifest.py {mock|bazaar|myket} [--commit SHA] APK [APK ...]
+Usage: check_apk_manifest.py {mock|bazaar|myket} [--private-test] [--commit SHA]
+       APK [APK ...]
 
 Fails unless the package id is the flavor's, the app is neither debuggable nor
 testOnly, it requests and declares no permission but the one androidx adds for
@@ -9,6 +10,9 @@ its own receivers (so no INTERNET and no billing), and no value names a store's
 app or SDK (in <queries> or anywhere else). The build commit must be there once,
 as 40 lowercase hex digits, and be SHA when --commit gives one: a build without
 --dart-define=GIT_SHA says "unknown" and fails. Output that cannot be read fails.
+
+--private-test, with mock alone, expects the id of a private test build in place
+of the mock one. Only tool/private_cases.py passes it; without it that id fails.
 
 Reads the manifest with aapt2 of the pinned build tools under ANDROID_HOME.
 """
@@ -23,6 +27,8 @@ import sign_mock
 # (checked by the test).
 ID = "ir.gameone.game_app"
 PACKAGES = {"mock": f"{ID}.mock", "bazaar": ID, "myket": ID}
+# The mock APK of a private test build, with --private-test only.
+PRIVATE_TEST = f"{ID}.mock.privatetest"
 # Added by androidx.core; only this app's own signature can hold it.
 ALLOWED = "{}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 STORES = ("bazaar", "myket", "mservices", "billing")
@@ -88,13 +94,13 @@ def parse(text):
     return elements
 
 
-def problems_in(flavor, text, commit=None):
+def problems_in(flavor, text, commit=None, private_test=False):
     """A list of problems; empty means the manifest is correct."""
     try:
         elements = parse(text)
     except ValueError as error:
         return [f"cannot read the manifest: {error}"]
-    package = PACKAGES[flavor]
+    package = PRIVATE_TEST if private_test else PACKAGES[flavor]
     allowed = ALLOWED.format(package)
     problems = []
     found = elements[0][1].get("package")
@@ -136,21 +142,25 @@ def commit_problems(elements, commit):
     return []
 
 
-def check(flavor, path, commit=None):
+def check(flavor, path, commit=None, private_test=False):
     said = sign_mock.run(
         [sign_mock.build_tool("aapt2"), "dump", "xmltree",
          "--file", "AndroidManifest.xml", str(path)]
     )  # fmt: skip
-    return problems_in(flavor, said, commit)
+    return problems_in(flavor, said, commit, private_test)
 
 
 def main(argv):
     commit, paths = None, argv[1:]
+    private_test = paths[:1] == ["--private-test"]
+    if private_test:
+        paths = paths[1:]
     if paths[:1] == ["--commit"]:
         commit, paths = "".join(paths[1:2]), paths[2:]
     if (
         not paths
         or argv[0] not in PACKAGES
+        or (private_test and argv[0] != "mock")
         or (commit is not None and not COMMIT.fullmatch(commit))
     ):
         print(__doc__, file=sys.stderr)
@@ -159,7 +169,7 @@ def main(argv):
     for path in paths:
         print(f"{argv[0]}: {path}")
         try:
-            problems = check(argv[0], path, commit)
+            problems = check(argv[0], path, commit, private_test)
         except (sign_mock.Failed, OSError, subprocess.TimeoutExpired) as error:
             problems = [str(error)]
         for problem in problems:

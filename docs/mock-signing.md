@@ -17,6 +17,11 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
   middle of case 1, installs the new one over it and plays to the end. With no
   earlier build, or after a key change, it says **NOT checked**. A green job with
   that message proves nothing.
+- At the ending `upgrade` also checks the save format, what the personal record
+  says of the game begun on the old build, and that deleting the record empties
+  it, keeps the case saves byte for byte and survives a restart. A game begun on
+  a build without run ids (save format 1) must not count, so that run deletes a
+  record that holds only a nickname the check typed.
 - An expired earlier artifact (after 90 days) counts as no earlier build.
 - Until you finish the setup, both jobs show as **Skipped**.
 - `upgrade-rehearsal` runs on every run, pull requests included: it signs two

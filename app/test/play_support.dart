@@ -11,6 +11,7 @@ import 'package:game_app/ui/play/chat_screen.dart';
 import 'package:game_app/ui/play/intro_screen.dart';
 import 'package:game_app/ui/session/case_bundle.dart';
 import 'package:game_app/ui/session/game_session.dart';
+import 'package:game_app/ui/session/player_profile.dart';
 import 'package:game_app/ui/strings.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,7 +48,17 @@ class MemoryFileSystem extends SaveFileSystem {
 
   @override
   Future<void> delete(String path) async => saved.remove(path);
+
+  @override
+  Future<List<String>> list(String path) async => {
+    for (final file in saved.keys)
+      if (file.startsWith('$path/'))
+        '$path/${file.substring(path.length + 1).split('/').first}',
+  }.toList();
 }
+
+/// The phone's clock in these tests: noon, the same day in every time zone near.
+const testNow = '2026-12-30T12:00:00.000Z';
 
 /// Case 1 read from disk, played through the whole app.
 class Game {
@@ -69,6 +80,7 @@ class Game {
   final MemoryFileSystem files;
   final CaseBundle bundle;
   late GameSession session;
+  late PlayerProfile profile;
 
   String path(String name) => 'root/${bundle.scenario.info.id}/$name';
 
@@ -92,7 +104,13 @@ class Game {
       key: UniqueKey(),
       developerTools: false,
       platform: const FakePlatform(),
-      load: () async => [session = GameSession(bundle, saves)],
+      load: () async => [
+        session = GameSession(
+          bundle,
+          saves,
+          profile: profile = PlayerProfile(saves, now: () => testNow),
+        ),
+      ],
     );
   }
 

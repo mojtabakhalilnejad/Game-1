@@ -8,7 +8,9 @@ import 'components/states.dart';
 import 'content_text.dart';
 import 'play/case_view.dart';
 import 'play/puzzle_screen.dart';
+import 'profile_screen.dart';
 import 'session/game_session.dart';
+import 'session/player_profile.dart';
 import 'strings.dart';
 import 'theme/theme.dart';
 
@@ -31,6 +33,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   List<CaseView>? _cases;
+  List<GameSession> _sessions = const [];
   bool _failed = false;
 
   @override
@@ -45,6 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final sessions = await widget.load();
       if (!mounted) return;
       setState(() {
+        _sessions = sessions;
         _cases = [
           for (final session in sessions)
             CaseView(session, widget.puzzleBuilder),
@@ -69,11 +73,33 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  void _openProfile(PlayerProfile profile) {
+    if (!isOnTop(context)) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ProfileScreen(profile: profile, sessions: _sessions),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cases = _cases;
+    final profile = _sessions.firstOrNull?.profile;
     return Scaffold(
-      appBar: const GameAppBar(title: Strings.appTitle),
+      appBar: GameAppBar(
+        title: Strings.appTitle,
+        actions: [
+          if (profile != null)
+            IconButton(
+              tooltip: Strings.profileTitle,
+              icon: const Icon(Icons.person_outline),
+              onPressed: () => _openProfile(profile),
+            ),
+        ],
+      ),
       body: switch (cases) {
         _ when _failed => ErrorState(
           message: Strings.loadFailed,

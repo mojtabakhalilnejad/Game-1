@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'code_normalisation.dart';
 import 'limits.dart';
 import 'scenario.dart';
+import 'sha256.dart';
 import 'scenario_exception.dart';
 import 'strict_json.dart';
 import 'version.dart';
@@ -550,7 +551,11 @@ class _Loader {
         'the points of all criteria must add up to $scoreTotal',
       );
     }
-    return Scoring(version, sections);
+    return Scoring(
+      version,
+      sections,
+      sha256: sha256Hex(utf8.encode(canonicalJson(o.map))),
+    );
   }
 
   /// A score speaks of one report: the state just before it, and its fields.

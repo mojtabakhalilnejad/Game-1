@@ -176,10 +176,14 @@ class _IntroScreenState extends State<IntroScreen> {
                             : Strings.close,
                       ),
                     ),
-                    TextButton(
-                      onPressed: _leave,
-                      child: const Text(Strings.introSkip),
-                    ),
+                    // On the last page the first button already leaves.
+                    if (!last)
+                      TextButton(
+                        onPressed: _leave,
+                        child: Text(
+                          widget.start ? Strings.introSkip : Strings.close,
+                        ),
+                      ),
                   ],
                 ),
               ),

@@ -343,7 +343,10 @@ void main() {
       final store = SaveFiles(
         temp.path,
         codec: SaveCodec(
-          formatMigrations: [(envelope) => throw StateError('no')],
+          formatMigrations: [
+            ...saveMigrations,
+            (envelope) => throw StateError('no'),
+          ],
         ),
       );
       final result = await store.load(scenario);

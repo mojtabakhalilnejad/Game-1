@@ -49,3 +49,14 @@ bool startsRightToLeft(String text) {
   final strong = _strong.firstMatch(text);
   return strong != null && strong[0]!.codeUnitAt(0) >= 0x0600;
 }
+
+/// The phone's local day of an ISO 8601 time, in the Gregorian calendar, year
+/// first and isolated so that it keeps its order. Null if it is not a time.
+String? formatDay(String iso) {
+  final time = DateTime.tryParse(iso)?.toLocal();
+  if (time == null) return null;
+  String two(int n) => '$n'.padLeft(2, '0');
+  return '\u2066'
+      '${toPersianDigits('${time.year}/${two(time.month)}/${two(time.day)}')}'
+      '\u2069';
+}

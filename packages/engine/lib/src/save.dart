@@ -2,9 +2,9 @@
 /// and the check of a restored state against its package.
 ///
 /// A save is one JSON object in exactly the form [SaveCodec.encode] writes:
-/// `save_version`, `engine_version`, `case_id`, `case_version`, `state`,
-/// `journal` (see `playthrough.dart`) and, last, `crc32` of the object without
-/// it. State and journal are one file, so they cannot drift apart. Every format version must keep
+/// `save_version`, `engine_version`, `case_id`, `case_version`, `run_id`
+/// (null for a run that began before format 2), `state`, `journal` (see
+/// `playthrough.dart`) and, last, `crc32` of the object without it. State and journal are one file, so they cannot drift apart. Every format version must keep
 /// `save_version` and that checksum rule, so an old engine can tell a newer
 /// save from a broken one.
 ///
@@ -36,8 +36,36 @@ typedef SaveMigration = Map<String, Object?> Function(
 );
 
 /// One step per old format: the first turns version 1 into 2, and so on.
-/// Append only. Empty while version 1 is the only format there has been.
-const List<SaveMigration> saveMigrations = [];
+/// Append only.
+const List<SaveMigration> saveMigrations = [_addRunId];
+
+/// A run that began under format 1 has no id and is never given one.
+Map<String, Object?> _addRunId(Map<String, Object?> envelope) => {
+  ...envelope,
+  'run_id': null,
+};
+
+/// The longest run id a save may hold.
+const maxRunIdLength = 64;
+
+/// The object [body] in the one form this package writes: followed by the CRC32
+/// of everything before it.
+List<int> signJson(Map<String, Object?> body) =>
+    utf8.encode(jsonEncode({...body, 'crc32': _checksum(body)}));
+
+/// The body of [bytes] written by [signJson], or null if they are not.
+Map<String, Object?>? readSigned(List<int> bytes) {
+  try {
+    final text = utf8.decode(bytes);
+    final body = jsonDecode(text);
+    // Refuses reformatted text and repeated keys.
+    if (body is! Map<String, Object?> || jsonEncode(body) != text) return null;
+    final checksum = body.remove('crc32');
+    return checksum == _checksum(body) ? body : null;
+  } catch (_) {
+    return null;
+  }
+}
 
 /// Carries a state over a package change: to a newer version whose saves would
 /// otherwise be refused or stuck, or back to an older package.
@@ -152,10 +180,21 @@ class SaveCodec {
       'engine_version': engineVersion,
       'case_id': state.caseId,
       'case_version': state.caseVersion,
+      // Absent from format 1, which only tests still write.
+      if (saveVersion > 1) 'run_id': playthrough.runId,
       'state': state.toJson(),
       'journal': playthrough.journalJson(),
     };
-    return utf8.encode(jsonEncode({...body, 'crc32': _checksum(body)}));
+    return signJson(body);
+  }
+
+  /// The run id of a save of any format, also of one the package refuses. Null
+  /// if it has none or the bytes are damaged.
+  static String? runIdOf(List<int> bytes) {
+    final id = bytes.length > maxSaveBytes
+        ? null
+        : readSigned(bytes)?['run_id'];
+    return id is String ? id : null;
   }
 
   /// Never throws, whatever [bytes] holds.
@@ -186,6 +225,11 @@ class SaveCodec {
       upgraded: upgraded,
     );
     final engine = Engine(scenario);
+    final runId = body['run_id'];
+    if (runId != null &&
+        (runId is! String || runId.isEmpty || runId.length > maxRunIdLength)) {
+      _refuse(SaveProblem.corrupt, 'run id');
+    }
     final Playthrough playthrough;
     try {
       playthrough = Playthrough.restore(
@@ -193,6 +237,7 @@ class SaveCodec {
         state,
         body['journal'],
         replay: sameVersions,
+        runId: runId as String?,
       );
     } on FormatException catch (error) {
       _refuse(SaveProblem.invalidHistory, error.message);
@@ -251,11 +296,12 @@ class SaveCodec {
       }
     }
 
-    const fields = {
+    final fields = {
       'save_version',
       'engine_version',
       'case_id',
       'case_version',
+      if (saveVersion > 1) 'run_id',
       'state',
       'journal',
     };

@@ -61,7 +61,7 @@ flowchart TB
 | Timing | After every accepted action, written to a temporary file, flushed and renamed in; the previous save is kept as a backup |
 | Published ids | Never renamed, reused or deleted; a retired node points to its replacement (not yet in the schema) |
 | Package version | Patch: text and media. Minor: added content. Major: changed structure, needs a migration. A save loads under the same major at its version or higher; new flags start at their initial values and new open threads open. A case migration can repair saves within a major too |
-| Format version | Ordered pure migrations from N to N+1; none yet |
+| Format version | Ordered pure migrations from N to N+1 (`saveMigrations`). Format 2 added the run id of ADR 0003; a format 1 save plays on but its run does not count |
 | Failure | An unreadable or unmigratable save is kept and the player is told. It is never silently reset; starting over is an explicit call |
 
 `SaveCodec` is pure and part of the core. The file store is a separate library, `package:detective_engine/save_files.dart`, the only one that uses `dart:io`; details are in the [engine README](../packages/engine/README.md#saves).

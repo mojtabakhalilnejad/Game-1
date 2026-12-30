@@ -44,7 +44,8 @@ echo no | timeout 120 "$tools/avdmanager" create avd --force -n smoke -k "$image
 
 # Swap in the pinned emulator last: avdmanager needs the one sdkmanager installed,
 # because the archive has no package.xml.
-curl -fsSL --retry 3 --max-time 600 -o "$RUNNER_TEMP/$emulator_zip" \
+# --retry alone does not cover a transfer that breaks off (curl exit 92).
+curl -fsSL --retry 3 --retry-all-errors --max-time 600 -o "$RUNNER_TEMP/$emulator_zip" \
   "https://dl.google.com/android/repository/$emulator_zip"
 echo "$emulator_sha1  $RUNNER_TEMP/$emulator_zip" | sha1sum -c -
 rm -rf "$sdk/emulator"

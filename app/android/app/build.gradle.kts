@@ -20,6 +20,17 @@ val buildCommit: String =
         ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
         ?: "unknown"
 
+// A private test build, with cases that are not published: only
+// tool/private_cases.py --apk sets gameone.privateTest=true. Its mock APK has an
+// id and a launcher label of its own, so that it installs next to the public
+// mock app and no saved game has to be removed. No store flavor can be built
+// with it.
+val privateTestValue: String? = providers.gradleProperty("gameone.privateTest").orNull
+if (privateTestValue != null && privateTestValue != "true") {
+    throw GradleException("gameone.privateTest must be 'true' or not set")
+}
+val privateTest = privateTestValue == "true"
+
 android {
     namespace = "ir.gameone.game_app"
     // Pinned here rather than taken from the Flutter plugin's defaults.
@@ -64,6 +75,7 @@ android {
             dimension = "store"
             isDefault = true
             applicationIdSuffix = ".mock"
+            if (privateTest) applicationIdSuffix = ".mock.privatetest"
         }
         create("bazaar") {
             dimension = "store"
@@ -73,11 +85,28 @@ android {
         }
     }
 
+    // In place of the label of src/mock/res.
+    if (privateTest) {
+        sourceSets.getByName("mock").res.setSrcDirs(listOf("src/privatetest/res"))
+    }
+
     buildTypes {
         release {
             // Throwaway debug key, for test builds only. A real signing key is
             // never put in this repository.
             signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+}
+
+// Fails before anything runs if a task of another flavor is to run.
+if (privateTest) {
+    val others = android.productFlavors.names.filter { it != "mock" }
+        .map { name -> name.replaceFirstChar { it.uppercase() } }
+    val app = project
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { task -> task.project == app && others.any { it in task.name } }) {
+            throw GradleException("gameone.privateTest is for the mock flavor only")
         }
     }
 }

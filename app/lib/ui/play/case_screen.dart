@@ -15,6 +15,7 @@ import 'case_view.dart';
 import 'chat_screen.dart';
 import 'evidence.dart';
 import 'notebook.dart';
+import 'record_line.dart';
 import 'report_card.dart';
 import 'session_notices.dart';
 import 'waiting_cards.dart';
@@ -229,7 +230,10 @@ class EndingCard extends StatelessWidget {
             ),
             for (final line in bundle.text(ending?.textKey).split('\n'))
               ContentText(line),
-            if (bundle.scenario.scoring != null) ReportCard(view: view),
+            if (bundle.scenario.scoring != null) ...[
+              ReportCard(view: view),
+              if (view.session.profile != null) RecordLine(view: view),
+            ],
             FilledButton(
               onPressed: onReview,
               child: const Text(Strings.reviewCase),

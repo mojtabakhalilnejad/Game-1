@@ -325,7 +325,11 @@ class Outcome {
 /// The optional report card of a case. The points of all criteria add up to
 /// [scoreTotal].
 class Scoring {
-  const Scoring(this.version, this.sections);
+  const Scoring(this.version, this.sections, {required this.sha256});
+
+  /// Of the canonical form of the package's `scoring` block: object keys
+  /// sorted, no spaces. Lowercase hex.
+  final String sha256;
 
   /// Of the rubric itself, so that two scores can be told apart.
   final int version;

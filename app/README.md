@@ -96,6 +96,13 @@ Run from `app/`. Building needs an Android SDK.
 | Cafe Bazaar | `flutter run --flavor bazaar` | `flutter build apk --release --flavor bazaar --split-per-abi --split-debug-info=build/symbols` |
 | Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
+A private test build (`tool/private_cases.py --apk`, see
+[private cases](../docs/private-cases.md)) is the mock flavor with the Gradle
+property `gameone.privateTest=true`: id `ir.gameone.game_app.mock.privatetest`,
+label «بازدید خصوصی», installed next to the public mock app. Its checks need
+`--private-test`; no store flavor builds with the property, and no signing tool
+accepts the id.
+
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
 `python3 ../tool/check_apk_billing.py <apk>` (no store SDK),
 `python3 ../tool/check_apk_manifest.py bazaar <apk>` (id, permissions, not

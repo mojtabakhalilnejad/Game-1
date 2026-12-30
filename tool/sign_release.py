@@ -257,7 +257,8 @@ def sign(args):
     """Signs into --out and returns the report, or raises and leaves no --out."""
     if args.sdk:
         os.environ["ANDROID_HOME"] = args.sdk
-    if args.package.endswith(".mock"):
+    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py).
+    if {"mock", "privatetest"} & set(args.package.split(".")):
         raise Failed("a .mock package is a test build: never sign it for a store")
     args.commit = args.commit.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):

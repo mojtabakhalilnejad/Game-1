@@ -12,6 +12,7 @@
 ///                  save.backup.json   the one before it
 ///                  save.tmp           a write in progress; never read
 ///                  save.kept-N.json   refused or replaced by starting over
+/// <root>/profile.json, results.json   the local profile, written the same way
 /// ```
 ///
 /// Data is flushed to disk before it is renamed into place. Dart cannot flush a
@@ -24,6 +25,9 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'detective_engine.dart';
+import 'src/save.dart' show readSigned, signJson;
+
+part 'src/profile_files.dart';
 
 /// The file operations the store uses, so that tests can interrupt them.
 /// Failures are [FileSystemException]s.
@@ -60,6 +64,12 @@ class SaveFileSystem {
   Future<void> rename(String from, String to) => File(from).rename(to);
 
   Future<void> delete(String path) => File(path).delete();
+
+  /// The paths of what is in the directory [path]; none if it is not one.
+  Future<List<String>> list(String path) async {
+    if (!await Directory(path).exists()) return const [];
+    return [await for (final entry in Directory(path).list()) entry.path];
+  }
 }
 
 /// Runs one encoding or checking job of [SaveFiles] and gives its result.
@@ -178,8 +188,11 @@ class SaveFiles {
       return Loaded(playthrough, SaveSource.main);
     }
     final mainRefused = main?.result as RestoreRefused?;
-    // The newest save may be fine: do not go back to an older one.
-    if (main?.unchecked ?? false) return LoadRefused(main: mainRefused);
+    // The newest save may be fine: do not go back to an older one. The same if
+    // a newer app wrote it: going on from the backup would set it aside.
+    if ((main?.unchecked ?? false) || _fromNewerApp(mainRefused)) {
+      return LoadRefused(main: mainRefused);
+    }
     final backup = await _inspect(paths.backup, scenario);
     return switch (backup?.result) {
       Restored(:final playthrough) => Loaded(
@@ -225,7 +238,9 @@ class SaveFiles {
           final found = [?main?.result, ?backup?.result];
           final refused = found.whereType<RestoreRefused>().toList();
           final unread = refused
-              .where((r) => r.problem == SaveProblem.readFailed)
+              .where(
+                (r) => r.problem == SaveProblem.readFailed || _fromNewerApp(r),
+              )
               .firstOrNull;
           if (unread != null ||
               (found.isNotEmpty && refused.length == found.length)) {
@@ -234,18 +249,13 @@ class SaveFiles {
           }
           if (_same(main?.bytes, bytes)) return const SaveDone();
 
-          await files.writeFlushed(paths.temporary, bytes);
-          // A refused file is moved aside, never replaced; so a refused save
-          // never becomes the backup either.
-          if (backup?.result is RestoreRefused) {
-            await _keep(paths, paths.backup);
-          }
-          if (main?.result is RestoreRefused) {
-            await _keep(paths, paths.main);
-          } else if (main != null) {
-            await files.rename(paths.main, paths.backup);
-          }
-          await files.rename(paths.temporary, paths.main);
+          await _replace(
+            files,
+            paths,
+            bytes,
+            mainRefused: main == null ? null : main.result is RestoreRefused,
+            backupRefused: backup?.result is RestoreRefused,
+          );
           return const SaveDone();
         } on FileSystemException catch (error) {
           return SaveRefused(SaveProblem.writeFailed, '$error');
@@ -262,11 +272,29 @@ class SaveFiles {
       }
       // Backup first: a kill in between must not bring back older progress.
       for (final path in [paths.backup, paths.main]) {
-        if (await files.exists(path)) await _keep(paths, path);
+        if (await files.exists(path)) await _keep(files, paths, path);
       }
       return const SaveDone();
     } on FileSystemException catch (error) {
       return SaveRefused(SaveProblem.writeFailed, '$error');
+    }
+  });
+
+  /// The run ids of every save file of every case, kept ones included. Null if
+  /// something could not be read.
+  Future<Set<String>?> runIds() => _inTurn(() async {
+    try {
+      final ids = <String>{};
+      for (final directory in await files.list(root)) {
+        for (final path in await files.list(directory)) {
+          if (!path.endsWith('.json')) continue;
+          final bytes = await files.read(path);
+          if (bytes != null) ids.add(SaveCodec.runIdOf(bytes) ?? '');
+        }
+      }
+      return ids..remove('');
+    } on FileSystemException {
+      return null;
     }
   });
 
@@ -302,15 +330,39 @@ class SaveFiles {
     }
     return (bytes: bytes, result: result, unchecked: false);
   }
+}
 
-  /// Renames [path] to the first free `save.kept-N.json`.
-  Future<void> _keep(_Paths paths, String path) async {
-    var n = 1;
-    while (await files.exists(paths.kept(n))) {
-      n++;
-    }
-    await files.rename(path, paths.kept(n));
+bool _fromNewerApp(RestoreRefused? refused) =>
+    refused?.problem == SaveProblem.newerSaveFormat ||
+    refused?.problem == SaveProblem.newerEngine;
+
+/// The one way a file with a backup is replaced. [mainRefused] is null if there
+/// is no main file. A refused file is moved aside, never replaced; so it never
+/// becomes the backup either.
+Future<void> _replace(
+  SaveFileSystem files,
+  _Paths paths,
+  List<int> bytes, {
+  required bool? mainRefused,
+  required bool backupRefused,
+}) async {
+  await files.writeFlushed(paths.temporary, bytes);
+  if (backupRefused) await _keep(files, paths, paths.backup);
+  if (mainRefused == true) {
+    await _keep(files, paths, paths.main);
+  } else if (mainRefused == false) {
+    await files.rename(paths.main, paths.backup);
   }
+  await files.rename(paths.temporary, paths.main);
+}
+
+/// Renames [path] to the first free `<name>.kept-N.json`.
+Future<void> _keep(SaveFileSystem files, _Paths paths, String path) async {
+  var n = 1;
+  while (await files.exists(paths.kept(n))) {
+    n++;
+  }
+  await files.rename(path, paths.kept(n));
 }
 
 // The workers are top-level functions so that the closures sent to the other
@@ -344,16 +396,23 @@ bool _same(List<int>? a, List<int> b) {
 }
 
 class _Paths {
-  _Paths(String root, String caseId) : directory = '$root/$caseId' {
+  _Paths(String root, String caseId)
+    : directory = '$root/$caseId',
+      name = 'save' {
     // The loader's id format; keeps the id from leaving the root.
     if (!RegExp(r'^[a-z][a-z0-9_]{1,63}$').hasMatch(caseId)) {
       throw ArgumentError.value(caseId, 'caseId', 'not a case id');
     }
   }
-  final String directory;
 
-  String get main => '$directory/save.json';
-  String get backup => '$directory/save.backup.json';
-  String get temporary => '$directory/save.tmp';
-  String kept(int n) => '$directory/save.kept-$n.json';
+  /// The files called [name] directly in [directory].
+  _Paths.named(this.directory, this.name);
+
+  final String directory;
+  final String name;
+
+  String get main => '$directory/$name.json';
+  String get backup => '$directory/$name.backup.json';
+  String get temporary => '$directory/$name.tmp';
+  String kept(int n) => '$directory/$name.kept-$n.json';
 }

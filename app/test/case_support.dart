@@ -105,8 +105,11 @@ class FailingFileSystem extends SaveFileSystem {
 
 /// Finished, with some of each: wrong answers on the first puzzle and only one
 /// field of the report right.
-Playthrough partialGame(CaseBundle bundle) {
-  var game = playUntil(Playthrough.start(bundle.engine), atPuzzle);
+Playthrough partialGame(CaseBundle bundle, {String? runId}) {
+  var game = playUntil(
+    Playthrough.start(bundle.engine, runId: runId),
+    atPuzzle,
+  );
   for (var i = 0; i < 2; i++) {
     game = game.apply(const SubmitCode('0')).playthrough;
   }
