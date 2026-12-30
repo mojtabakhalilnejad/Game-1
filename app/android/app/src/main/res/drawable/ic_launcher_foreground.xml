@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The last-seen lens. Converted from docs/store/art/icon-b-last-seen.svg;
+     1024 units are the 108 dp layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:scaleX="0.88"
+        android:scaleY="0.88"
+        android:translateX="73.76"
+        android:translateY="73.76">
+        <path
+            android:strokeColor="#F2B65C"
+            android:strokeWidth="96"
+            android:strokeLineCap="round"
+            android:pathData="M628,628 L712,712" />
+        <path
+            android:fillColor="#ECE4D0"
+            android:strokeColor="#F2B65C"
+            android:strokeWidth="66"
+            android:strokeLineCap="round"
+            android:pathData="M268,476 a208,208 0 1,0 416,0 a208,208 0 1,0 -416,0 z" />
+        <path
+            android:strokeColor="#2F4E8C"
+            android:strokeWidth="28"
+            android:strokeLineCap="round"
+            android:pathData="M476,310 v18" />
+        <path
+            android:strokeColor="#2F4E8C"
+            android:strokeWidth="28"
+            android:strokeLineCap="round"
+            android:pathData="M642,476 h-18" />
+        <path
+            android:strokeColor="#2F4E8C"
+            android:strokeWidth="28"
+            android:strokeLineCap="round"
+            android:pathData="M476,642 v-18" />
+        <path
+            android:strokeColor="#2F4E8C"
+            android:strokeWidth="28"
+            android:strokeLineCap="round"
+            android:pathData="M310,476 h18" />
+        <path
+            android:strokeColor="#0B171C"
+            android:strokeWidth="46"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M476,362 V476 L389,526" />
+        <path
+            android:fillColor="#0B171C"
+            android:pathData="M440,476 a36,36 0 1,0 72,0 a36,36 0 1,0 -72,0 z" />
+        <path
+            android:fillColor="#7FD0C4"
+            android:pathData="M462,476 a14,14 0 1,0 28,0 a14,14 0 1,0 -28,0 z" />
+    </group>
+</vector>

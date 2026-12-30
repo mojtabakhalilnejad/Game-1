@@ -139,7 +139,7 @@ class Private(unittest.TestCase):
             "tool/check_apk_manifest.py":
                 "import os, sys\n"
                 f"open({str(self.log)!r}, 'a').write("
-                "f'check_apk_manifest.py {sys.argv[1]} {len(sys.argv[2:])}\\n')\n"
+                "f'check_apk_manifest.py {' '.join(sys.argv[1:4])} {len(sys.argv[4:])}\\n')\n"
                 "sys.exit(int(os.environ['MANIFEST_EXIT']))\n",
         }.items():
             self.write(f"engine/{name}", text)
@@ -202,7 +202,10 @@ class TemplateTest(Private):
         self.assertIn("check_apk_billing.py", calls)
         self.assertIn("check_apk_native.py", calls)
         self.assertIn("check_apk_cases.py", calls)
-        self.assertIn("check_apk_manifest.py mock 3\n", calls)
+        # The commit expected in the APKs is the public engine's, never one of
+        # the private repository.
+        pin = (self.private / "engine.sha").read_text().strip()
+        self.assertIn(f"check_apk_manifest.py mock --commit {pin} 3\n", calls)
         self.assertNotIn("--target-platform", calls)
 
     def test_a_wrong_manifest_stops_the_run(self):

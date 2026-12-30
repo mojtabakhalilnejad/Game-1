@@ -310,7 +310,7 @@ def pub_get(command, cwd, *options):
         run([command, "pub", "get", *options], cwd)
 
 
-def check_apks(engine, app, cases, count):
+def check_apks(engine, app, cases, count, commit):
     """The limits and checks of the public CI, on the [count] mock APKs."""
     apks = sorted(app.glob("build/app/outputs/flutter-apk/app-*-mock-release.apk"))
     if len(apks) != count:
@@ -321,7 +321,8 @@ def check_apks(engine, app, cases, count):
         if size > DOWNLOAD_LIMIT:
             raise Failed(f"{path.name} is over the download limit")
     run([sys.executable, engine / "tool/check_apk_billing.py", *apks], app)
-    run([sys.executable, engine / "tool/check_apk_manifest.py", "mock", *apks], app)
+    run([sys.executable, engine / "tool/check_apk_manifest.py", "mock",
+         "--commit", commit, *apks], app)
     # 16 KB page alignment and computed installed size.
     run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
          *apks], app)
@@ -380,7 +381,7 @@ def verify(private, apk=False, platform=None, number=None):
              f"--dart-define=GIT_SHA={pin}"],
             app,
         )
-        check_apks(engine, app, bundled, 1 if platform else 3)
+        check_apks(engine, app, bundled, 1 if platform else 3, pin)
     check_tree(engine, allowed, packages)
 
 

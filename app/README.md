@@ -264,7 +264,7 @@ expected.
 
 1. Install the app (steps under **Install** below). Most current phones need the
    `arm64-v8a` file.
-2. Open **Game One**. The home screen should appear without a crash.
+2. Open **بازدید آزمایشی**. The home screen should appear without a crash.
 3. In the mock build, tap «ابزار توسعه», then «باز کردن گفت‌وگو», and read some
    messages. Persian letters should be
    joined, and numbers, times and English words in the right order.
@@ -295,8 +295,8 @@ apps and wait a minute.
 
 **Five cold starts** (the app records them itself)
 
-1. Close the app completely: phone Settings, Apps, Game One, **Force stop**.
-2. Open Game One from its icon in the app list.
+1. Close the app completely: phone Settings, Apps, بازدید آزمایشی, **Force stop**.
+2. Open بازدید آزمایشی from its icon in the app list.
 3. Wait until the home screen shows the button «ابزار توسعه». Each cold start is
    recorded at that moment.
 4. Repeat steps 1 to 3 five times, then tap «ابزار توسعه»: it must show «۵ از ۵»

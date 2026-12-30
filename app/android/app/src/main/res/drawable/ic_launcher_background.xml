@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Adaptive icon background. Converted from docs/store/art/icon-b-last-seen.svg;
+     1024 units are the 108 dp layer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <path
+        android:fillColor="#132529"
+        android:pathData="M0,0 h1024 v1024 h-1024 z" />
+    <path
+        android:fillColor="#1A3238"
+        android:pathData="M122,512 a390,390 0 1,0 780,0 a390,390 0 1,0 -780,0 z" />
+    <path
+        android:fillColor="#213F46"
+        android:pathData="M222,512 a290,290 0 1,0 580,0 a290,290 0 1,0 -580,0 z" />
+</vector>

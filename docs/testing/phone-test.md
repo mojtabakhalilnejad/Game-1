@@ -24,7 +24,7 @@ About 20 to 30 minutes. You need an Android phone with Android 7.0 or newer.
 
 ## Play
 
-Open **Game One**, tap «شروع پرونده», read the three short pages (or «رد کردن»)
+Open **بازدید آزمایشی** (the test app; the store app is «آخرین بازدید»), tap «شروع پرونده», read the three short pages (or «رد کردن»)
 and play to the end. Replies are at the bottom of a chat. «منتظر شما» marks the chat where the story goes on. Stuck on a
 puzzle? Use the hint button under it.
 

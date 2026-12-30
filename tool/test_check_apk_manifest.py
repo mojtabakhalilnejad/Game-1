@@ -57,7 +57,11 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
                   E: category (line=60)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+          E: meta-data (line=65)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.BUILD_COMMIT" (Raw: "ir.gameone.game_app.BUILD_COMMIT")
+            A: http://schemas.android.com/apk/res/android:value(0x01010024)="0123456789abcdef0123456789abcdef01234567" (Raw: "0123456789abcdef0123456789abcdef01234567")
 """
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 APP = "      E: application (line=31)\n"
 URI = "http://schemas.android.com/apk/res/android:"
@@ -83,6 +87,37 @@ class CheckApkManifestTest(unittest.TestCase):
     def test_the_recorded_manifest_passes_both_stores(self):
         self.assertEqual(checker.problems_in("bazaar", RECORDED), [])
         self.assertEqual(checker.problems_in("myket", RECORDED), [])
+
+    def test_the_build_commit_must_be_there_once_and_match(self):
+        self.assertEqual(checker.problems_in("bazaar", RECORDED, SHA), [])
+        problems = checker.problems_in("bazaar", RECORDED, "f" * 40)
+        self.assertEqual(problems, [f"built from commit {SHA}, not {'f' * 40}"])
+        for value in ("unknown", SHA[:7], SHA.upper(), ""):
+            self.assert_fails(RECORDED.replace(SHA, value), "not 40 lowercase hex")
+        entry = RECORDED[RECORDED.index("          E: meta-data (line=65)") :]
+        self.assert_fails(RECORDED.replace(entry, ""), "0 <meta-data> entries")
+        self.assert_fails(RECORDED + entry, "2 <meta-data> entries")
+
+    def test_the_commit_option_of_main(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            for argv in (["--commit"], ["--commit", SHA], ["--commit", "", "a.apk"]):
+                self.assertEqual(checker.main(["bazaar", *argv]), 2)
+        with (
+            mock.patch.object(checker.sign_mock, "build_tool", return_value="aapt2"),
+            mock.patch.object(checker.sign_mock, "run", return_value=RECORDED),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            for commit, code in ((SHA, 0), ("f" * 40, 1)):
+                argv = ["bazaar", "--commit", commit, "a.apk"]
+                self.assertEqual(checker.main(argv), code)
+
+    def test_gradle_and_the_manifest_fill_the_commit(self):
+        app = ROOT / "app/android/app"
+        manifest = (app / "src/main/AndroidManifest.xml").read_text()
+        self.assertIn(f'android:name="{checker.COMMIT_KEY}"', manifest)
+        self.assertIn('android:value="${buildCommit}"', manifest)
+        gradle = (app / "build.gradle.kts").read_text()
+        self.assertIn('manifestPlaceholders["buildCommit"]', gradle)
 
     def test_the_mock_id_has_its_suffix(self):
         text = RECORDED.replace("ir.gameone.game_app.DYNAMIC", "x.DYNAMIC")
