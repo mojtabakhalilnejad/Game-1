@@ -27,6 +27,8 @@ def result(**kwargs):
         "look_settled": look,
         "samples": 9,
         "seconds": 1.5,
+        "after_seconds": 0.4,
+        "after_late": False,
     }
     return {
         "download": 10,
@@ -277,6 +279,85 @@ class InstallTest(VerifiedCase):
         self.assertEqual(found["kept"], 0)
         self.assertEqual(len(problems), 1)
         self.assertIn("junk", problems[0])
+
+
+class ReadAfterTest(VerifiedCase):
+    def install(self, delay, repeats=0, fails=False):
+        """install() whose reading after pm install takes delay seconds."""
+        clock = [100.0]
+        reads = []
+
+        def pm_install(*args, **kwargs):
+            clock[0] += 30  # Not part of the delay.
+            return True
+
+        def read_free(device):
+            reads.append(device)
+            if len(reads) == 2:
+                clock[0] += delay
+                measure.retries += repeats
+                if fails:
+                    raise measure.smoke.SmokeFailure("no df")
+            return 1000
+
+        def popen(args, stdout):
+            stdout.write(b"/dev/a 9 1 500 1% /data\n")
+            stdout.flush()
+            return mock.Mock(**{"poll.return_value": 0})
+
+        printed = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(measure, "retries", 2),  # Earlier ones do not count.
+            mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
+            mock.patch.object(measure.smoke, "adb"),
+            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "ask", side_effect=pm_install),
+            mock.patch.object(measure, "read_free", side_effect=read_free),
+            mock.patch.object(measure, "settle", return_value=(900, True, 3)),
+            mock.patch.object(measure, "look", return_value={}),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+            contextlib.redirect_stdout(printed),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            found = measure.install("a", pathlib.Path(out), "/dev/a", "p", [])
+        text = measure.table("27", {"myket": {"compressed": {"install": found}}})
+        rows = {
+            title: line.partition(title)[2].split()
+            for line in text.splitlines()
+            for title in ("install: kept, right after", "install: read after, seconds")
+            if title in line
+        }
+        return found, printed.getvalue(), list(rows.values())
+
+    def test_normal(self):
+        found, printed, rows = self.install(measure.LATE_SECONDS)
+        self.assertEqual(found["after_seconds"], measure.LATE_SECONDS)
+        self.assertFalse(found["after_late"])
+        self.assertNotIn("late", printed)
+        self.assertEqual(rows, [["failed", "0"], ["failed", "5.0"]])
+
+    def test_late_by_repeat(self):
+        found, printed, rows = self.install(1, repeats=1)
+        self.assertTrue(found["after_late"])
+        self.assertEqual(found["kept"], 0)
+        self.assertIn("late: free space was read 1.0 s", printed)
+        self.assertIn("1 repeats", printed)
+        self.assertEqual(rows, [["failed", "late"], ["failed", "1.0", "late"]])
+
+    def test_late_by_time(self):
+        found, printed, rows = self.install(200)
+        self.assertEqual(found["after_seconds"], 200)
+        self.assertTrue(found["after_late"])
+        self.assertIn("200.0 s after pm install ended, 0 repeats", printed)
+        self.assertEqual(rows, [["failed", "late"], ["failed", "200.0", "late"]])
+
+    def test_a_failed_reading(self):
+        found, printed, rows = self.install(200, repeats=2, fails=True)
+        self.assertIsNone(found["after_seconds"])
+        self.assertFalse(found["after_late"])
+        self.assertNotIn("late", printed)
+        self.assertEqual(rows, [["failed", "failed"]] * 2)
 
 
 class SettleTest(unittest.TestCase):

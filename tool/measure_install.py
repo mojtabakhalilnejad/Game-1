@@ -38,6 +38,11 @@ diagnostics say "unknown" when they cannot be read and do
 not fail the run. In their sizes, "left" is blocks in use and "deleted but open"
 is the length of each file, counted once.
 
+The time from the end of `pm install` until the reading "right after" it
+returned is reported ("read after, seconds"). If that reading needed a repeat
+(see below) or took over LATE_SECONDS, it is marked "late": it is then not an
+immediate measurement. That alone does not fail the run.
+
 The APK to install is copied to /data/local/tmp before the first reading and
 removed after the last one, so it cancels out of peak use and "kept", and it is
 not in any installed size. A phone needs room for that download too.
@@ -97,6 +102,11 @@ SAMPLER = (
     "df -k /data | tail -n 1; sleep 0.05; i=$((i+1)); done"
 )
 SETTLE_SECONDS = 10
+# The "right after" free space reading is late above this many seconds from the
+# end of `pm install`. Normally only the sampler's end (it looks for its stop
+# file every 0.05 s), `sync` and `df` lie between, which should take well under
+# this; more means something stalled.
+LATE_SECONDS = 5
 # How often ask_read() asks a probe that gets no answer, and the pause between.
 READ_ATTEMPTS = 3
 READ_PAUSE = 0.5
@@ -619,9 +629,24 @@ def install(apk, out, device, package, problems, update=False):
             if sampler.poll() is None:
                 sampler.kill()
                 sampler.wait()
-    # If df gets no answer and is asked again (ask_read), this "right after"
-    # reading is up to about a second later than it would have been.
+    # This "right after" reading can come much later than the install ended: a
+    # df without an answer is asked again only after the emulator is verified
+    # again (ask_read), which can take minutes. So the delay is measured.
+    asked = retries
     after = attempt(problems, f"{name}, free space after", read_free, device)
+    after_seconds, late = None, False
+    if after is not None:
+        delay = time.monotonic() - start - seconds
+        after_seconds = round(delay, 1)
+        repeated = retries - asked
+        late = repeated > 0 or delay > LATE_SECONDS
+        if late:
+            print(
+                f"MEASURE-DIAG {out.name} {name}, right after: late: free space "
+                f"was read {after_seconds} s after pm install ended, "
+                f"{repeated} repeats",
+                flush=True,
+            )
     right_after = look(package, f"{out.name} {name}, right after")
     settled = stable = waited = None
     if after is not None:
@@ -663,6 +688,8 @@ def install(apk, out, device, package, problems, update=False):
         "look_settled": later,
         "samples": None if seen is None else len(seen),
         "seconds": round(seconds, 1),
+        "after_seconds": after_seconds,
+        "after_late": late,
     }
 
 
@@ -874,9 +901,16 @@ def space_rows(step):
             if result[step].get(f"released_{when}"):
                 return "distorted"
             found = result[step][key]
-            return unread if found is None else found
+            if found is None:
+                return unread
+            late = when == "right_after" and result[step]["after_late"]
+            return "late" if late else found
 
         return value
+
+    def read_after(result):
+        found = result[step]["after_seconds"]
+        return f"{found} late" if result[step]["after_late"] else found
 
     return (
         (f"{step}: peak use, at least", lambda r: r[step]["peak"]),
@@ -890,6 +924,7 @@ def space_rows(step):
         (f"{step}: deleted but open, later", diag(["look_settled", "held_bytes"])),
         (f"{step}: samples", lambda r: r[step]["samples"]),
         (f"{step}: seconds", lambda r: r[step]["seconds"]),
+        (f"{step}: read after, seconds", read_after),
     )
 
 
