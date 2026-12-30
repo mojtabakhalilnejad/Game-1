@@ -485,7 +485,9 @@ class RealToolsTest(unittest.TestCase):
                 # Stands in for the debug signature of a real input.
                 subprocess.run(
                     [BUILD_TOOLS_DIR / "apksigner", "sign", "--ks", keys[0] / "mock.p12",
-                     "--ks-pass", f"file:{keys[0] / 'keystore.password'}", apk],
+                     "--ks-pass", f"file:{keys[0] / 'keystore.password'}",
+                     # Else it leaves an .idsig file beside the APK.
+                     "--v4-signing-enabled", "false", apk],
                     check=True,
                 )  # fmt: skip
             secrets = {
