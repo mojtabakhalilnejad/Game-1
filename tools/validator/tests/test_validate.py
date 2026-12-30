@@ -787,5 +787,102 @@ class StrictJsonVectorTest(unittest.TestCase):
             with self.subTest(vector["name"]):
                 self.assertEqual(vector["verdict"], self.verdict(vector["text"]))
 
+class ScoringTest(unittest.TestCase):
+    """The optional report card. The fixture's two endings follow one report."""
+
+    # The fixture and helpers of ValidatorTest, without running its tests again.
+    write, run_it, assertCode, codes, message, node, options, puzzle = (
+        ValidatorTest.write, ValidatorTest.run_it, ValidatorTest.assertCode,
+        ValidatorTest.codes, ValidatorTest.message, ValidatorTest.node,
+        ValidatorTest.options, ValidatorTest.puzzle)
+
+    def setUp(self):
+        ValidatorTest.setUp(self)
+        self.case["case"]["engine"]["min"] = "0.1.1"
+        self.case["scoring"] = {"version": 1, "sections": [
+            {"id": "work", "title_key": "t.x", "criteria": [
+                self.criterion("safe", 40, {"wrong_answers_at_most":
+                                            {"puzzle": "safe", "count": 0}}),
+                self.criterion("asked", 30, {"flag": "asked", "op": "gte", "value": 2}),
+                self.criterion("report", 30, {"report_correct": ["who", "why"]})]}]}
+        self.options()[0]["once"] = False
+
+    def criterion(self, ident, points, when):
+        return {"id": ident, "points": points, "when": when, "met_key": "t.x"}
+
+    def criteria(self):
+        return self.case["scoring"]["sections"][0]["criteria"]
+
+    def unreachable(self):
+        report, _ = self.run_it()
+        return [f["message"] for f in report.findings if f["code"] == "SCORE_UNREACHABLE"]
+
+    def test_valid_rubric(self):
+        self.assertEqual(self.codes(), [])
+
+    def test_points_and_text(self):
+        self.criteria()[0]["points"] = 41
+        self.criteria()[0]["missed_key"] = "t.gone"
+        self.assertCode("SCORE_TOTAL")
+        self.assertCode("TEXT_MISSING")
+
+    def test_criteria_that_exclude_each_other(self):
+        # Each can be met, but the option that gives the note closes the other.
+        self.criteria()[0]["when"] = {"has_evidence": "note"}
+        self.criteria()[1]["when"] = {"not": {"has_evidence": "note"}}
+        always = {"flag": "asked", "op": "gte", "value": 0}
+        self.options()[1]["when"] = self.node("check")["cases"][0]["when"] = always
+        (message,) = self.unreachable()
+        self.assertIn("not met together with the rest: ", message)
+
+    def test_criterion_never_met(self):
+        # "bad" is visited only after the report, which is too late.
+        self.message("after", "lose")
+        self.puzzle(1)["outcomes"][1]["next"] = "after"
+        self.criteria()[1]["when"] = {"visited": "after"}
+        (message,) = self.unreachable()
+        self.assertIn("never met: asked", message)
+
+    def test_judged_at_the_ending_without_an_accusation(self):
+        self.case["puzzles"].pop()
+        self.case["nodes"] = [n for n in self.case["nodes"] if n["id"] not in ("blame", "lose")]
+        self.case["endings"].pop()
+        self.node("check")["cases"][0]["next"] = "win"
+        self.criteria()[2]["when"] = {"visited": "win"}
+        self.assertEqual(self.codes(), [])
+
+    def add_route_without_report(self):
+        self.options().append({"id": "leave", "text_key": "t.x", "next": "left"})
+        self.case["nodes"].append({"id": "left", "type": "ending", "ending": "good"})
+        self.criteria()[0]["when"] = {"visited": "left"}
+
+    def test_full_marks_only_without_a_report(self):
+        self.add_route_without_report()
+        self.criteria()[2]["when"] = {"has_evidence": "note"}
+        self.assertEqual(self.codes(), [])
+
+    def test_report_is_never_right_without_one(self):
+        self.add_route_without_report()
+        (message,) = self.unreachable()
+        self.assertIn("not met together with the rest: ", message)
+
+    def test_score_conditions_not_inside_not(self):
+        for when in ({"report_correct": ["who"]},
+                     {"wrong_answers_at_most": {"puzzle": "safe", "count": 0}},
+                     {"all": [{"any": [{"report_correct": ["who"]}]}]}):
+            with self.subTest(when=when):
+                self.criteria()[0]["when"] = {"not": when}
+                self.assertCode("SCHEMA")
+
+    def test_scoring_needs_a_new_enough_engine(self):
+        for low, refused in (("0.1.0", True), ("0.0.9", True), ("0.1.1", False),
+                             ("0.1.10", False)):
+            with self.subTest(low):
+                self.case["case"]["engine"]["min"] = low
+                report, _ = self.run_it(engine="0.1.10")
+                self.assertEqual(["SCORE_ENGINE_MIN"] if refused else [],
+                                 [f["code"] for f in report.findings])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -334,7 +334,7 @@ def scenario(seed):
         built.append({"id": "n_door", "type": "call", "from": "ch_x",
                       "transcript_key": "t.x", "next": "n_loop"})
         start = "n_door"
-    return {
+    package = {
         "schema_version": "0.1.0",
         "case": {"id": "gen", "version": "1.0.0",
                  "engine": {"min": "0.1.0", "max_exclusive": "0.2.0"},
@@ -357,6 +357,36 @@ def scenario(seed):
         "endings": [{"id": e, "kind": "full", "title_key": "t.x", "text_key": "t.x"}
                     for e in endings],
     }
+    # Last, so that it does not change what else a seed produces.
+    accusations = [p for p in puzzles if p["type"] == "accusation"]
+    if len(accusations) <= 1 and r.random() < 0.6:
+        def scored(depth=0):
+            pick = r.randrange(6 if depth < 1 else 4)
+            solvable = [p["id"] for p in puzzles if p["type"] != "accusation"]
+            if pick == 0 and accusations:
+                return {"report_correct": ["fd_a"]}
+            if pick == 1 and solvable:
+                return {"wrong_answers_at_most": {"puzzle": r.choice(solvable), "count": 0}}
+            if pick == 4:
+                return {"not": condition()}
+            if pick == 5:
+                return {"all": [scored(depth + 1), scored(depth + 1)]}
+            return condition()
+        package["case"]["engine"]["min"] = validate.SCORE_ENGINE_MIN
+        package["scoring"] = {"version": 1, "sections": [
+            {"id": "sc_a", "title_key": "t.x", "criteria": [
+                {"id": "cr_a", "points": 60, "when": scored()},
+                {"id": "cr_b", "points": 40, "when": scored()}]}]}
+        # Chance alone seldom ends a case with a report both with and without
+        # one, so offer each way at the start.
+        if accusations and start == nodes[0]:
+            built.append({"id": "n_fork", "type": "choice", "thread": "th_a", "options": [
+                {"id": "op_in", "text_key": "t.x", "next": start},
+                {"id": "op_report", "text_key": "t.x", "next": "n_report"},
+                {"id": "op_out", "text_key": "t.x", "next": "n_end_b"}]})
+            built.append({"id": "n_report", "type": "puzzle", "puzzle": accusations[0]["id"]})
+            package["case"]["start_node"] = "n_fork"
+    return package
 
 
 def scenarios(first, last):
@@ -477,7 +507,34 @@ def enrich(base):
     case["nodes"][0]["asset"] = "as_one"
     case["nodes"][1]["asset"] = "as_one"
     case["puzzles"][0]["normalize_digits"] = False
+    criterion = lambda i, points, when: {
+        "id": i, "points": points, "when": when, "met_key": "t.met", "missed_key": "t.missed"}
+    case["case"]["engine"]["min"] = validate.SCORE_ENGINE_MIN
+    case["scoring"] = {"version": 1, "sections": [
+        {"id": "sc_one", "title_key": "t.sc", "criteria": [
+            criterion("cr_solved", 40, {"all": [
+                {"puzzle_solved": "pz_code"},
+                {"wrong_answers_at_most": {"puzzle": "pz_code", "count": 1}}]}),
+            criterion("cr_report", 30, {"report_correct": ["f_one", "f_two"]})]},
+        {"id": "sc_two", "title_key": "t.sc", "criteria": [
+            criterion("cr_world", 30, {"any": [
+                {"not": {"has_evidence": "ev_three"}},
+                {"flag": "fx_count", "op": "gte", "value": 1},
+                {"visited": "n_image"}]})]}]}
     return case
+
+
+def score_rules(case):
+    """(name, ops) for the rules of a rubric that no single damaged field reaches."""
+    yield "engine before scores", [["set", ["case", "engine", "min"], "0.1.0"]]
+    when = ["scoring", "sections", 1, "criteria", 0, "when"]
+    report = {"report_correct": ["f_one"]}
+    wrong = {"wrong_answers_at_most": {"puzzle": "pz_code", "count": 0}}
+    for name, child in (("report", report), ("wrong answers", wrong),
+                        ("nested report", {"all": [{"any": [report]}]}),
+                        ("nested wrong answers", {"not": wrong}),
+                        ("play condition", {"not": {"has_evidence": "ev_one"}})):
+        yield f"not around {name}", [["set", when, {"not": child}]]
 
 
 def judge(case):
@@ -493,9 +550,12 @@ def mutation_results(base):
         for what, ops in mutations(case):
             # The enriched copy only where it differs from the fixture.
             if name == "enriched" and not what.startswith(
-                    ("case/access", "characters/0", "flags/0", "nodes/0", "puzzles/0")):
+                    ("case/access", "case/engine", "characters/0", "flags/0", "nodes/0", "puzzles/0",
+                     "scoring")):
                 continue
             found.append({"name": f"{name}: {what}", "base": name, "ops": ops})
+    found += [{"name": f"enriched: {what}", "base": "enriched", "ops": ops}
+              for what, ops in score_rules(bases["enriched"])]
     # Checking the schema is slow enough to be worth several processes.
     with ProcessPoolExecutor() as pool:
         cases = (apply(bases[m["base"]], m["ops"]) for m in found)

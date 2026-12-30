@@ -157,6 +157,10 @@ class Playthrough {
   /// replayed; [state] after them was this.
   final ({int steps, GameState state})? _base;
 
+  /// Whether part of [history] was played on another case or engine version,
+  /// so it cannot be replayed from the start.
+  bool get hasReplayBase => _base != null;
+
   /// The accepted actions, oldest first.
   List<GameAction> get journal => [
     for (final step in history.skip(1)) step.action!,

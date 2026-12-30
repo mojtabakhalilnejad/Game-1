@@ -2,9 +2,9 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "engine": {
-   "min": "0.1.0",
+   "min": "0.1.1",
    "max_exclusive": "0.2.0"
   },
   "title_key": "case.title",
@@ -134,7 +134,7 @@
   {
    "id": "motive_name",
    "initial": false,
-   "note": "The player named the painter's name as the motive; nothing reads it yet and no ending depends on it"
+   "note": "The player named the painter's name as the motive; only the score reads it, no ending depends on it"
   }
  ],
  "evidence": [
@@ -2248,5 +2248,225 @@
    "title_key": "end.end_wrong.title",
    "text_key": "end.end_wrong.text"
   }
- ]
+ ],
+ "scoring": {
+  "version": 1,
+  "sections": [
+   {
+    "id": "sc_clues",
+    "title_key": "score.sc_clues.title",
+    "criteria": [
+     {
+      "id": "cr_core",
+      "points": 10,
+      "when": {
+       "all": [
+        {
+         "has_evidence": "ev_painting_wall"
+        },
+        {
+         "has_evidence": "ev_empty_frame"
+        },
+        {
+         "has_evidence": "ev_tile"
+        },
+        {
+         "has_evidence": "ev_outage_notice"
+        },
+        {
+         "has_evidence": "ev_lock_log"
+        },
+        {
+         "has_evidence": "ev_camera_still"
+        },
+        {
+         "has_evidence": "ev_laleh_voice"
+        },
+        {
+         "has_evidence": "ev_photo_before"
+        },
+        {
+         "has_evidence": "ev_photo_after"
+        },
+        {
+         "has_evidence": "ev_kiumars_receipt"
+        },
+        {
+         "has_evidence": "ev_courier_slip"
+        }
+       ]
+      },
+      "met_key": "score.cr_core.met",
+      "missed_key": "score.cr_core.missed"
+     },
+     {
+      "id": "cr_sina",
+      "points": 5,
+      "when": {
+       "visited": "p_sina_laleh"
+      },
+      "met_key": "score.cr_sina.met",
+      "missed_key": "score.cr_sina.missed"
+     },
+     {
+      "id": "cr_kiumars",
+      "points": 5,
+      "when": {
+       "visited": "p_k_name2"
+      },
+      "met_key": "score.cr_kiumars.met",
+      "missed_key": "score.cr_kiumars.missed"
+     },
+     {
+      "id": "cr_note",
+      "points": 5,
+      "when": {
+       "has_evidence": "ev_backing_note"
+      },
+      "met_key": "score.cr_note.met",
+      "missed_key": "score.cr_note.missed"
+     }
+    ]
+   },
+   {
+    "id": "sc_puzzles",
+    "title_key": "score.sc_puzzles.title",
+    "criteria": [
+     {
+      "id": "cr_lock",
+      "points": 4,
+      "when": {
+       "puzzle_solved": "pz_lock_code"
+      }
+     },
+     {
+      "id": "cr_lock_bonus",
+      "points": 2,
+      "when": {
+       "wrong_answers_at_most": {
+        "puzzle": "pz_lock_code",
+        "count": 1
+       }
+      },
+      "missed_key": "score.cr_lock_bonus.missed"
+     },
+     {
+      "id": "cr_timeline",
+      "points": 4,
+      "when": {
+       "puzzle_solved": "pz_timeline"
+      }
+     },
+     {
+      "id": "cr_timeline_bonus",
+      "points": 2,
+      "when": {
+       "wrong_answers_at_most": {
+        "puzzle": "pz_timeline",
+        "count": 1
+       }
+      },
+      "missed_key": "score.cr_timeline_bonus.missed"
+     },
+     {
+      "id": "cr_alibi",
+      "points": 4,
+      "when": {
+       "puzzle_solved": "pz_alibi"
+      }
+     },
+     {
+      "id": "cr_alibi_bonus",
+      "points": 2,
+      "when": {
+       "wrong_answers_at_most": {
+        "puzzle": "pz_alibi",
+        "count": 1
+       }
+      },
+      "missed_key": "score.cr_alibi_bonus.missed"
+     },
+     {
+      "id": "cr_compare",
+      "points": 5,
+      "when": {
+       "puzzle_solved": "pz_compare"
+      }
+     },
+     {
+      "id": "cr_compare_bonus",
+      "points": 2,
+      "when": {
+       "wrong_answers_at_most": {
+        "puzzle": "pz_compare",
+        "count": 1
+       }
+      },
+      "missed_key": "score.cr_compare_bonus.missed"
+     }
+    ]
+   },
+   {
+    "id": "sc_culprit",
+    "title_key": "score.sc_culprit.title",
+    "criteria": [
+     {
+      "id": "cr_who",
+      "points": 25,
+      "when": {
+       "report_correct": [
+        "f_who"
+       ]
+      },
+      "met_key": "score.cr_who.met",
+      "missed_key": "score.cr_who.missed"
+     }
+    ]
+   },
+   {
+    "id": "sc_proof",
+    "title_key": "score.sc_proof.title",
+    "criteria": [
+     {
+      "id": "cr_swap",
+      "points": 15,
+      "when": {
+       "report_correct": [
+        "f_who",
+        "f_what",
+        "f_proof"
+       ]
+      },
+      "met_key": "score.cr_swap.met",
+      "missed_key": "score.cr_swap.missed"
+     },
+     {
+      "id": "cr_motive",
+      "points": 10,
+      "when": {
+       "all": [
+        {
+         "flag": "motive_name",
+         "op": "eq",
+         "value": true
+        },
+        {
+         "any": [
+          {
+           "has_evidence": "ev_backing_note"
+          },
+          {
+           "visited": "p_k_name"
+          }
+         ]
+        }
+       ]
+      },
+      "met_key": "score.cr_motive.met",
+      "missed_key": "score.cr_motive.missed"
+     }
+    ]
+   }
+  ]
+ }
 }

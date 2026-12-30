@@ -186,6 +186,9 @@ Map<String, T> _byId<T>(List<T> items, String Function(T) id, String path) {
 
 const _imageSuffixes = ['.webp', '.png', '.jpg', '.jpeg'];
 
+/// The first engine that gives a score.
+const _scoreEngineMin = '0.1.1';
+
 class _Loader {
   _Loader(this.engine);
 
@@ -282,6 +285,9 @@ class _Loader {
       (e) => e.id,
       'endings',
     );
+    final scoring = root.has('scoring')
+        ? _scoring(root.object('scoring'))
+        : null;
     root.done();
 
     _checkReferences({
@@ -308,7 +314,9 @@ class _Loader {
       nodes: nodes,
       puzzles: puzzles,
       endings: endings,
+      scoring: scoring,
     );
+    _checkScoring(scenario);
     _checkPuzzleNodes(scenario);
     _checkComparedPictures(scenario);
     _checkFlagTypes(scenario);
@@ -447,15 +455,40 @@ class _Loader {
     o.has('asset') ? o.ref('asset', 'assets') : null,
   );
 
-  Condition _condition(Object? json, String path) {
+  /// With [score], the conditions of a score criterion are allowed too, but
+  /// not inside `not`: a score assumes that doing better never loses points.
+  Condition _condition(Object? json, String path, {bool score = false}) {
     final o = _Obj(json, path, refs);
     final Condition result;
+    Condition inner(Object? json, String path) =>
+        _condition(json, path, score: score);
     if (o.has('all')) {
-      result = AllOf(o.list('all', _condition, min: 1));
+      result = AllOf(o.list('all', inner, min: 1));
     } else if (o.has('any')) {
-      result = AnyOf(o.list('any', _condition, min: 1));
+      result = AnyOf(o.list('any', inner, min: 1));
     } else if (o.has('not')) {
       result = Not(_condition(o.take('not'), o.at('not')));
+    } else if (score && o.has('wrong_answers_at_most')) {
+      final wrong = o.object('wrong_answers_at_most');
+      final count = wrong.value<int>('count');
+      if (count < 0) {
+        _fail(
+          ScenarioError.invalidValue,
+          wrong.at('count'),
+          'must not be negative',
+        );
+      }
+      result = WrongAnswersAtMost(wrong.ref('puzzle', 'puzzles'), count);
+      wrong.done();
+    } else if (score && o.has('report_correct')) {
+      // Checked against the accusation's fields by _checkScoring.
+      final fields = o.list(
+        'report_correct',
+        (item, path) => _match(item, path, _idPattern),
+        min: 1,
+      );
+      _byId(fields, (f) => f, o.at('report_correct'));
+      result = ReportCorrect(fields);
     } else if (o.has('flag')) {
       result = FlagIs(
         o.ref('flag', 'flags'),
@@ -473,6 +506,113 @@ class _Loader {
     }
     o.done();
     return result;
+  }
+
+  int _positive(_Obj o, String key) {
+    final v = o.value<int>(key);
+    if (v >= 1) return v;
+    _fail(ScenarioError.invalidValue, o.at(key), 'must be at least 1');
+  }
+
+  Scoring _scoring(_Obj o) {
+    final version = _positive(o, 'version');
+    final sections = o.objects('sections', (s) {
+      return ScoreSection(
+        s.id('id'),
+        s.textKey('title_key'),
+        s.objects(
+          'criteria',
+          (c) => ScoreCriterion(
+            c.id('id'),
+            _positive(c, 'points'),
+            _condition(c.take('when'), c.at('when'), score: true),
+            metKey: c.has('met_key') ? c.textKey('met_key') : null,
+            missedKey: c.has('missed_key') ? c.textKey('missed_key') : null,
+          ),
+          min: 1,
+        ),
+      );
+    }, min: 1);
+    o.done();
+    final criteria = [for (final s in sections) ...s.criteria];
+    _byId(sections, (s) => s.id, o.at('sections'));
+    _byId(criteria, (c) => c.id, o.at('sections'));
+    // Each is checked first, so that the sum cannot wrap round to the total.
+    var left = scoreTotal;
+    for (final c in criteria) {
+      left = c.points > left ? -1 : left - c.points;
+      if (left < 0) break;
+    }
+    if (left != 0) {
+      _fail(
+        ScenarioError.invalidValue,
+        o.at('sections'),
+        'the points of all criteria must add up to $scoreTotal',
+      );
+    }
+    return Scoring(version, sections);
+  }
+
+  /// A score speaks of one report: the state just before it, and its fields.
+  /// So a scored case has at most one accusation puzzle.
+  void _checkScoring(Scenario s) {
+    final scoring = s.scoring;
+    if (scoring == null) return;
+    if (compareVersions(s.info.engineMin, _scoreEngineMin) < 0) {
+      _fail(
+        ScenarioError.invalidValue,
+        'case.engine.min',
+        'a scored case needs engine.min $_scoreEngineMin or higher',
+      );
+    }
+    final accusations = s.puzzles.values.whereType<AccusationPuzzle>().toList();
+    if (accusations.length > 1) {
+      _fail(
+        ScenarioError.invalidPuzzle,
+        'scoring',
+        'a scored case has at most one accusation puzzle',
+      );
+    }
+    final fields = {
+      for (final puzzle in accusations)
+        for (final field in puzzle.fields) field.id,
+    };
+    void check(Condition condition, String path) {
+      switch (condition) {
+        case AllOf(:final conditions) || AnyOf(:final conditions):
+          for (final c in conditions) {
+            check(c, path);
+          }
+        case Not(condition: final inner):
+          check(inner, path);
+        case WrongAnswersAtMost(:final puzzle):
+          if (s.puzzles[puzzle] is AccusationPuzzle) {
+            _fail(
+              ScenarioError.invalidPuzzle,
+              path,
+              "'$puzzle' is an accusation; its answers are never 'wrong'",
+            );
+          }
+        case ReportCorrect(fields: final named):
+          for (final field in named) {
+            if (!fields.contains(field)) {
+              _fail(
+                ScenarioError.missingReference,
+                path,
+                "'$field' is not a field of the accusation",
+              );
+            }
+          }
+        case FlagIs() || HasEvidence() || PuzzleIsSolved() || Visited():
+          break;
+      }
+    }
+
+    for (final section in scoring.sections) {
+      for (final criterion in section.criteria) {
+        check(criterion.when, 'scoring.${criterion.id}.when');
+      }
+    }
   }
 
   List<Effect> _effects(_Obj o, String key) =>
@@ -799,7 +939,7 @@ class _Loader {
             flag,
             sameType(flag, value) && (op == FlagOp.eq || s.flags[flag] is int),
           );
-        case HasEvidence() || PuzzleIsSolved() || Visited():
+        case HasEvidence() || PuzzleIsSolved() || Visited() || ScoreCondition():
           break;
       }
     }
@@ -838,6 +978,11 @@ class _Loader {
     }
     for (final puzzle in s.puzzles.values) {
       effects(puzzle.onSolve);
+    }
+    for (final section in s.scoring?.sections ?? const <ScoreSection>[]) {
+      for (final criterion in section.criteria) {
+        condition(criterion.when);
+      }
     }
   }
 }

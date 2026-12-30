@@ -73,7 +73,7 @@ List<GameAction> actionsFrom(Engine engine, GameState state) {
         evidence.add(id);
       case Visited(:final node):
         nodes.add(node);
-      case FlagIs() || PuzzleIsSolved() || null:
+      case FlagIs() || PuzzleIsSolved() || ScoreCondition() || null:
         break;
     }
   }

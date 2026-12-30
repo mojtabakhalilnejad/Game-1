@@ -2,6 +2,7 @@ import contextlib
 import copy
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -188,7 +189,10 @@ class LabelTest(unittest.TestCase):
     def test_labels_match_the_app(self):
         strings = (ROOT / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
         for name, label in play.LABELS.items():
-            self.assertIn(f"static const {name} = '{label}';", strings)
+            # A long label is on the line after its name.
+            self.assertRegex(
+                strings, rf"static const {name} =\s+'{re.escape(label)}';"
+            )
         for template, dart in (
             (play.SHOW_HINT, {"number": "$number", "total": "$total"}),
             (play.MOVE_UP, {"item": "$item"}),
@@ -311,7 +315,7 @@ class PlayerTest(PlayerCase):
         with self.assertRaisesRegex(smoke.SmokeFailure, "picture"):
             player.check_complete()
         self.assertEqual(
-            len(player.required()), 7 + len(CASE["puzzles"]), player.required()
+            len(player.required()), 9 + len(CASE["puzzles"]), player.required()
         )
         player.done = player.required()
         player.check_complete()
@@ -328,6 +332,52 @@ class PlayerTest(PlayerCase):
         with self.assertRaisesRegex(smoke.SmokeFailure, "placeholder"):
             player.look_at_evidence(step)
         self.assertNotIn("picture", player.done)
+
+
+class IntroAndReportTest(PlayerCase):
+    def test_the_introduction_is_read_and_passed_to_start(self):
+        labels = play.LABELS
+        screens = [
+            dump(button(labels["startCase"])),
+            dump(node(labels["introFirstTitle"]), button(labels["introNext"], 200, 300)),
+            dump(node("page two"), button(labels["introNext"], 300, 400)),
+            dump(button(labels["introStart"], 400, 500)),
+            dump(node("the case")),
+        ]
+        phone = FakePhone(
+            screens,
+            lambda at, command: at + 1 if command[1] == "tap" else at,
+        )
+        player = self.player(phone)
+        player.go("the case", lambda s: s.line("the case"))
+        self.assertIn("intro", player.done)
+
+    def test_an_old_build_without_one_starts_the_case_at_once(self):
+        phone = FakePhone(
+            [dump(button(play.LABELS["startCase"])), dump(node("the case"))],
+            lambda at, command: 1 if command[1] == "tap" else at,
+        )
+        player = self.player(phone)
+        player.go("the case", lambda s: s.line("the case"))
+        self.assertNotIn("intro", player.done)
+
+    def card(self, text, may_lack_score):
+        player = self.player(FakePhone([dump(node(text))]))
+        player.report_card(may_lack_score)
+        return player.done
+
+    def test_the_report_card_needs_a_total(self):
+        self.assertIn("report card", self.card("۸۳ از ۱۰۰", False))
+        for text in ("۲۵ از ۲۵", play.LABELS["reportOldVersion"]):
+            with self.assertRaisesRegex(smoke.SmokeFailure, "total"):
+                self.card(text, False)
+
+    def test_an_older_game_may_say_it_has_none(self):
+        self.assertNotIn(
+            "report card", self.card(play.LABELS["reportOldVersion"], True)
+        )
+        with self.assertRaisesRegex(smoke.SmokeFailure, "total"):
+            self.card("nothing", True)
 
 
 class MainTest(unittest.TestCase):

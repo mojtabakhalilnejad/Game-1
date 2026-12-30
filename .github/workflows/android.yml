@@ -529,6 +529,7 @@ jobs:
           sparse-checkout: |
             scenarios
             app/lib/ui
+            packages/engine/lib/src
       - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
         if: steps.previous.outputs.found == 'true'
         with:
