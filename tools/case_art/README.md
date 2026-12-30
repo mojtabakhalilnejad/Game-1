@@ -1,6 +1,6 @@
 # Case art
 
-Draws the eight pictures of case 1 (roadmap task 11) into
+Draws the nine pictures of case 1 (roadmap task 11) into
 `scenarios/nilan-folio/assets/images/`. SPOILERS: the scripts draw the clues.
 
 ```sh
@@ -24,7 +24,7 @@ commit them together.
 | `make.js` | Fonts, size limits, lettering checked against `locales/fa.json`, WebP output without metadata |
 | `lib.js` | Noise, paper and wood surfaces, light from the right, text |
 | `folio.js` | The before and after page |
-| `scenes.js` | Empty frame, tile, camera still |
+| `scenes.js` | Empty frame, painting on the wall, tile, camera still |
 | `papers.js` | Receipt, courier slip, note on the backing |
 
 Rules for what each picture shows are in `docs/narrative/case-01-media.md`.

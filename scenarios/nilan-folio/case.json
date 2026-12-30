@@ -2,7 +2,7 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "engine": {
    "min": "0.1.0",
    "max_exclusive": "0.2.0"
@@ -61,6 +61,13 @@
   }
  ],
  "assets": [
+  {
+   "id": "img_painting_wall",
+   "kind": "image",
+   "path": "assets/images/painting_wall.webp",
+   "alt_key": "asset.img_painting_wall",
+   "status": "final"
+  },
   {
    "id": "img_empty_frame",
    "kind": "image",
@@ -123,9 +130,21 @@
    "id": "trust_laleh",
    "initial": 0,
    "note": ">= 1 (more respectful than not) makes Laleh share ev_backing_note"
+  },
+  {
+   "id": "motive_name",
+   "initial": false,
+   "note": "The player named the painter's name as the motive; nothing reads it yet and no ending depends on it"
   }
  ],
  "evidence": [
+  {
+   "id": "ev_painting_wall",
+   "kind": "photo",
+   "title_key": "ev.ev_painting_wall.title",
+   "body_key": "ev.ev_painting_wall.body",
+   "asset": "img_painting_wall"
+  },
   {
    "id": "ev_empty_frame",
    "kind": "photo",
@@ -337,6 +356,36 @@
    "thread": "th_taraneh",
    "from": "taraneh",
    "text_key": "node.c1_03",
+   "next": "c1_w1"
+  },
+  {
+   "id": "c1_w1",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_w1",
+   "next": "c1_w2"
+  },
+  {
+   "id": "c1_w2",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_w2",
+   "asset": "img_painting_wall",
+   "effects": [
+    {
+     "add_evidence": "ev_painting_wall"
+    }
+   ],
+   "next": "c1_w3"
+  },
+  {
+   "id": "c1_w3",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.c1_w3",
    "next": "c1_ch1"
   },
   {
@@ -1090,6 +1139,27 @@
    "thread": "th_sina",
    "from": "sina",
    "text_key": "node.p_11",
+   "next": "p_sbr"
+  },
+  {
+   "id": "p_sbr",
+   "type": "branch",
+   "cases": [
+    {
+     "when": {
+      "visited": "p_09a"
+     },
+     "next": "p_sina_laleh"
+    }
+   ],
+   "else": "p_12"
+  },
+  {
+   "id": "p_sina_laleh",
+   "type": "message",
+   "thread": "th_sina",
+   "from": "sina",
+   "text_key": "node.p_sina_laleh",
    "next": "p_12"
   },
   {
@@ -1124,7 +1194,7 @@
     {
      "id": "o_p_k_soft",
      "text_key": "opt.o_p_k_soft",
-     "next": "p_15"
+     "next": "p_k_soft"
     },
     {
      "id": "o_p_k_hard",
@@ -1132,6 +1202,14 @@
      "next": "p_15"
     }
    ]
+  },
+  {
+   "id": "p_k_soft",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.p_k_soft",
+   "next": "p_15"
   },
   {
    "id": "p_15",
@@ -1160,6 +1238,35 @@
    "thread": "th_kiumars",
    "from": "kiumars",
    "text_key": "node.p_16b",
+   "next": "p_kbr"
+  },
+  {
+   "id": "p_kbr",
+   "type": "branch",
+   "cases": [
+    {
+     "when": {
+      "visited": "p_k_soft"
+     },
+     "next": "p_k_name"
+    }
+   ],
+   "else": "p_17"
+  },
+  {
+   "id": "p_k_name",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.p_k_name",
+   "next": "p_k_name2"
+  },
+  {
+   "id": "p_k_name2",
+   "type": "message",
+   "thread": "th_kiumars",
+   "from": "kiumars",
+   "text_key": "node.p_k_name2",
    "next": "p_17"
   },
   {
@@ -1675,6 +1782,65 @@
    "thread": "th_taraneh",
    "from": "taraneh",
    "text_key": "node.g_01",
+   "next": "g_why"
+  },
+  {
+   "id": "g_why",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.g_why",
+   "next": "g_why_ch"
+  },
+  {
+   "id": "g_why_ch",
+   "type": "choice",
+   "thread": "th_taraneh",
+   "options": [
+    {
+     "id": "o_why_name",
+     "text_key": "opt.o_why_name",
+     "when": {
+      "any": [
+       {
+        "has_evidence": "ev_backing_note"
+       },
+       {
+        "visited": "p_k_name"
+       }
+      ]
+     },
+     "effects": [
+      {
+       "set_flag": "motive_name",
+       "value": true
+      }
+     ],
+     "next": "g_why_ok"
+    },
+    {
+     "id": "o_why_money",
+     "text_key": "opt.o_why_money",
+     "next": "g_why_ok"
+    },
+    {
+     "id": "o_why_grudge",
+     "text_key": "opt.o_why_grudge",
+     "next": "g_why_ok"
+    },
+    {
+     "id": "o_why_unsure",
+     "text_key": "opt.o_why_unsure",
+     "next": "g_why_ok"
+    }
+   ]
+  },
+  {
+   "id": "g_why_ok",
+   "type": "message",
+   "thread": "th_taraneh",
+   "from": "taraneh",
+   "text_key": "node.g_why_ok",
    "next": "g_02"
   },
   {
@@ -1704,6 +1870,54 @@
    "thread": "th_taraneh",
    "from": "taraneh",
    "text_key": "node.e_t2",
+   "next": "e_l1"
+  },
+  {
+   "id": "e_l1",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l1",
+   "next": "e_l2"
+  },
+  {
+   "id": "e_l2",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l2",
+   "next": "e_l3"
+  },
+  {
+   "id": "e_l3",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l3",
+   "next": "e_l4"
+  },
+  {
+   "id": "e_l4",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l4",
+   "next": "e_l5"
+  },
+  {
+   "id": "e_l5",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l5",
+   "next": "e_l6"
+  },
+  {
+   "id": "e_l6",
+   "type": "message",
+   "thread": "th_laleh",
+   "from": "laleh",
+   "text_key": "node.e_l6",
    "next": "e_tbr"
   },
   {

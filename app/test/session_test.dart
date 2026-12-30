@@ -282,10 +282,8 @@ void main() {
   test('a full save refused after an update is history full too', () async {
     await SaveFiles(root.path)
         .save(bundle.scenario, fillHistory(start(), maxHistorySteps));
-    final newer = caseBundle(
-      caseJson().replaceFirst('"version": "0.3.1"', '"version": "0.3.2"'),
-    );
-    expect(newer.scenario.info.version, '0.3.2');
+    final newer = caseBundle(newerCaseJson());
+    expect(newer.scenario.info.version, isNot(bundle.scenario.info.version));
     final before = File(path('save.json')).readAsBytesSync();
     final session = GameSession(newer, SaveFiles(root.path));
     await session.open();

@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import os
 import pathlib
@@ -308,6 +309,39 @@ class UpgradeTest(unittest.TestCase):
             ],
         )
         self.player.ending.assert_called_once_with()
+        self.assertIn("0 added items checked for absence", said)
+        self.assertEqual(
+            upgrade.look_at_state.call_args.kwargs["added"], ([], [])
+        )
+
+    def test_after_the_update_only_what_was_played_is_expected(self):
+        # The new case says more, and shows a picture, before the resume point.
+        case, texts = play.load_case(play.DEFAULT_CASE)
+        added = copy.deepcopy(case)
+        nodes = {n["id"]: n for n in added["nodes"]}
+        start = added["case"]["start_node"]
+        added["evidence"].append(
+            {**added["evidence"][0], "id": "ev_later", "title_key": "t.later"}
+        )
+        added["nodes"].append(
+            {"id": "n_later", "type": "message", "text_key": "t.later",
+             "thread": nodes[start]["thread"], "from": nodes[start]["from"],
+             "effects": [{"add_evidence": "ev_later"}], "next": start}
+        )  # fmt: skip
+        added["case"]["start_node"] = "n_later"
+        new = play.plan_route(added, {**texts, "t.later": "later"})
+        kept = play.plan_route(case, {**texts, "t.later": "later"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            upgrade.check_upgrade(
+                mock.MagicMock(), "old.apk", "new.apk", self.route,
+                dict(play.LABELS), new, pathlib.Path("."), kept_route=kept,
+            )  # fmt: skip
+        stop = upgrade.middle_step(self.route)
+        resumed = upgrade.reopen.call_args.args[1]
+        self.assertIn("later", new.steps[stop].history)
+        self.assertEqual(resumed.history, self.route.steps[stop].history)
+        self.assertEqual(resumed.pictured, self.route.steps[stop].pictured)
+        self.assertEqual(upgrade.look_at_state.call_args.args[1], resumed)
 
     def test_a_rehearsal_does_not_read_as_the_real_pass(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -388,6 +422,110 @@ class StateTest(screens.PlayerCase):
         step = play.Step("choice", "n", history=["one"], pictured=[title])
         upgrade.look_at_state(player, step, "before the update")
         self.assertEqual(order[phone.at], "messages")
+
+
+class AbsenceTest(screens.PlayerCase):
+    """After the update: what the new case added before the save is not there."""
+
+    def look(self, chat, older=(), added=((), ()), history=("kept one",)):
+        """A chat, and an evidence list whose end shows only after a swipe."""
+        labels = play.LABELS
+        tabs = (
+            screens.button(labels["navMessages"], 900, 1000),
+            screens.button(labels["navEvidence"], 1000, 1100),
+        )
+
+        def evidence(*titles):
+            cards = "".join(
+                screens.button(f"{t}\nkind", 100 + 100 * i, 200 + 100 * i)
+                for i, t in enumerate(titles)
+            )
+            area = screens.node(top=100, bottom=800, scrollable=True, children=cards)
+            return screens.dump(area, *tabs)
+
+        shown = [
+            screens.dump(screens.chat(*chat)),
+            screens.dump(*tabs),
+            evidence("newest"),
+            evidence("oldest", *older),
+        ]
+
+        def on_command(at, command):
+            if command[:3] == ("input", "keyevent", "4"):
+                return 1
+            if command[:2] == ("input", "tap"):
+                return 2 if int(command[3]) > 1000 else 1
+            if command[:2] == ("input", "swipe") and at >= 2:
+                down = int(command[3]) > int(command[5])
+                return 3 if down else 2
+            return at
+
+        player = self.player(screens.FakePhone(shown, on_command))
+        player.offered = lambda step: None
+        step = play.Step(
+            "choice", "n", history=list(history), pictured=["newest", "oldest"]
+        )
+        upgrade.look_at_state(player, step, "after the update", added=added)
+
+    def test_passes_when_absent(self):
+        # The title may be said in the chat; only the list must not have it.
+        self.look(["kept one", "piece"], added=(["new one"], ["piece"]))
+
+    def test_a_new_message_that_shows_fails(self):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "message added.*new one"):
+            self.look(["sender\nnew one", "kept one"], added=(["new one"], []))
+
+    def test_a_new_title_at_the_far_end_of_the_list_fails(self):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "evidence added.*piece"):
+            self.look(["kept one"], older=["piece"], added=([], ["piece"]))
+
+    def test_nothing_new_is_no_failure(self):
+        self.look(["kept one"], older=["piece"])
+
+    def test_a_new_text_inside_a_kept_one_is_no_alarm(self):
+        kept = ["yes, at once"]
+        self.look(["sender\nyes, at once"], added=(["yes"], []), history=kept)
+        with self.assertRaisesRegex(smoke.SmokeFailure, "message added"):
+            self.look(
+                ["yes, at once", "yes"], added=(["yes"], []), history=kept
+            )
+
+    def test_a_new_text_around_a_kept_one_is_seen(self):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "message added"):
+            self.look(["yes", "yes, at once"], added=(["yes, at once"], []),
+                      history=["yes"])  # fmt: skip
+
+    def test_a_kept_piece_that_is_gone_fails(self):
+        with self.assertRaisesRegex(smoke.SmokeFailure, "'oldest' is not in"):
+            with mock.patch.object(play.Player, "swipe"):
+                self.look(["kept one"])
+
+
+class AddedByCaseOneTest(unittest.TestCase):
+    def test_the_opening_messages_and_their_picture_are_what_was_added(self):
+        """The case as it was before 0.4.0's new opening: without those nodes."""
+        case, texts = play.load_case(play.DEFAULT_CASE)
+        old = copy.deepcopy(case)
+        added = ["c1_w1", "c1_w2", "c1_w3"]
+        nodes = {n["id"]: n for n in old["nodes"]}
+        for node in old["nodes"]:
+            if node.get("next") == added[0]:
+                node["next"] = nodes[added[-1]]["next"]
+        old["nodes"] = [n for n in old["nodes"] if n["id"] not in added]
+        old["evidence"] = [
+            e for e in old["evidence"] if e["id"] != "ev_painting_wall"
+        ]
+        new_route = play.plan_route(case, texts)
+        old_route = play.plan_route(old, texts)
+        stop = upgrade.middle_step(old_route)
+        resume = upgrade.same_step(old_route, stop, new_route)
+        messages, titles = upgrade.added_items(
+            new_route.steps[resume], old_route.steps[stop]
+        )
+        self.assertEqual(
+            messages, [play.clean(texts[f"node.{ident}"]) for ident in added]
+        )
+        self.assertEqual(titles, ["تابلوی گل\u200cومرغ"])
 
 
 class LabelTest(unittest.TestCase):
