@@ -6,9 +6,14 @@ name: bundled_cases
 description: The cases bundled with the app, one data-only package per line.
 publish_to: none
 
+# access.json says which of them this build locks (docs/adr/0004-case-unlock.md).
 environment:
   sdk: ^3.14.0
 
 dependencies:
   case_nilan_folio:
     path: ../../scenarios/nilan-folio
+
+flutter:
+  assets:
+    - access.json

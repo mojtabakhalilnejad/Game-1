@@ -1,0 +1,37 @@
+# ADR 0004: Opening a locked case with a rewarded ad
+
+Status: proposed.
+
+## Decision
+The owner decided: case 1 is free without ads; another bundled case can be
+locked and is opened, for good on this phone, by watching one rewarded ad to the
+end. This step has the contract and a mock only: no SDK, no internet permission,
+no payment.
+
+- **What is locked** is `access.json` in `packages/bundled_cases`. It belongs to
+  the build, not to a case, so it changes no case version, rubric or save.
+- **Only `earned` unlocks.** A provider gives earned, dismissed, unavailable or
+  failed, once. The first deciding callback or timeout wins (`AdAttempt`); later
+  ones are ignored. One ad at a time.
+- **The unlock file** (`unlocks.json` and backup, format 1) holds case id and
+  method, nothing else. Written atomically like the profile; a newer format is
+  neither read nor overwritten. Deleting the profile keeps it.
+- **No lockout.** A case with any save file, also a damaged or set-aside one, is
+  open. If the write after a watched ad fails, the case is open while the app
+  runs, the write is retried and no second ad is asked for.
+- **A missing `access.json` locks nothing**, as before it existed.
+- **A wrong one** (not JSON, other version or kind, unknown id) fails the build
+  checks. Should it reach a phone, nothing crashes and no ad is offered: only
+  cases unlocked or played before open, and the others show a problem. That
+  includes case 1 on a new install, because the engine has no notion of a free
+  case and guessing could unlock a locked one.
+- **Store builds cannot lock** until their flavor has a real provider
+  (`tool/check_access.py`); the mock is chosen in the mock flavor only.
+
+## Consequences
+- Unlocks are lost with the app's data or a reinstall: saves are outside
+  Android's backup.
+- A kill between the reward and the write loses that ad.
+- The file is checksummed, not signed. A rooted phone can edit it.
+- A real ad SDK needs the internet permission, a privacy notice and the owner's
+  approval, in a later decision.

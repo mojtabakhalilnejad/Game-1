@@ -67,6 +67,12 @@ def main():
         head = private_cases.git(private / "engine", "rev-parse", "HEAD")
         (private / "engine.sha").write_text(head, encoding="utf-8")
         make_case(private / "cases/example")
+        # The invented case is locked, as a private build would do it.
+        locked = private_cases.case_id(private / "cases/example")
+        (private / "bundled_cases/access.json").write_text(
+            json.dumps({"access_version": 1, "locked": {locked: "rewarded_ad"}}),
+            encoding="utf-8",
+        )
         return private_cases.main([str(private), *sys.argv[1:]])
 
 

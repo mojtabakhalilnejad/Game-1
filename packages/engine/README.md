@@ -182,6 +182,12 @@ that backup and says so, and its next save renames the format 2 file to
 this version on, a save from a newer app (`newerSaveFormat`, `newerEngine`) is
 never passed over for its backup and nothing is written.
 
+## Unlocks
+[ADR 0004](../../docs/adr/0004-case-unlock.md). `UnlockFiles`, in
+`save_files.dart`, keeps which locked cases were opened in `unlocks.json` of the
+saves directory: `unlock(caseId, how:)`, `read()`. `SaveFiles.hasSave(caseId)`
+tells whether a case was played, usable save or not.
+
 ## Local profile and results
 [ADR 0003](../../docs/adr/0003-local-profile-and-scores.md). `ProfileFiles`, in
 `save_files.dart`, keeps `profile.json` and `results.json` in the saves

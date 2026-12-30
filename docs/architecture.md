@@ -77,6 +77,13 @@ The first store version sells nothing: no flavor has a billing SDK, only the Kot
 - Verification credentials cannot live in the app, so Phase 3 needs one small server function. That is the only planned backend and needs cost approval.
 - A verified purchase becomes a signed entitlement stored on the phone, so a bought case works offline. Refunds apply at the next online check.
 
+## Locked cases
+[ADR 0004](adr/0004-case-unlock.md). `access.json` of the build says which
+bundled cases need a rewarded ad; case 1 never does. `packages/billing` holds
+the pure Dart port `RewardedAds` and its mock, the engine's `UnlockFiles` stores
+what was opened, and `app/lib/access/` joins them in `CaseAccess` for the
+screens. No flavor has an ad SDK yet.
+
 ## Delivery
 - The free case ships inside the APK. Paid cases download as signed archives with a hash check.
 - **This repository is public.** Case 1 is public by decision ([ADR 0002](adr/0002-public-repository.md)). Every later case, free or paid, lives in private storage from its first commit. How it builds and is tested against this repository: [private cases](private-cases.md).
@@ -90,7 +97,7 @@ A game = app configuration (name, id, store products) + theme + list of scenario
 app/                 Flutter app: screens, themes, flavors           (Phase 1)
 packages/engine/     Pure Dart engine and save migrations            (Phase 1)
 packages/bundled_cases/  List of the cases a build bundles           (Phase 1)
-packages/billing/    Port, mock, Bazaar and Myket adapters           (mock in Phase 1)
+packages/billing/    Ports and mocks; later Bazaar and Myket adapters (ads mock only)
 packages/analytics/  Port and no-op implementation                   (Phase 3)
 scenarios/<case>/    case.json, locales/, assets/ (case 1 only; later cases are private)
 schema/              Scenario JSON Schema

@@ -5,6 +5,11 @@ publish_to: none
 environment:
   sdk: ^3.14.0
 
+# access.json says which cases this build locks. Keep both or neither.
+flutter:
+  assets:
+    - access.json
+
 dependencies:
   # Case 1, from the public checkout.
   case_nilan_folio:

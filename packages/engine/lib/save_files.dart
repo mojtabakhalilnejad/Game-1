@@ -13,6 +13,7 @@
 ///                  save.tmp           a write in progress; never read
 ///                  save.kept-N.json   refused or replaced by starting over
 /// <root>/profile.json, results.json   the local profile, written the same way
+/// <root>/unlocks.json                 opened cases, written the same way
 /// ```
 ///
 /// Data is flushed to disk before it is renamed into place. Dart cannot flush a
@@ -28,6 +29,7 @@ import 'detective_engine.dart';
 import 'src/save.dart' show readSigned, signJson;
 
 part 'src/profile_files.dart';
+part 'src/unlock_files.dart';
 
 /// The file operations the store uses, so that tests can interrupt them.
 /// Failures are [FileSystemException]s.
@@ -277,6 +279,18 @@ class SaveFiles {
       return const SaveDone();
     } on FileSystemException catch (error) {
       return SaveRefused(SaveProblem.writeFailed, '$error');
+    }
+  });
+
+  /// Whether the case has a save: the newest, the backup or one set aside,
+  /// usable or not. Null if that cannot be told.
+  Future<bool?> hasSave(String caseId) => _inTurn(() async {
+    final name = RegExp(r'[/\\]save(\.backup|\.kept-[0-9]+)?\.json$');
+    try {
+      final paths = _Paths(root, caseId);
+      return (await files.list(paths.directory)).any(name.hasMatch);
+    } on FileSystemException {
+      return null;
     }
   });
 

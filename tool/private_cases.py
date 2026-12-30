@@ -155,10 +155,11 @@ def check_keys(path, data, required, optional=()):
         raise Failed(f"{path}: keys not allowed {extra}, missing {missing}")
 
 
-def check_pubspec(path, name, own_key):
+def check_pubspec(path, name, own_key, optional=()):
     """The parts every private pubspec.yaml has; returns the value of [own_key]."""
     data = read_yaml(path)
-    check_keys(path, data, ("name", "publish_to", "environment", own_key), ("description",))
+    check_keys(path, data, ("name", "publish_to", "environment", own_key),
+               ("description", *optional))
     if data["name"] != name:
         raise Failed(f"{path}: the name must be {name}")
     if data["publish_to"] != "none":
@@ -218,9 +219,16 @@ def check_data(private):
         raise Failed("no case in cases/")
 
     listed = private / "bundled_cases"
-    if list(data_files(listed)) != ["pubspec.yaml"]:
-        raise Failed("bundled_cases/ must hold only pubspec.yaml")
-    dependencies = check_pubspec(listed / "pubspec.yaml", LIST_PACKAGE, "dependencies")
+    files = list(data_files(listed))
+    if files not in (["pubspec.yaml"], ["access.json", "pubspec.yaml"]):
+        raise Failed("bundled_cases/ must hold only pubspec.yaml and access.json")
+    dependencies = check_pubspec(listed / "pubspec.yaml", LIST_PACKAGE,
+                                 "dependencies", ("flutter",))
+    # Without the asset entry the app would not see the file and lock nothing.
+    flutter = read_yaml(listed / "pubspec.yaml").get("flutter")
+    if flutter != ({"assets": ["access.json"]} if "access.json" in files else None):
+        raise Failed("bundled_cases: keys not allowed; 'flutter' must list "
+                     "exactly access.json, and only if that file is there")
     expected = {CASE_ONE[0]: {"path": CASE_ONE[1]}}
     for name, folder in cases.items():
         expected[name] = {"path": f"../cases/{folder.name}"}
@@ -234,6 +242,21 @@ def check_data(private):
         raise Failed(f"bundled_cases must list case 1 and every folder of cases/, "
                      f"each by its path; wrong: {', '.join(wrong)}")
     return cases
+
+
+def check_access_file(private, cases):
+    """Fails unless bundled_cases/access.json, if there is one, is good."""
+    path = private / "bundled_cases/access.json"
+    if not path.exists():
+        return
+    import check_access  # here: it imports this module
+
+    ids = {case_id(folder) for folder in cases.values()}
+    ids.add(case_id(private / "engine/scenarios/nilan-folio"))
+    try:
+        check_access.locked_cases(path, ids)
+    except ValueError as error:
+        raise Failed(f"{path}: {error}") from None
 
 
 def lock_parts(text):
@@ -314,9 +337,10 @@ def pub_get(command, cwd, *options):
         run([command, "pub", "get", *options], cwd)
 
 
-def check_apks(engine, app, cases, count, commit):
+def check_apks(private, app, cases, count, commit):
     """The limits and checks of the public CI, on the [count] mock APKs of a
     private test build."""
+    engine = private / "engine"
     apks = sorted(app.glob("build/app/outputs/flutter-apk/app-*-mock-release.apk"))
     if len(apks) != count:
         raise Failed(f"expected {count} mock APKs, found {len(apks)}")
@@ -335,6 +359,9 @@ def check_apks(engine, app, cases, count, commit):
          *apks], app)
     # Every bundled case asset is one its case names, and none is missing.
     folders = [part for case in cases for part in ("--case", case)]
+    access = private / "bundled_cases/access.json"
+    if access.exists():
+        folders += ["--access", access]
     run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
 
 
@@ -346,6 +373,7 @@ def verify(private, apk=False, platform=None, number=None):
     packages = {name: folder.name for name, folder in found.items()}
     pin = check_pin(private, engine)
     check_tree(engine)
+    check_access_file(private, found)
     (engine / OVERRIDES).unlink(missing_ok=True)  # never write through a link
     (engine / OVERRIDES).write_text(OVERRIDE_TEXT, encoding="utf-8")
     allowed = (OVERRIDES, LOCK)
@@ -389,7 +417,7 @@ def verify(private, apk=False, platform=None, number=None):
              f"--dart-define=GIT_SHA={pin}"],
             app,
         )
-        check_apks(engine, app, bundled, 1 if platform else 3, pin)
+        check_apks(private, app, bundled, 1 if platform else 3, pin)
     check_tree(engine, allowed, packages)
 
 

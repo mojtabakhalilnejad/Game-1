@@ -10,6 +10,7 @@ private case here:** not on a branch, not in a pull request, not in a fork.
 ## Layout
 ```
 bundled_cases/pubspec.yaml     replaces packages/bundled_cases; lists case 1 and the private cases
+bundled_cases/access.json      optional: which cases this build locks
 engine.sha                     the public commit, 40 characters
 cases/<name>/                  pubspec.yaml, case.json, locales/, assets/
 .github/workflows/cases.yml    from ci/cases.yml.example
@@ -22,9 +23,10 @@ tool, the script refuses:
 
 - any `pubspec_overrides.yaml` on the private side. The script writes the one
   override itself, to `engine/app/`;
-- in `bundled_cases/`, anything but `pubspec.yaml`; in that file, any key but
-  `name`, `description`, `publish_to`, `environment` and `dependencies`, and any
-  dependencies but exactly case 1 (`../engine/scenarios/nilan-folio`) and one
+- in `bundled_cases/`, anything but `pubspec.yaml` and `access.json`; in the
+  pubspec, any key but `name`, `description`, `publish_to`, `environment`,
+  `dependencies` and `flutter` (exactly `assets: - access.json`, present if and
+  only if the file is), and any dependencies but exactly case 1 (`../engine/scenarios/nilan-folio`) and one
   `../cases/<name>` for every folder in `cases/`;
 - in `cases/`, anything but case folders (lower case letters, digits, `_`, `-`);
 - in a case, any file but `pubspec.yaml`, `case.json`, `locales/*.json` and
@@ -43,6 +45,17 @@ case packages, at those paths.
 
 The APK is a **private preview** for testing. It is never a release of paid
 content: how cases are sold and delivered is not decided here.
+
+## Locking a case
+`bundled_cases/access.json` ([ADR 0004](adr/0004-case-unlock.md)):
+```json
+{"access_version": 1, "locked": {"<case id>": "rewarded_ad"}}
+```
+No file, or an empty `locked`, locks nothing, so older checkouts work unchanged.
+The script refuses a bad file, an id that is not bundled, another kind and
+locking case 1. A private preview is a mock build, so its "ad" is the mock: two
+seconds, then watched. No store flavor can lock a case until it has a real
+provider (`tool/check_access.py`).
 
 ## What the private side may rely on
 | Item | Contract |
