@@ -71,14 +71,45 @@ Use the run for the commit that was reviewed for release.
 1. On GitHub, signed in: **Actions**, **android**, that green run.
 2. Under **Artifacts**, download **apk-bazaar-** (then the commit) and unzip it
    into a folder, here `download`. GitHub keeps it **14 days**.
-3. Download **symbols-bazaar-** too and keep it with the release. Without it
-   crash reports cannot be read. GitHub deletes it after 90 days.
+3. Download **symbols-bazaar-** too and unzip it into its own folder, here
+   `symbols`. Without it crash reports cannot be read. GitHub deletes it after 90
+   days. Keep it as [below](#keep-the-debug-symbols).
 4. In the same run open the job **apk (bazaar)**, then the step **Check sizes,
    store SDKs and checksums**. Near the end are lines of 64 characters followed
    by a file name. Copy the two lines ending in `arm64-v8a-bazaar-release.apk`
    and `armeabi-v7a-bazaar-release.apk` into a text file `sums.txt`.
 5. Get the signing script of the **same commit**: open that commit on GitHub,
    **Browse files**, **Code**, **Download ZIP**, and unzip it.
+
+### Keep the debug symbols
+
+In the same unzipped repository folder, for every build you publish, one command:
+
+    python3 tool/keep_symbols.py save --symbols SYMBOLS --apks DOWNLOAD --flavor bazaar --commit FULL_COMMIT --archive ARCHIVE --sdk FULL_PATH/android-sdk
+
+- `DOWNLOAD` is the unzipped `apk-bazaar-` artifact with all three APKs, not the
+  signed folder. Do this within its 14 days.
+- `FULL_COMMIT` is as in step 5.
+- `ARCHIVE` is a folder of your own, outside every copy of the repository. Keep
+  it **private** and **back it up** like the key's copies, in two places. On
+  Windows the script cannot restrict who reads it.
+
+It checks that the files fit each other and copies the symbols into
+`ARCHIVE/bazaar-VERSION-BUILD-COMMIT/`. It never overwrites an entry. Signing
+does not change what the symbols fit. To check the kept files later, or a copy:
+
+    python3 tool/keep_symbols.py check --archive ARCHIVE
+
+The check cannot tell two builds apart when only comments or blank lines differ,
+so take both artifacts from the same run.
+
+**Reading a crash trace:** save the whole trace, with its `***` header lines, as
+`trace.txt`. In the folder of the version that crashed, on a computer with the
+same Flutter version:
+
+    flutter symbolize -i trace.txt -d app.android-arm64.symbols
+
+Use `app.android-arm.symbols` for a 32-bit phone (`armeabi-v7a`).
 
 ## 5. Sign
 
