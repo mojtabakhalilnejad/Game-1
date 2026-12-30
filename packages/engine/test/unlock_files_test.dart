@@ -89,7 +89,7 @@ void main() {
     final unlocks = open();
     expect(await unlocks.unlock('case_a', how: how), isTrue);
     final bytes = file('unlocks.json').readAsBytesSync();
-    expect(await unlocks.unlock('case_a', how: 'other'), isTrue);
+    expect(await unlocks.unlock('case_a', how: how), isTrue);
     expect(file('unlocks.json').readAsBytesSync(), bytes);
     expect(names(), ['unlocks.json']);
     expect(await stored(), {'case_a': how});
@@ -108,6 +108,10 @@ void main() {
   test('a bad id or method is a programming error', () async {
     await expectLater(open().unlock('../x', how: how), throwsArgumentError);
     await expectLater(open().unlock('case_a', how: ''), throwsArgumentError);
+    await expectLater(
+      open().unlock('case_a', how: 'purchase'),
+      throwsArgumentError,
+    );
   });
 
   test('a damaged main file falls back to the backup and is kept', () async {
@@ -136,20 +140,96 @@ void main() {
     ]);
   });
 
-  test('wrong shapes with a good checksum are damage', () async {
-    for (final body in <Map<String, Object?>>[
-      {'format': 1},
-      {'format': 0, 'unlocked': <String, Object?>{}},
-      {
-        'format': 1,
-        'unlocked': {'case_a': 3},
-      },
-      {'format': 1, 'unlocked': <String, Object?>{}, 'name': 'x'},
-    ]) {
-      file('unlocks.json').writeAsBytesSync(sign(body));
-      expect((await open().read()).lost, isTrue, reason: jsonEncode(body));
-    }
-  });
+  List<int> unlocksFile(Map<String, Object?> unlocked) =>
+      sign({'format': 1, 'unlocked': unlocked});
+
+  /// [text] as a file whose checksum fits it, which [sign] cannot make for a
+  /// repeated key.
+  List<int> signedText(String text) {
+    final body = jsonDecode(text) as Map<String, Object?>;
+    final crc = (jsonDecode(utf8.decode(sign(body))) as Map)['crc32'];
+    return utf8.encode(
+      '${text.substring(0, text.length - 1)},"crc32":${jsonEncode(crc)}}',
+    );
+  }
+
+  // Each also has a good entry, which must not survive the bad one.
+  final bad = <String, List<int>>{
+    for (final (name, id) in [
+      ('an empty id', ''),
+      ('a one-letter id', 'a'),
+      ('a path as id', '../case_a'),
+      ('a capital id', 'Case_a'),
+      ('a hyphen id', 'case-a'),
+      ('an id starting with a digit', '1case'),
+      ('an id ending in a newline', 'case_b\n'),
+      ('an id too long', 'a' * 65),
+    ])
+      name: unlocksFile({'case_a': how, id: how}),
+    for (final (name, method) in <(String, Object?)>[
+      ('an unknown method', 'purchase'),
+      ('an empty method', ''),
+      ('a number as method', 3),
+      ('a null method', null),
+      ('a bool method', true),
+      ('a list method', [how]),
+      ('an object method', {'how': how}),
+    ])
+      name: unlocksFile({'case_a': how, 'case_b': method}),
+    'no format': sign({
+      'unlocked': {'case_a': how},
+    }),
+    'no unlocked': sign({'format': 1}),
+    'an extra field': sign({
+      'format': 1,
+      'unlocked': {'case_a': how},
+      'name': 'x',
+    }),
+    for (final (name, format) in <(String, Object?)>[
+      ('format 0', 0),
+      ('format as text', '1'),
+      ('format as a fraction', 1.0),
+    ])
+      name: sign({
+        'format': format,
+        'unlocked': {'case_a': how},
+      }),
+    'unlocked as a list': sign({
+      'format': 1,
+      'unlocked': ['case_a'],
+    }),
+    'a repeated id': signedText(
+      '{"format":1,"unlocked":{"case_a":"$how","case_a":"$how"}}',
+    ),
+    'a repeated field': signedText(
+      '{"format":1,"unlocked":{},"unlocked":{"case_a":"$how"}}',
+    ),
+  };
+
+  for (final MapEntry(key: name, value: bytes) in bad.entries) {
+    test('$name is damage, and unlocks nothing', () async {
+      file('unlocks.json').writeAsBytesSync(bytes);
+      final view = await open().read();
+      expect(view.unlocked, isEmpty);
+      expect(view.problem, isNull);
+      expect(view.lost, isTrue);
+      expect(await open().unlock('case_c', how: how), isTrue);
+      expect(await stored(), {'case_c': how});
+      expect(file('unlocks.kept-1.json').readAsBytesSync(), bytes);
+    });
+
+    test('$name in the main file: the backup is used', () async {
+      file('unlocks.json').writeAsBytesSync(bytes);
+      file('unlocks.backup.json')
+          .writeAsBytesSync(unlocksFile({'case_d': how}));
+      final view = await open().read();
+      expect(view.unlocked, {'case_d': how});
+      expect(view.lost, isFalse);
+      expect(await open().unlock('case_c', how: how), isTrue);
+      expect((await stored()).keys, ['case_d', 'case_c']);
+      expect(file('unlocks.kept-1.json').readAsBytesSync(), bytes);
+    });
+  }
 
   for (final name in ['unlocks.json', 'unlocks.backup.json']) {
     test('a newer $name is not read or overwritten', () async {

@@ -26,6 +26,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'detective_engine.dart';
+import 'src/loader.dart' show idPattern;
 import 'src/save.dart' show readSigned, signJson;
 
 part 'src/profile_files.dart';
@@ -414,7 +415,7 @@ class _Paths {
     : directory = '$root/$caseId',
       name = 'save' {
     // The loader's id format; keeps the id from leaving the root.
-    if (!RegExp(r'^[a-z][a-z0-9_]{1,63}$').hasMatch(caseId)) {
+    if (!idPattern.hasMatch(caseId)) {
       throw ArgumentError.value(caseId, 'caseId', 'not a case id');
     }
   }

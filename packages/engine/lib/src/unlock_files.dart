@@ -4,6 +4,15 @@ part of '../save_files.dart';
 /// The version of the unlock file's own format.
 const _unlockFormat = 1;
 
+/// The ways a case can be opened. A new one needs a new [_unlockFormat], or an
+/// app without it would take the file for damaged.
+const _unlockMethods = {'rewarded_ad'};
+
+/// A file with any other entry is damaged as a whole. A repeated key never
+/// gets this far: [readSigned] refuses it.
+bool _isUnlock(MapEntry<String, Object?> entry) =>
+    idPattern.hasMatch(entry.key) && _unlockMethods.contains(entry.value);
+
 /// What [UnlockFiles.read] found.
 class UnlockView {
   const UnlockView({this.unlocked = const {}, this.problem, this.lost = false});
@@ -52,12 +61,11 @@ class UnlockFiles {
   /// was. False if it could not be written; calling again is safe.
   Future<bool> unlock(String caseId, {required String how}) =>
       _inTurn(() async {
-        final id = RegExp(r'^[a-z][a-z0-9_]{1,63}$');
-        if (!id.hasMatch(caseId)) {
+        if (!idPattern.hasMatch(caseId)) {
           throw ArgumentError.value(caseId, 'caseId', 'not a case id');
         }
-        if (!id.hasMatch(how)) {
-          throw ArgumentError.value(how, 'how', 'not a method name');
+        if (!_unlockMethods.contains(how)) {
+          throw ArgumentError.value(how, 'how', 'not an unlock method');
         }
         final (:view, :main, :backup) = await _load();
         if (view.problem != null) return false;
@@ -126,7 +134,9 @@ class UnlockFiles {
           'format': _unlockFormat,
           'unlocked': final Map<String, Object?> unlocked,
         }
-        when body.length == 2 && unlocked.values.every((v) => v is String)) {
+        when format is int &&
+            body.length == 2 &&
+            unlocked.entries.every(_isUnlock)) {
       return (value: unlocked.cast<String, String>(), problem: null);
     }
     return (value: null, problem: null);

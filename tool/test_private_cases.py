@@ -138,6 +138,7 @@ class Private(unittest.TestCase):
                     "tool/check_apk_billing.py",
                     "tool/check_apk_native.py",
                     "tool/check_apk_cases.py",
+                    "tool/check_apk_stand_in.py",
                 )
             },
             "tool/check_apk_manifest.py":
@@ -210,6 +211,7 @@ class TemplateTest(Private):
         self.assertIn("check_apk_billing.py", calls)
         self.assertIn("check_apk_native.py", calls)
         self.assertIn("check_apk_cases.py", calls)
+        self.assertIn("check_apk_stand_in.py", calls)
         # The commit expected in the APKs is the public engine's, never one of
         # the private repository.
         pin = (self.private / "engine.sha").read_text().strip()

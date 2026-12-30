@@ -355,6 +355,7 @@ def check_apks(private, app, cases, count, commit):
     run([sys.executable, engine / "tool/check_apk_launcher.py", "mock",
          "--private-test", *apks], app)
     # 16 KB page alignment and computed installed size.
+    run([sys.executable, engine / "tool/check_apk_stand_in.py", "mock", *apks], app)
     run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
          *apks], app)
     # Every bundled case asset is one its case names, and none is missing.

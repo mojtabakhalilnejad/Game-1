@@ -193,6 +193,9 @@ jobs:
           # The public build holds case 1 and no other case or unnamed file.
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
             --access packages/bundled_cases/access.json "${apks[@]}"
+          # The stand-in ad screen is in the mock APKs (the positive control)
+          # and in no store APK.
+          python3 tool/check_apk_stand_in.py "$FLAVOR" "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"

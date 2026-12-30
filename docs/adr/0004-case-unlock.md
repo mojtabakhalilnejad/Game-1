@@ -11,11 +11,17 @@ no payment.
 - **What is locked** is `access.json` in `packages/bundled_cases`. It belongs to
   the build, not to a case, so it changes no case version, rubric or save.
 - **Only `earned` unlocks.** A provider gives earned, dismissed, unavailable or
-  failed, once. The first deciding callback or timeout wins (`AdAttempt`); later
-  ones are ignored. One ad at a time.
+  failed, once. The first deciding callback or timeout wins; later ones are
+  ignored. One ad at a time.
+- **A callback counts for its own attempt only.** A real adapter reports through
+  `AdAttempts`, naming the placement and the token of the attempt its listener
+  was made for. A late callback of an earlier attempt or of another placement,
+  also a reward, opens nothing.
 - **The unlock file** (`unlocks.json` and backup, format 1) holds case id and
   method, nothing else. Written atomically like the profile; a newer format is
-  neither read nor overwritten. Deleting the profile keeps it.
+  neither read nor overwritten. A file with an id that is not a case id, a method
+  other than `rewarded_ad` or any other shape is damaged as a whole: it opens
+  nothing, the backup is used and it is kept. A new method needs a new format. Deleting the profile keeps it.
 - **No lockout.** A case with any save file, also a damaged or set-aside one, is
   open. If the write after a watched ad fails, the case is open while the app
   runs, the write is retried and no second ad is asked for.

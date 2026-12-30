@@ -43,49 +43,93 @@ void main() {
   });
 
   group('an attempt', () {
-    Future<AdResult> after(void Function(AdAttempt ad) calls) {
-      final attempt = AdAttempt();
-      calls(attempt);
-      return attempt.result;
-    }
+    const here = 'unlock';
+    late AdAttempts ads;
+    setUp(() => ads = AdAttempts());
 
-    test('keeps the first deciding call', () async {
-      expect(
-        await after(
-          (ad) => ad
-            ..shown()
-            ..reward()
-            ..reward()
-            ..closed()
-            ..failed(),
-        ),
-        AdResult.earned,
-      );
-      expect(
-        await after(
-          (ad) => ad
-            ..shown()
-            ..closed()
-            ..reward(),
-        ),
-        AdResult.dismissed,
-      );
-      expect(await after((ad) => ad.unavailable()), AdResult.unavailable);
-      expect(await after((ad) => ad.failed()), AdResult.failed);
+    test('keeps the first deciding report', () async {
+      final first = ads.start(here)!;
+      ads
+        ..shown(here, first.token)
+        ..reward(here, first.token)
+        ..reward(here, first.token)
+        ..closed(here, first.token)
+        ..failed(here, first.token);
+      expect(await first.result, AdResult.earned);
+
+      for (final (report, result) in [
+        (ads.closed, AdResult.dismissed),
+        (ads.unavailable, AdResult.unavailable),
+        (ads.failed, AdResult.failed),
+      ]) {
+        final attempt = ads.start(here)!;
+        report(here, attempt.token);
+        ads.reward(here, attempt.token);
+        expect(await attempt.result, result);
+      }
+    });
+
+    test('is the only one while undecided', () {
+      final attempt = ads.start(here)!;
+      expect(ads.start(here), isNull);
+      expect(ads.start('other'), isNull);
+      ads.closed(here, attempt.token);
+      expect(ads.start(here), isNotNull);
+    });
+
+    test('ignores the reward of an earlier attempt', () async {
+      final old = ads.start(here)!;
+      ads.closed(here, old.token);
+      final next = ads.start(here)!;
+      ads
+        ..shown(here, old.token)
+        ..reward(here, old.token);
+      expect(next.isDone, isFalse);
+      ads.closed(here, next.token);
+      expect(await next.result, AdResult.dismissed);
+      expect(await old.result, AdResult.dismissed);
+    });
+
+    test('ignores another placement and another adapter', () async {
+      final attempt = ads.start(here)!;
+      final others = AdAttempts();
+      final foreign = others.start(here)!;
+      for (final report in [
+        ads.shown,
+        ads.reward,
+        ads.closed,
+        ads.unavailable,
+        ads.failed,
+      ]) {
+        report('other', attempt.token);
+        report(here, foreign.token);
+      }
+      expect(attempt.isDone, isFalse);
+      ads.reward(here, attempt.token);
+      expect(await attempt.result, AdResult.earned);
+      expect(foreign.isDone, isFalse);
+      others.closed(here, foreign.token);
     });
 
     test('times out while loading and while shown', () async {
       const short = Duration(milliseconds: 5);
-      final loading = AdAttempt(loadTimeout: short);
-      expect(await loading.result, AdResult.unavailable);
-      expect(loading.isDone, isTrue);
+      final loading = AdAttempts(loadTimeout: short);
+      final first = loading.start(here)!;
+      expect(await first.result, AdResult.unavailable);
       loading
-        ..shown()
-        ..reward();
-      expect(await loading.result, AdResult.unavailable);
+        ..shown(here, first.token)
+        ..reward(here, first.token);
+      expect(await first.result, AdResult.unavailable);
 
-      final showing = AdAttempt(showTimeout: short)..shown();
-      expect(await showing.result, AdResult.failed);
+      final showing = AdAttempts(showTimeout: short);
+      final second = showing.start(here)!;
+      showing.shown(here, second.token);
+      expect(await second.result, AdResult.failed);
+      final third = showing.start(here)!;
+      showing.reward(here, second.token);
+      expect(third.isDone, isFalse);
+      showing.closed(here, third.token);
+      expect(await third.result, AdResult.dismissed);
     });
   });
 

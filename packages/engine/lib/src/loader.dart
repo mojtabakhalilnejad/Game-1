@@ -101,7 +101,7 @@ class _Obj {
   String matching(String key, RegExp pattern) =>
       _match(take(key), at(key), pattern);
 
-  String id(String key) => matching(key, _idPattern);
+  String id(String key) => matching(key, idPattern);
 
   String textKey(String key) => matching(key, _textKeyPattern);
 
@@ -150,7 +150,7 @@ class _Obj {
 
   List<String> refList(String key, String collection, {int min = 0}) =>
       list(key, (item, path) {
-        final v = _match(item, path, _idPattern);
+        final v = _match(item, path, idPattern);
         refs.add((collection: collection, id: v, path: path));
         return v;
       }, min: min);
@@ -164,7 +164,8 @@ class _Obj {
   }
 }
 
-final _idPattern = RegExp(r'^[a-z][a-z0-9_]{1,63}$');
+/// The form of every id in a package, the case id included.
+final idPattern = RegExp(r'^[a-z][a-z0-9_]{1,63}$');
 final _textKeyPattern = RegExp(r'^[a-z0-9_]+(\.[a-z0-9_]+)*$');
 final _localePattern = RegExp(r'^[A-Za-z0-9_-]+$');
 
@@ -488,7 +489,7 @@ class _Loader {
       // Checked against the accusation's fields by _checkScoring.
       final fields = o.list(
         'report_correct',
-        (item, path) => _match(item, path, _idPattern),
+        (item, path) => _match(item, path, idPattern),
         min: 1,
       );
       _byId(fields, (f) => f, o.at('report_correct'));
@@ -811,7 +812,7 @@ class _Loader {
         final items = _labelledList(o, 'items', 3);
         final solution = o.list(
           'solution',
-          (item, path) => _match(item, path, _idPattern),
+          (item, path) => _match(item, path, idPattern),
           min: 3,
         );
         if (solution.length != items.length ||
@@ -883,7 +884,7 @@ class _Loader {
         final outcomes = o.objects('outcomes', (outcome) {
           final required = outcome.list(
             'requires_correct',
-            (item, path) => _match(item, path, _idPattern),
+            (item, path) => _match(item, path, idPattern),
           );
           if (!required.every(names.containsKey)) {
             _fail(
