@@ -2,7 +2,7 @@
 
 Plays a data-only case package. Pure Dart: no Flutter, clock, randomness,
 network access, and no story in the code. The one exception to "no file access" is
-the save store, a separate library, which also is the only one to use isolates.
+the store of saves and profile, a separate library, which also is the only one to use isolates.
 
 ## API
 ```dart
@@ -22,6 +22,7 @@ if (step.rejection != null) { /* refused; step.state is unchanged */ }
 | `GameAction` | `Continue`, `ChooseOption`, `SubmitCode`, `SubmitOrder`, `SubmitEvidence`, `SubmitRegion`, `SubmitAccusation`, `RequestHint` |
 | `GameEvent` | What to present |
 | `GameState` | Immutable and comparable; `toJson` / `fromJson` |
+| `RunResult`, `PersonalRecord`, `resultOf`, `cleanNickname` | Local record, pure |
 | `Playthrough` | State plus ordered history; what the app plays with and saves |
 | `Rejection`, `ScenarioError` | Why an action or a package was refused |
 
@@ -166,6 +167,58 @@ limit that may be seconds.
 
 A new save format adds one function to `saveMigrations` and a fixture in
 `test/fixtures/saves/`; keep the older fixtures.
+
+### Save format 2
+The envelope has `run_id`, not the game state. The engine has no randomness, so
+the app makes the id and gives it to `Playthrough.start(engine, runId: id)`.
+The migration from format 1 sets it to null: such a run plays on, never gets an
+id and is never recorded.
+
+An app that reads only format 1 refuses a format 2 file (`newerSaveFormat`) and
+never overwrites or deletes it. If an older **format 1** backup lies beside it,
+which is the case just after the first save by the new app, the old app loads
+that backup and says so, and its next save renames the format 2 file to
+`save.kept-N.json`. The progress is kept, but that app cannot show it. From
+this version on, a save from a newer app (`newerSaveFormat`, `newerEngine`) is
+never passed over for its backup and nothing is written.
+
+## Local profile and results
+[ADR 0003](../../docs/adr/0003-local-profile-and-scores.md). `ProfileFiles`, in
+`save_files.dart`, keeps `profile.json` and `results.json` in the saves
+directory, written and backed up like saves.
+
+```dart
+final profile = ProfileFiles(saves, newId: uuidV4, now: isoTime);
+await profile.record(game);   // at an ending, and when a finished save opens
+final view = await profile.read();                 // ProfileView
+final record = PersonalRecord(view.results, {caseId: scoring.sha256});
+view.whyNotCounted(game);                          // NotCounted? of a run
+await profile.setNickname(text, graphemeCount);    // NicknameResult
+await profile.delete(openRuns: startedRunIds);     // bool
+```
+
+Choices the ADR leaves open:
+
+- A run without `run_id` or listed in `closed_runs` is not recorded at all.
+  Other runs that do not count are recorded as `not_counted` with a `reason`,
+  `total` null and no sections.
+- The current rubric is the one with the same `rubric_sha256`: SHA-256 of the
+  `scoring` block as JSON with sorted keys and no spaces. The order of the file
+  is the order of results; `finished_at` decides nothing.
+- `profile_lost` in the profile and `earlier_lost` in the results keep the
+  notices after the files are written again.
+- A file of a newer format, or one that cannot be read now, blocks every write;
+  the backup is not used instead of a newer one.
+- Deletion fails as a whole if a save cannot be read. A damaged save has no
+  readable `run_id`; it cannot be loaded either. Kept files of the profile and
+  results are deleted, as they hold the old identity.
+- A nickname is also refused with line separators, bidi marks or over 200 code
+  points; one of joiners only counts as empty.
+
+**Limits:** a finished run whose save is first opened after an update, without
+having been recorded, becomes `not_counted`. If both copies of the profile are
+damaged, `closed_runs` is lost with them, so a deleted result could be recorded
+again from its save.
 
 ### Engine versions
 `engine_version` must be `major.minor.patch`, else the save is `corrupt`. One

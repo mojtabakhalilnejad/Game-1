@@ -1,6 +1,6 @@
 # ADR 0003: Local player profile and scores, online ranking later
 
-- Status: proposed, 2026-12-30. The Product Owner asked for player profiles and rankings, then decided that this version has no server. Online ranking is a later update.
+- Status: accepted, 2026-12-30; the local part is built (`packages/engine`, profile screen). The Product Owner asked for player profiles and rankings, then decided that this version has no server. Online ranking is a later update.
 
 ## Decision
 - This version keeps one profile, its finished cases and its scores **on the phone only**. No account, network call, server or cost.

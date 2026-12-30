@@ -74,6 +74,8 @@ Set<String> allowedTexts(Game game) {
     Strings.noMessages,
     Strings.waitingForYou,
     Strings.call,
+    for (final c in scenario.characters.values)
+      Strings.callWith(game.text(c.nameKey)),
     Strings.clue,
     Strings.imageUnavailable,
     Strings.soundUnavailable,
@@ -1105,16 +1107,19 @@ void main() {
       );
 
       // Read it again from the chat; that changes nothing.
+      final callLabel = Strings.callWith(
+        game.bundle.characterName(call.callerId),
+      );
       final length = game.session.state.game!.history.length;
       await tester.scrollUntilVisible(
-        find.text(Strings.call),
+        find.text(callLabel),
         -200,
         scrollable: find.descendant(
           of: find.byKey(const Key('chat-lines')),
           matching: find.byType(Scrollable),
         ),
       );
-      await tester.tap(find.text(Strings.call));
+      await tester.tap(find.text(callLabel));
       await tester.pumpAndSettle();
       expect(find.text(Strings.endCall), findsNothing);
       expect(

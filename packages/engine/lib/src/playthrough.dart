@@ -71,11 +71,13 @@ class Playthrough {
     this.state,
     Iterable<HistoryStep> history,
     this._base,
+    this.runId,
   ) : history = List.unmodifiable(history);
 
-  /// A new playthrough. Its history holds the opening.
-  Playthrough.start(Engine engine)
-    : this._(engine, engine.start().state, [_opening(engine)], null);
+  /// A new playthrough. Its history holds the opening. The engine has no
+  /// randomness, so the caller makes the [runId].
+  Playthrough.start(Engine engine, {String? runId})
+    : this._(engine, engine.start().state, [_opening(engine)], null, runId);
 
   /// Reads [journalJson] output that belongs to [state], which must already fit
   /// the package.
@@ -91,6 +93,7 @@ class Playthrough {
     GameState state,
     Object? journalJson, {
     required bool replay,
+    String? runId,
   }) {
     final map = _read<Map<String, Object?>>(journalJson);
     final list = _read<List<Object?>>(map['steps']);
@@ -126,7 +129,7 @@ class Playthrough {
       return Playthrough._(engine, state, steps, (
         steps: steps.length,
         state: state,
-      ));
+      ), runId);
     }
     var current = base?.state ?? engine.start().state;
     if (base == null && '${steps.first}' != '${_opening(engine)}') {
@@ -144,11 +147,15 @@ class Playthrough {
     if (current != state) {
       throw const FormatException('history does not lead to the state');
     }
-    return Playthrough._(engine, state, steps, base);
+    return Playthrough._(engine, state, steps, base, runId);
   }
 
   final Engine engine;
   final GameState state;
+
+  /// Names this run from start to ending; it is kept in the save envelope, not
+  /// in [state]. Null for a run that began without one.
+  final String? runId;
 
   /// The opening and then every accepted action, oldest first.
   final List<HistoryStep> history;
@@ -185,10 +192,13 @@ class Playthrough {
       result,
     );
     return (
-      playthrough: Playthrough._(engine, result.state, [
-        ...history,
-        step,
-      ], _base),
+      playthrough: Playthrough._(
+        engine,
+        result.state,
+        [...history, step],
+        _base,
+        runId,
+      ),
       result: result,
     );
   }

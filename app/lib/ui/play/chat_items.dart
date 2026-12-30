@@ -35,7 +35,10 @@ class ChatItemView extends StatelessWidget {
       ),
       final CallItem call => MessageBubble(
         sender: bundle.characterName(call.callerId),
-        child: CallContent(onOpen: () => onOpenCall(call)),
+        child: CallContent(
+          caller: bundle.characterName(call.callerId),
+          onOpen: () => onOpenCall(call),
+        ),
       ),
       ChapterItem(:final chapterId) => DateSeparator(
         bundle.text(scenario.chapters[chapterId]?.titleKey),

@@ -303,7 +303,8 @@ void main() {
         expect(find.text(Strings.points(points)), findsWidgets);
       }
       expect(tester.takeException(), isNull);
-      for (final label in [Strings.introStart, Strings.introSkip]) {
+      expect(find.text(Strings.introSkip), findsNothing);
+      for (final label in [Strings.introStart]) {
         expect(find.text(label).hitTestable(), findsOneWidget);
         final button = find.ancestor(
           of: find.text(label),
@@ -356,7 +357,8 @@ void main() {
     ) async {
       await home(tester);
       await tap(tester, Strings.help);
-      await tap(tester, Strings.introSkip);
+      expect(find.text(Strings.introSkip), findsNothing);
+      await tap(tester, Strings.close);
       expect(intro, findsNothing);
       expect(caseScreen, findsNothing);
       expect(find.text(Strings.startCase), findsOneWidget);

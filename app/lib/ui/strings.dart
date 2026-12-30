@@ -1,6 +1,8 @@
 /// Every label of the interface. None of it is story text.
 library;
 
+import 'package:detective_engine/detective_engine.dart' show NotCounted;
+
 import 'display_text.dart';
 
 abstract final class Strings {
@@ -26,6 +28,7 @@ abstract final class Strings {
   static const pauseVoice = 'توقف پیام صوتی';
   static const voiceMessage = 'پیام صوتی';
   static const call = 'تماس';
+  static String callWith(String name) => 'تماس از $name';
   static const missedCall = 'تماس بی‌پاسخ';
   static const chooseReply = 'پاسخ خود را انتخاب کنید';
 
@@ -178,6 +181,73 @@ abstract final class Strings {
   static const criterionMet = 'انجام شد';
   static const criterionMissed = 'انجام نشد';
   static const reviewCase = 'بازبینی پرونده';
+
+  // Personal record.
+  static const profileTitle = 'کارنامهٔ شخصی';
+  static const onThisPhone =
+      'همهٔ این‌ها فقط روی همین گوشی می‌ماند و جایی فرستاده نمی‌شود.';
+  static const nickname = 'لقب (دلخواه)';
+  static const nicknameHint = 'بهتر است نام واقعی‌تان نباشد.';
+  static const saveNickname = 'ذخیرهٔ لقب';
+  static const nicknameSaved = 'لقب ذخیره شد.';
+  static const nicknameRemoved = 'لقب برداشته شد.';
+  static const nicknameInvalid =
+      'این لقب پذیرفته نشد. کوتاه‌ترش کنید یا نویسه‌های غیرعادی را بردارید.';
+  static const nicknameFailed = 'لقب ذخیره نشد. دوباره تلاش کنید.';
+  static String characterCount(int count, int max) =>
+      toPersianDigits('$count از $max نویسه');
+  static const noResultsTitle = 'هنوز نتیجه‌ای ثبت نشده';
+  static const noResultsMessage =
+      'وقتی پرونده‌ای را به پایان برسانید، نتیجه‌اش اینجا می‌آید.';
+  static const bestHeading = 'بهترین نمره';
+  static const noBest = 'هنوز نمره‌ای ندارید که در کارنامه حساب شود.';
+  static String totalOfBests(int total) =>
+      toPersianDigits('جمع بهترین نمره‌ها: $total');
+  static String averageOfBests(double average) =>
+      'میانگین بهترین نمره‌ها: '
+      '${toPersianDigits(average.toStringAsFixed(1)).replaceAll('.', '٫')}';
+  static String averageLater(int cases) =>
+      toPersianDigits('میانگین پس از $cases پرونده نشان داده می‌شود.');
+  static const historyHeading = 'دورهای پیشین';
+  static String ending(String title) => 'پایان: $title';
+  static String finishedOn(String day) => 'تاریخ: $day میلادی';
+  static const unknownDay = 'تاریخ نامعلوم';
+  static String caseVersion(String version) =>
+      'نسخهٔ پرونده: \u2066${toPersianDigits(version)}\u2069';
+  static String score(int total, int max) => 'نمره: ${outOf(total, max)}';
+  static const olderRubric =
+      'این نمره با معیار قدیمی‌تر پرونده داده شده و با نمره‌های تازه سنجیده نمی‌شود.';
+  static String doesNotCount(NotCounted reason) =>
+      'این دور در کارنامهٔ شخصی شما حساب نمی‌شود: ${switch (reason) {
+        NotCounted.noRunId => 'پیش از آمدن کارنامهٔ شخصی شروع شده بود.',
+        NotCounted.profileDeleted => 'پیش از پاک کردن کارنامه شروع شده بود.',
+        NotCounted.versionsChanged => 'بخشی از آن با نسخهٔ دیگری از بازی انجام شده است.',
+        NotCounted.noRubric => 'این پرونده نمره ندارد.',
+        NotCounted.journalDoesNotReplay => 'تاریخچهٔ آن با نتیجه‌اش جور درنمی‌آید.',
+      }}';
+  static const standingNewBest = 'بهترین نمرهٔ تازهٔ شما در این پرونده است.';
+  static const standingEqual =
+      'برابر با بهترین نمرهٔ شماست؛ رکورد همان دور قبلی می‌ماند.';
+  static String standingBelow(int best, int max) =>
+      'پایین‌تر از بهترین نمرهٔ شماست (${outOf(best, max)}).';
+  static const standingNotWritten =
+      'این نتیجه در کارنامهٔ شخصی ذخیره نشد. پیش از شروع دوباره، برنامه را ببندید و باز کنید.';
+  static const standingUnavailable = 'کارنامهٔ شخصی اکنون خوانده نمی‌شود.';
+  static const resultsLost =
+      'نتیجه‌های پیشین از دست رفته‌اند. فایل خراب پاک نشده است.';
+  static const profileLost =
+      'فایل کارنامه خوانده نشد. اگر لقبی داشتید، دوباره بنویسید. فایل خراب پاک نشده است.';
+  static const profileUnreadable =
+      'فایل کارنامه اکنون خوانده نمی‌شود. چیزی پاک یا بازنویسی نشده است.';
+  static const profileNewer =
+      'فایل کارنامه را نسخهٔ تازه‌تری از برنامه نوشته است. برنامه را به‌روز کنید. چیزی پاک نشده است.';
+  static const deleteProfile = 'پاک کردن کارنامه';
+  static const deleteQuestion = 'کارنامه پاک شود؟';
+  static const deleteExplain =
+      'لقب و همهٔ نتیجه‌ها از این گوشی پاک می‌شود. بازی‌های ذخیره‌شده می‌مانند، ولی دورهایی که تا حالا شروع کرده‌اید دیگر در کارنامه حساب نمی‌شوند. این کار برگشت‌پذیر نیست.';
+  static const delete = 'پاک شود';
+  static const deleted = 'کارنامه پاک شد.';
+  static const deleteFailed = 'پاک کردن انجام نشد. دوباره تلاش کنید.';
 
   // Introduction and help.
   static const help = 'راهنمای بازی';

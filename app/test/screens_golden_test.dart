@@ -96,7 +96,10 @@ void main() {
       setScreen(tester, width, height: height);
       reduceMotion(tester);
       final game = Game();
-      await game.save(partialGame(game.bundle));
+      // At 480 a run that counts; at 320 one from before runs had an id.
+      await game.save(
+        partialGame(game.bundle, runId: width == 480 ? 'run-1' : null),
+      );
       await game.openCase(tester);
       await golden('report_${width.round()}');
     });

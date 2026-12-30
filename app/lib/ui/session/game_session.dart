@@ -6,7 +6,9 @@ import 'package:detective_engine/save_files.dart';
 import 'package:flutter/foundation.dart';
 
 import 'case_bundle.dart';
+import 'player_profile.dart';
 import 'projection.dart';
+import 'record_standing.dart';
 
 sealed class SessionState {
   const SessionState();
@@ -75,10 +77,14 @@ class Report {
 /// kills the process first, the previous save is still whole.
 class GameSession extends ChangeNotifier {
   /// Use one [SaveFiles] for the whole app: it keeps reads and writes in order.
-  GameSession(this.bundle, this.saves);
+  /// Without a [profile] finished runs are not recorded.
+  GameSession(this.bundle, this.saves, {this.profile}) {
+    profile?.attach(this);
+  }
 
   final CaseBundle bundle;
   final SaveFiles saves;
+  final PlayerProfile? profile;
 
   SessionState _state = const SessionLoading();
   SessionState get state => _state;
@@ -103,7 +109,7 @@ class GameSession extends ChangeNotifier {
   Future<void> _saving = Future.value();
   bool _disposed = false;
 
-  /// Completes when every save asked for so far is done.
+  /// Completes when every save and recording asked for so far is done.
   Future<void> get saved => _saving;
 
   /// The chat threads of the current playthrough. Worked out once per change.
@@ -168,10 +174,13 @@ class GameSession extends ChangeNotifier {
     switch (result) {
       case NoSave():
         _seenThrough = -1;
-        _showGame(Playthrough.start(bundle.engine));
+        _showGame(_newRun());
       case Loaded(:final playthrough, :final mainRefused):
         _seenThrough = playthrough.history.length - 1;
         _recovered = mainRefused != null;
+        // Again, in case the app was killed before the result was written.
+        // Before the listeners run, so that they can wait for [saved].
+        _record(playthrough);
         _showGame(playthrough);
       case LoadRefused(problem: SaveProblem.historyFull):
         _show(const SessionHistoryFull());
@@ -179,6 +188,8 @@ class GameSession extends ChangeNotifier {
         _show(SessionRefused(problem));
     }
   }
+
+  Playthrough _newRun() => Playthrough.start(bundle.engine, runId: randomId());
 
   /// Applies [action], chosen when the playthrough was at [step]. Returns null
   /// and does nothing if that is no longer so (a second tap) or if not playing.
@@ -190,6 +201,7 @@ class GameSession extends ChangeNotifier {
     if (result.rejection == null) {
       // Queued before listeners run, so one that applies again saves later.
       _save(playthrough);
+      _record(playthrough);
       _showGame(playthrough, unsaved: current.unsaved);
     }
     return result;
@@ -202,6 +214,7 @@ class GameSession extends ChangeNotifier {
     final game = current.game;
     if (game == null) return open();
     if (current.unsaved != null) _save(game);
+    _record(game);
     await _saving;
   }
 
@@ -223,7 +236,7 @@ class GameSession extends ChangeNotifier {
     drafts.clear();
     _seenThrough = -1;
     _recovered = false;
-    _showGame(Playthrough.start(bundle.engine));
+    _showGame(_newRun());
     return true;
   }
 
@@ -238,6 +251,35 @@ class GameSession extends ChangeNotifier {
       final problem = result is SaveRefused ? result.problem : null;
       if (problem != _state.unsaved) _showGame(latest, unsaved: problem);
     });
+  }
+
+  /// After the saves asked for. It does nothing before the ending or twice for
+  /// one run, and a failure is made good when the save is next opened.
+  void _record(Playthrough game) {
+    final profile = this.profile;
+    if (profile == null ||
+        bundle.scenario.nodes[game.state.nodeId] is! EndingNode) {
+      return;
+    }
+    _saving = _saving.then((_) async {
+      try {
+        await profile.files.record(game);
+      } catch (error, stack) {
+        // [saved] must still complete: deletion and the report card wait.
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack, silent: true),
+        );
+      }
+    });
+  }
+
+  /// Where the finished [game] stands in the personal record, once it has been
+  /// written. Null without a profile.
+  Future<RecordStanding?> standing(Playthrough game) async {
+    final profile = this.profile;
+    if (profile == null) return null;
+    await saved;
+    return standingOf(await profile.read(), game);
   }
 
   void _showGame(Playthrough game, {SaveProblem? unsaved}) {
@@ -265,6 +307,7 @@ class GameSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    profile?.detach(this);
     super.dispose();
   }
 }

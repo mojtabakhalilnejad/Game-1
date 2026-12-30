@@ -298,17 +298,25 @@ class CallContent extends StatelessWidget {
   const CallContent({
     super.key,
     this.missed = false,
+    this.caller,
     this.duration,
     this.onOpen,
   });
 
   final bool missed;
+
+  /// Who called, if known. Not used for a missed call.
+  final String? caller;
   final Duration? duration;
   final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
-    final label = missed ? Strings.missedCall : Strings.call;
+    final label = switch (caller) {
+      _ when missed => Strings.missedCall,
+      null => Strings.call,
+      final name => Strings.callWith(name),
+    };
     return MergeSemantics(
       child: Semantics(
         button: onOpen != null,

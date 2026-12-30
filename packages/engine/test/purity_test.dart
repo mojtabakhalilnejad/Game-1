@@ -57,7 +57,10 @@ void main() {
     'only save_files.dart does IO and isolates, and the core never imports it',
     () {
       for (final MapEntry(key: path, value: source) in sources.entries) {
-        if (path.endsWith('save_files.dart')) continue;
+        if (path.endsWith('save_files.dart') ||
+            source.contains("part of '../save_files.dart';")) {
+          continue;
+        }
         expect(source, isNot(contains("save_files.dart';")), reason: path);
       }
       expect(
