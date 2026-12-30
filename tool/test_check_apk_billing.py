@@ -1,5 +1,3 @@
-import contextlib
-import io
 import os
 import struct
 import tempfile
@@ -41,33 +39,34 @@ def make_dex(defined=(), referenced=()):
 
 
 class CheckApkBillingTest(unittest.TestCase):
-    def run_check(self, flavor, *dexes):
+    def run_check(self, *dexes):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "app.apk")
             with zipfile.ZipFile(path, "w") as apk:
                 for i, dex in enumerate(dexes):
                     apk.writestr(f"classes{i + 1 if i else ''}.dex", dex)
-            with contextlib.redirect_stdout(io.StringIO()):
-                return checker.check(flavor, path)
+            return checker.check(path)
 
-    def test_each_flavor_with_only_its_sdk_passes(self):
-        self.assertEqual(self.run_check("mock", make_dex(["La/B;"])), [])
-        self.assertEqual(self.run_check("bazaar", make_dex([POOLAKEY])), [])
-        self.assertEqual(self.run_check("myket", make_dex([MYKET])), [])
+    def test_an_apk_without_an_sdk_passes(self):
+        # The app's own store names are no trace of an SDK.
+        self.assertEqual(self.run_check(make_dex(["La/B;"], ["bazaar", "myket"])), [])
 
-    def test_missing_sdk_fails_even_when_referenced(self):
-        for flavor, name in (("bazaar", POOLAKEY), ("myket", MYKET)):
-            self.assertTrue(self.run_check(flavor, make_dex(["La/B;"], [name])))
-
-    def test_foreign_sdk_fails_in_any_dex(self):
+    def test_either_sdk_fails_defined_or_referenced_in_any_dex(self):
         clean = make_dex(["La/B;"])
-        self.assertTrue(self.run_check("mock", clean, make_dex([POOLAKEY])))
-        self.assertTrue(self.run_check("mock", make_dex(referenced=[MYKET])))
-        self.assertTrue(self.run_check("bazaar", make_dex([POOLAKEY, MYKET])))
-        self.assertTrue(self.run_check("myket", make_dex([MYKET, POOLAKEY])))
+        for name in (POOLAKEY, MYKET):
+            self.assertTrue(self.run_check(make_dex([name])))
+            self.assertTrue(self.run_check(clean, make_dex(referenced=[name])))
+
+    def test_the_names_that_outlive_renaming_fail(self):
+        for name in (
+            "com.farsitel.bazaar",
+            "ir.cafebazaar.pardakht.InAppBillingService.BIND",
+            "ir.mservices.market.BILLING",
+        ):
+            self.assertTrue(self.run_check(make_dex(["La/B;"], [name])), name)
 
     def test_apk_without_dex_fails(self):
-        self.assertTrue(self.run_check("mock"))
+        self.assertTrue(self.run_check())
 
 
 if __name__ == "__main__":

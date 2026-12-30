@@ -97,7 +97,9 @@ Run from `app/`. Building needs an Android SDK.
 | Myket | `flutter run --flavor myket` | `flutter build apk --release --flavor myket --split-per-abi --split-debug-info=build/symbols` |
 
 APKs appear in `build/app/outputs/flutter-apk/`. Check one with
-`python3 ../tool/check_apk_billing.py bazaar <apk>` and
+`python3 ../tool/check_apk_billing.py <apk>` (no store SDK),
+`python3 ../tool/check_apk_manifest.py bazaar <apk>` (id, permissions, not
+debuggable; needs `ANDROID_HOME`) and
 `python3 ../tool/check_apk_native.py <apk>`.
 
 ## APK size
@@ -132,7 +134,8 @@ limit; they depend on the Android version and are reported separately.
 ### Measured
 
 CI run on commit b0fe5d1, `x86_64` emulators, bytes unless said otherwise. It
-was built before the case 1 pictures were added, so it does not include them.
+was built before the case 1 pictures were added, so it does not include them,
+and before the store SDKs were removed from the bazaar and myket flavors.
 Compressed APK plus libraries: mock 26,144,768, bazaar 26,120,192, myket
 26,759,168 (the same on API 24 and 27). Myket, the largest:
 
@@ -190,8 +193,7 @@ flavor and ABI (see the release conditions in `docs/roadmap.md`).
 
 R8 and resource shrinking are on (the Flutter default for release builds).
 
-The bazaar flavor downloads from jitpack.io and the myket flavor from
-maven.myket.ir. No flavor makes a purchase or holds a store key. Release
+No flavor has a billing SDK, makes a purchase or holds a store key. Release
 builds use the throwaway debug key; a real key never goes in the repository.
 
 CI gives every APK build the version code of its run (`--build-number`, the
