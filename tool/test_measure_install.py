@@ -27,6 +27,8 @@ def result(**kwargs):
         "look_settled": look,
         "samples": 9,
         "seconds": 1.5,
+        "after_seconds": 0.4,
+        "after_late": False,
     }
     return {
         "download": 10,
@@ -279,6 +281,85 @@ class InstallTest(VerifiedCase):
         self.assertIn("junk", problems[0])
 
 
+class ReadAfterTest(VerifiedCase):
+    def install(self, delay, repeats=0, fails=False):
+        """install() whose reading after pm install takes delay seconds."""
+        clock = [100.0]
+        reads = []
+
+        def pm_install(*args, **kwargs):
+            clock[0] += 30  # Not part of the delay.
+            return True
+
+        def read_free(device):
+            reads.append(device)
+            if len(reads) == 2:
+                clock[0] += delay
+                measure.retries += repeats
+                if fails:
+                    raise measure.smoke.SmokeFailure("no df")
+            return 1000
+
+        def popen(args, stdout):
+            stdout.write(b"/dev/a 9 1 500 1% /data\n")
+            stdout.flush()
+            return mock.Mock(**{"poll.return_value": 0})
+
+        printed = io.StringIO()
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(measure, "retries", 2),  # Earlier ones do not count.
+            mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
+            mock.patch.object(measure.smoke, "adb"),
+            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "ask", side_effect=pm_install),
+            mock.patch.object(measure, "read_free", side_effect=read_free),
+            mock.patch.object(measure, "settle", return_value=(900, True, 3)),
+            mock.patch.object(measure, "look", return_value={}),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+            contextlib.redirect_stdout(printed),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            found = measure.install("a", pathlib.Path(out), "/dev/a", "p", [])
+        text = measure.table("27", {"myket": {"compressed": {"install": found}}})
+        rows = {
+            title: line.partition(title)[2].split()
+            for line in text.splitlines()
+            for title in ("install: kept, right after", "install: read after, seconds")
+            if title in line
+        }
+        return found, printed.getvalue(), list(rows.values())
+
+    def test_normal(self):
+        found, printed, rows = self.install(measure.LATE_SECONDS)
+        self.assertEqual(found["after_seconds"], measure.LATE_SECONDS)
+        self.assertFalse(found["after_late"])
+        self.assertNotIn("late", printed)
+        self.assertEqual(rows, [["failed", "0"], ["failed", "5.0"]])
+
+    def test_late_by_repeat(self):
+        found, printed, rows = self.install(1, repeats=1)
+        self.assertTrue(found["after_late"])
+        self.assertEqual(found["kept"], 0)
+        self.assertIn("late: free space was read 1.0 s", printed)
+        self.assertIn("1 repeats", printed)
+        self.assertEqual(rows, [["failed", "late"], ["failed", "1.0", "late"]])
+
+    def test_late_by_time(self):
+        found, printed, rows = self.install(200)
+        self.assertEqual(found["after_seconds"], 200)
+        self.assertTrue(found["after_late"])
+        self.assertIn("200.0 s after pm install ended, 0 repeats", printed)
+        self.assertEqual(rows, [["failed", "late"], ["failed", "200.0", "late"]])
+
+    def test_a_failed_reading(self):
+        found, printed, rows = self.install(200, repeats=2, fails=True)
+        self.assertIsNone(found["after_seconds"])
+        self.assertFalse(found["after_late"])
+        self.assertNotIn("late", printed)
+        self.assertEqual(rows, [["failed", "failed"]] * 2)
+
+
 class SettleTest(unittest.TestCase):
     def settle(self, readings):
         clock = [0]
@@ -487,6 +568,239 @@ class ReleasedTest(VerifiedCase):
         self.assertNotIn(str(found["kept"]), text)
 
 
+SILENT = done(code=255)
+
+
+class RetryTest(VerifiedCase):
+    def setUp(self):
+        super().setUp()
+        for name, value in (
+            ("retries", 0),
+            ("preexisting", None),
+            ("unanswered", []),
+        ):
+            patch = mock.patch.object(measure, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(measure.time, "sleep")
+        self.sleep = patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.object(measure.smoke, "use_emulator")
+        self.verify = patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_adb(self, answers, action):
+        """(value or failure, adb command lines, printed) of action()."""
+        printed = io.StringIO()
+        with (
+            mock.patch.object(measure.subprocess, "run", side_effect=answers) as run,
+            contextlib.redirect_stdout(printed),
+        ):
+            try:
+                value = action()
+            except measure.smoke.SmokeFailure as failure:
+                value = failure
+        return value, [call.args[0] for call in run.call_args_list], printed.getvalue()
+
+    def df(self):
+        return measure.read_free("/dev/block/vdc")
+
+    def test_silent_once_then_answered(self):
+        with mock.patch.object(measure.smoke, "shell"):
+            value, ran, printed = self.run_adb([SILENT, done(DF_24)], self.df)
+        self.assertEqual(value, 6092144 * 1024)
+        self.assertEqual(len(ran), 2)
+        self.assertEqual(ran[0], ran[1])
+        self.assertEqual(
+            printed,
+            "MEASURE-RETRY df -k /data: exit 255 and no output, asking again "
+            "(2 of 3)\n",
+        )
+        self.assertEqual(measure.retries, 1)
+        self.sleep.assert_called_once_with(0.5)
+        self.verify.assert_called_once_with("emulator-5554")
+        self.assertIn("probes asked again: 1", measure.table("27", {}))
+
+    def test_silent_every_time_fails(self):
+        value, ran, printed = self.run_adb(
+            [SILENT] * 4, lambda: measure.du("/a")
+        )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertRegex(str(value), "exit 255, stdout '', stderr '', asked 3 times")
+        self.assertEqual(len(ran), 3)
+        self.assertEqual(printed.count("MEASURE-RETRY"), 2)
+        self.assertIn("(3 of 3)", printed)
+        self.assertEqual(measure.retries, 2)
+
+    def test_the_same_serial_is_verified_before_every_repeat(self):
+        events = []
+
+        def adb(args, **kwargs):
+            events.append(("probe", args[2]))
+            return SILENT
+
+        self.sleep.side_effect = lambda seconds: events.append("pause")
+        self.verify.side_effect = lambda serial: events.append(("verify", serial))
+        with mock.patch.dict(measure.smoke.os.environ, ANDROID_SERIAL="emulator-1"):
+            self.run_adb(adb, lambda: measure.du("/a"))
+        probe = ("probe", "emulator-5554")
+        again = ["pause", ("verify", "emulator-5554"), probe]
+        self.assertEqual(events, [probe, *again, *again])
+
+    def test_a_failed_verification_sends_nothing_more(self):
+        def refuse(serial):
+            measure.smoke._serial = None  # As use_emulator() leaves it.
+            raise measure.smoke.NotVerified(f"{serial} is not ready")
+
+        self.verify.side_effect = refuse
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            value, ran, printed = self.run_adb(
+                [SILENT, done("4\t/a")], lambda: measure.du("/a")
+            )
+            later, more, _ = self.run_adb([done()], lambda: measure.du("/a"))
+        self.assertIs(type(value), measure.smoke.SmokeFailure)
+        for text in (str(value), errors.getvalue(), measure.unanswered[0]):
+            self.assertIn("exit 255, stdout '', stderr ''", text)
+            self.assertIn("emulator-5554 is not ready", text)
+        self.assertEqual((len(ran), printed, measure.retries), (1, "", 0))
+        self.assertIsInstance(later, measure.smoke.NotVerified)
+        self.assertEqual(more, [])
+
+    def test_other_failures_are_not_asked_again(self):
+        for answer in (
+            done(code=255, stderr="error: closed"),
+            done(code=255, stderr="\n"),
+            done("4\t/a", 255),
+            done("\n", 255),
+            done(code=1),
+            done(code=254),
+            done(code=-9),
+            done(),
+            done("odd"),
+            subprocess.TimeoutExpired("adb", 60),
+        ):
+            value, ran, printed = self.run_adb(
+                [answer, done("4\t/a")], lambda: measure.du("/a")
+            )
+            self.assertIsInstance(value, measure.smoke.SmokeFailure, answer)
+            self.assertEqual((len(ran), printed), (1, ""), answer)
+        self.assertEqual(measure.retries, 0)
+        self.verify.assert_not_called()
+
+    def test_ask_does_not_repeat(self):
+        value, ran, _ = self.run_adb(
+            [SILENT] * 3, lambda: measure.ask(str, "pm", "install", "a.apk")
+        )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertEqual(len(ran), 1)
+
+    def test_a_silent_pm_install_runs_once(self):
+        def adb(args, **kwargs):
+            return SILENT if args[4:6] == ["pm", "install"] else done()
+
+        def popen(args, stdout):
+            return mock.Mock(**{"poll.return_value": 0})
+
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(measure, "read_free", return_value=1),
+            mock.patch.object(measure, "look", return_value={}),
+            mock.patch.object(measure, "wait_for_sample"),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+        ):
+            value, ran, printed = self.run_adb(
+                adb,
+                lambda: measure.install(
+                    "a.apk", pathlib.Path(out), "/dev/a", "p", []
+                ),
+            )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertIn("pm install", str(value))
+        self.assertEqual(sum(a[4:6] == ["pm", "install"] for a in ran), 1)
+        self.assertNotIn("MEASURE-RETRY", printed)
+
+    def test_a_silent_am_start_runs_once(self):
+        def adb(args, **kwargs):
+            if args[4:6] == ["am", "start"]:
+                return SILENT
+            return done("2026-01-01_00:00:00")
+
+        phone = mock.Mock(package="p")
+        with mock.patch.object(measure.smoke, "collect_start_failure"):
+            value, ran, printed = self.run_adb(adb, lambda: measure.launch(phone))
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertEqual(sum(a[4:6] == ["am", "start"] for a in ran), 1)
+        self.assertNotIn("MEASURE-RETRY", printed)
+
+
+class JobFailsTest(VerifiedCase):
+    """main() with one probe that never gets an answer."""
+
+    def main(self, silent, verify, **replaced):
+        """(exit code, stderr, adb commands) of main()."""
+        ran = []
+
+        def adb(args, **kwargs):
+            command = " ".join(args[3:])
+            ran.append(command)
+            if silent in command:
+                return SILENT
+            answers = {"shell id -u": "0", "shell cat /proc/mounts": "d /data e rw"}
+            return done(answers.get(command, ""))
+
+        errors = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            for flavor in measure.FLAVORS:
+                pathlib.Path(folder, f"app-x86_64-{flavor}-release.apk").touch()
+            argv = ["x", "--compressed", folder, "--baseline", folder]
+            replaced.setdefault("run_variant", mock.Mock(return_value=({}, [])))
+            with (
+                mock.patch.object(measure.sys, "argv", [*argv, "--out", folder]),
+                mock.patch.object(measure.smoke, "use_emulator", side_effect=verify),
+                mock.patch.object(measure.smoke.Phone, "wait_for_boot"),
+                mock.patch.object(measure.subprocess, "run", side_effect=adb),
+                mock.patch.object(measure.time, "sleep"),
+                mock.patch.multiple(measure, **replaced),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(errors),
+            ):
+                return measure.main(), errors.getvalue(), ran
+
+    def test_attempts_exhausted_in_a_diagnostic_step(self):
+        """list_preexisting swallows its own errors; the run still fails."""
+        code, errors, _ = self.main("ls /data/app", None)
+        self.assertEqual(code, 1)
+        self.assertIn("asked 3 times", errors)
+
+    def test_attempts_exhausted(self):
+        code, errors, ran = self.main(
+            "getprop", None, list_preexisting=mock.Mock(return_value=None)
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED: API level:", errors)
+        self.assertIn("asked 3 times", errors)
+        self.assertEqual(sum("getprop" in x for x in ran), 3)
+
+    def test_a_failed_verification(self):
+        # In a diagnostic step, which alone never fails a run, and then with the
+        # real run_variant(), which must get through without a device.
+        def verify(serial):
+            if serial is None:  # main()'s own, first verification.
+                return
+            measure.smoke._serial = None
+            raise measure.smoke.NotVerified("gone")
+
+        code, errors, ran = self.main(
+            "ls /data/app", verify, run_variant=measure.run_variant
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(errors.count("could not be verified again: gone"), 2)
+        self.assertIn("FAILED: myket compressed: uninstall:", errors)
+        # The silent probe was the last thing sent to the device.
+        self.assertIn("ls /data/app", ran[-1])
+
+
 class ContinueTest(unittest.TestCase):
     def test_one_failed_size_leaves_the_others(self):
         def du(path):
@@ -496,7 +810,7 @@ class ContinueTest(unittest.TestCase):
 
         problems = []
         with (
-            mock.patch.object(measure, "ask", return_value="/data/app/p-1"),
+            mock.patch.object(measure, "ask_read", return_value="/data/app/p-1"),
             mock.patch.object(measure, "du", side_effect=du),
             mock.patch.object(measure, "du_if_there", return_value=5),
             mock.patch.object(measure, "unpacked_libraries", return_value=3),

@@ -38,6 +38,11 @@ diagnostics say "unknown" when they cannot be read and do
 not fail the run. In their sizes, "left" is blocks in use and "deleted but open"
 is the length of each file, counted once.
 
+The time from the end of `pm install` until the reading "right after" it
+returned is reported ("read after, seconds"). If that reading needed a repeat
+(see below) or took over LATE_SECONDS, it is marked "late": it is then not an
+immediate measurement. That alone does not fail the run.
+
 The APK to install is copied to /data/local/tmp before the first reading and
 removed after the last one, so it cancels out of peak use and "kept", and it is
 not in any installed size. A phone needs room for that download too.
@@ -62,6 +67,13 @@ start fails the run. So few starts can show a hang, not rule one out.
 Fails on a broken app, unexpected device output or an installed size over the
 limit, never on the times. A failed step is reported at once with what the device
 printed, and the steps that do not depend on it still run.
+
+One exception: an `adb shell` session can close without an answer. A read-only
+probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is asked
+again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
+the same serial once more. If that fails, nothing more is sent to the device and
+the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
+them. Commands that change the device are never repeated.
 The results are printed at the end and written to DIR/results.json.
 """
 
@@ -90,6 +102,14 @@ SAMPLER = (
     "df -k /data | tail -n 1; sleep 0.05; i=$((i+1)); done"
 )
 SETTLE_SECONDS = 10
+# The "right after" free space reading is late above this many seconds from the
+# end of `pm install`. Normally only the sampler's end (it looks for its stop
+# file every 0.05 s), `sync` and `df` lie between, which should take well under
+# this; more means something stalled.
+LATE_SECONDS = 5
+# How often ask_read() asks a probe that gets no answer, and the pause between.
+READ_ATTEMPTS = 3
+READ_PAUSE = 0.5
 # The extra cold starts (see above).
 STRESS_APK = ("myket", "baseline")
 STRESS_STARTS = 20
@@ -140,6 +160,16 @@ DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
 # The paths in /data/app before the first install, not ours; None if unknown.
 # Only main() sets it.
 preexisting = None
+# How many probes ask_read() has asked again. main() resets it.
+retries = 0
+# Why ask_read() gave up on probes: silent to the last attempt, or the emulator
+# not verified again. main() resets it and fails the run with it, also where a
+# diagnostic step swallowed the error.
+unanswered = []
+
+
+class Silent(smoke.SmokeFailure):
+    """Exit 255 with empty stdout and stderr: the shell gave no answer."""
 
 
 def package_of(flavor):
@@ -209,10 +239,10 @@ def total_time(answer):
 
 
 def ask(parse, *command, timeout=60):
-    """Runs command on the device and returns parse(its output).
+    """Runs command on the device once and returns parse(its output).
 
     A failed command, or output that parse answers with None, raises with
-    everything the device printed.
+    everything the device printed. Use this for commands that change the device.
     """
     name = " ".join(command)
     try:
@@ -233,10 +263,59 @@ def ask(parse, *command, timeout=60):
         if value is not None:
             return value
     errors = done.stderr.decode(errors="replace")
-    raise smoke.SmokeFailure(
+    silent = done.returncode == 255 and not done.stdout and not done.stderr
+    raise (Silent if silent else smoke.SmokeFailure)(
         f"{name}: unexpected result, exit {done.returncode}, "
         f"stdout {output!r}, stderr {errors!r}"
     )
+
+
+def ask_read(parse, *command, timeout=60):
+    """ask() for a command that only reads: one with no answer is asked again.
+
+    Only for Silent; every other failure raises at once, as from ask(). Before
+    each repeat smoke.use_emulator() verifies the serial in use again. If it
+    refuses, the probe fails and smoke stays without a device, so no later
+    command is sent either.
+
+    The time is bounded: READ_ATTEMPTS probes of up to timeout seconds,
+    READ_ATTEMPTS - 1 pauses of READ_PAUSE and as many verifications. One
+    verification asks a silent emulator again for up to smoke.VERIFY_BOUND
+    (300 s; less if EMULATOR_VERIFY_SECONDS says so), and its last pause and
+    round can add about 45 s. With timeout=60 that is under 15 minutes at
+    worst. The bound is smoke's own on purpose: a shorter one would also cut the
+    waits of later CI steps (smoke writes that to GITHUB_ENV when it gives up).
+    """
+    global retries
+    name = " ".join(" ".join(command).split())  # On one line.
+    for tried in range(1, READ_ATTEMPTS + 1):
+        try:
+            return ask(parse, *command, timeout=timeout)
+        except Silent as silent:
+            if tried == READ_ATTEMPTS:
+                # Fails the run even where a diagnostic would swallow it.
+                gave_up = f"{silent}, asked {tried} times"
+                unanswered.append(gave_up)
+                raise smoke.SmokeFailure(gave_up)
+            time.sleep(READ_PAUSE)
+            # Never None here (ask() needs it), so no other device can be chosen.
+            serial = smoke._serial
+            try:
+                smoke.use_emulator(serial)
+            except smoke.NotVerified as refused:
+                gave_up = (
+                    f"{silent}; not asked again, {serial} could not be verified "
+                    f"again: {refused.reason}"
+                )
+                unanswered.append(gave_up)
+                print(f"FAILED: {gave_up}", file=sys.stderr, flush=True)
+                raise smoke.SmokeFailure(gave_up)
+            retries += 1
+            print(
+                f"MEASURE-RETRY {name}: exit 255 and no output, asking again "
+                f"({tried + 1} of {READ_ATTEMPTS})",
+                flush=True,
+            )
 
 
 def attempt(problems, what, action, *args, **kwargs):
@@ -257,12 +336,12 @@ def du(path):
             return rows[0][0]
         return None
 
-    return ask(parse, "du", "-s", "-k", path)
+    return ask_read(parse, "du", "-s", "-k", path)
 
 
 def du_if_there(path):
     answers = {"yes": True, "no": False}
-    there = ask(
+    there = ask_read(
         lambda output: answers.get(output.strip()),
         f"if [ -e {path} ]; then echo yes; else echo no; fi",
     )
@@ -278,7 +357,7 @@ def dalvik_cache_bytes(package):
             return None
         return sum(size for size, _ in rows)
 
-    return ask(
+    return ask_read(
         parse, f"find /data/dalvik-cache -name '*{package}*' -exec du -k {{}} \\;"
     )
 
@@ -298,14 +377,14 @@ def unpacked_libraries(code):
             return None
         return sum(path.endswith(".so") for path in paths)
 
-    return ask(parse, "find", code, "-type", "f")
+    return ask_read(parse, "find", code, "-type", "f")
 
 
 def read_free(device):
     if device is None:
         raise smoke.SmokeFailure("the device of /data is unknown, see above")
     smoke.shell("sync")
-    return ask(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
+    return ask_read(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
 
 
 def settle(device, first):
@@ -390,7 +469,7 @@ def list_preexisting():
 
     label = "MEASURE-DIAG before the first install"
     try:
-        rows = ask(parse, f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}")
+        rows = ask_read(parse, f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}")
     except (smoke.SmokeFailure, OSError) as failure:
         print(f"{label}: /data/app is unknown: {failure}", flush=True)
         return None
@@ -427,7 +506,7 @@ def look(package, label, quiet=False):
             reasons.append(str(failure))
             return None
 
-    code = read(lambda: ask(apk_folder, "pm", "path", package))
+    code = read(lambda: ask_read(apk_folder, "pm", "path", package))
     done = read(
         lambda: subprocess.run(
             smoke.command("shell", LOOK),
@@ -550,7 +629,24 @@ def install(apk, out, device, package, problems, update=False):
             if sampler.poll() is None:
                 sampler.kill()
                 sampler.wait()
+    # This "right after" reading can come much later than the install ended: a
+    # df without an answer is asked again only after the emulator is verified
+    # again (ask_read), which can take minutes. So the delay is measured.
+    asked = retries
     after = attempt(problems, f"{name}, free space after", read_free, device)
+    after_seconds, late = None, False
+    if after is not None:
+        delay = time.monotonic() - start - seconds
+        after_seconds = round(delay, 1)
+        repeated = retries - asked
+        late = repeated > 0 or delay > LATE_SECONDS
+        if late:
+            print(
+                f"MEASURE-DIAG {out.name} {name}, right after: late: free space "
+                f"was read {after_seconds} s after pm install ended, "
+                f"{repeated} repeats",
+                flush=True,
+            )
     right_after = look(package, f"{out.name} {name}, right after")
     settled = stable = waited = None
     if after is not None:
@@ -592,6 +688,8 @@ def install(apk, out, device, package, problems, update=False):
         "look_settled": later,
         "samples": None if seen is None else len(seen),
         "seconds": round(seconds, 1),
+        "after_seconds": after_seconds,
+        "after_late": late,
     }
 
 
@@ -601,7 +699,9 @@ def total(*parts):
 
 def sizes(package, problems, name):
     """Blocks in use; a part that could not be read, and its sums, are None."""
-    code = attempt(problems, f"{name}, pm path", ask, apk_folder, "pm", "path", package)
+    code = attempt(
+        problems, f"{name}, pm path", ask_read, apk_folder, "pm", "path", package
+    )
 
     def part(what, action, argument):
         return attempt(problems, f"{name}, {what}", action, argument)
@@ -765,8 +865,11 @@ def run_variant(flavor, variant, apk, out, device):
     except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
         problems.append(str(failure))
     finally:
+        # attempt(): without a verified emulator these raise, and the problems
+        # collected so far and the logcat process must not be lost to that.
         if problems:
-            print(smoke.diagnostics(phone), file=sys.stderr)
+            found = attempt(problems, "diagnostics", smoke.diagnostics, phone)
+            print(found or "", file=sys.stderr)
         if logcat:
             time.sleep(2)
             logcat.terminate()
@@ -774,7 +877,9 @@ def run_variant(flavor, variant, apk, out, device):
         crashes = smoke.crash_lines(phone.read_log(), phone.pids, package)
         if crashes:
             problems.append("crash in the log:\n" + "\n".join(crashes[:40]))
-        smoke.shell("pm", "uninstall", package, check=False)
+        attempt(
+            problems, "uninstall", smoke.shell, "pm", "uninstall", package, check=False
+        )
     return result, problems + problems_of(variant, result)
 
 
@@ -796,9 +901,16 @@ def space_rows(step):
             if result[step].get(f"released_{when}"):
                 return "distorted"
             found = result[step][key]
-            return unread if found is None else found
+            if found is None:
+                return unread
+            late = when == "right_after" and result[step]["after_late"]
+            return "late" if late else found
 
         return value
+
+    def read_after(result):
+        found = result[step]["after_seconds"]
+        return f"{found} late" if result[step]["after_late"] else found
 
     return (
         (f"{step}: peak use, at least", lambda r: r[step]["peak"]),
@@ -812,6 +924,7 @@ def space_rows(step):
         (f"{step}: deleted but open, later", diag(["look_settled", "held_bytes"])),
         (f"{step}: samples", lambda r: r[step]["samples"]),
         (f"{step}: seconds", lambda r: r[step]["seconds"]),
+        (f"{step}: read after, seconds", read_after),
     )
 
 
@@ -863,6 +976,7 @@ def table(api, results):
             "MEASURE distorted: files held since earlier installs were released "
             "meanwhile, see the MEASURE-DIAG lines"
         )
+    lines.append(f"MEASURE read-only probes asked again: {retries}")
     return "\n".join(lines)
 
 
@@ -873,7 +987,7 @@ def prepare(problems):
         print(smoke.adb("root").decode(errors="replace").strip(), flush=True)
         time.sleep(5)  # adbd restarts; do not talk to the one that is leaving.
         smoke.adb("wait-for-device", timeout=60)
-        ask(lambda output: True if output.strip() == "0" else None, "id", "-u")
+        ask_read(lambda output: True if output.strip() == "0" else None, "id", "-u")
 
     def api_level(output):
         return output.strip() if output.strip().isdecimal() else None
@@ -883,20 +997,20 @@ def prepare(problems):
             print(f"df -k /data:\n{output}", flush=True)
             return output
 
-        attempt(problems, "df", ask, show, "df", "-k", "/data")
-        device = ask(device_of_data, "cat", "/proc/mounts")
+        attempt(problems, "df", ask_read, show, "df", "-k", "/data")
+        device = ask_read(device_of_data, "cat", "/proc/mounts")
         print(f"Device of /data in /proc/mounts: {device}", flush=True)
         return device
 
     attempt(problems, "root shell", root)
     api = attempt(
-        problems, "API level", ask, api_level, "getprop", "ro.build.version.sdk"
+        problems, "API level", ask_read, api_level, "getprop", "ro.build.version.sdk"
     )
     return api or "?", attempt(problems, "device of /data", data_device)
 
 
 def main():
-    global preexisting
+    global preexisting, retries, unanswered
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compressed", required=True, type=pathlib.Path)
     parser.add_argument("--baseline", required=True, type=pathlib.Path)
@@ -908,7 +1022,7 @@ def main():
     except smoke.NotVerified as stopped:
         print(f"FAILED: {stopped}", file=sys.stderr)
         return 1
-    preexisting = None
+    preexisting, retries, unanswered = None, 0, []
     args.out.mkdir(parents=True, exist_ok=True)
     folders = {"baseline": args.baseline, "compressed": args.compressed}
     results, problems, api = {}, [], "?"
@@ -931,6 +1045,7 @@ def main():
                 problems += [f"{flavor} {variant}: {p}" for p in found]
     except smoke.SmokeFailure as failure:
         problems.append(str(failure))
+    problems[:0] = unanswered
     (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     print(table(api, results))
     print(
