@@ -81,6 +81,9 @@ SAVES = f"{DATA}/no_backup/saves"
 PHASE_TIMEOUT = 600
 # The check of the personal record, after the ending on the new build.
 RECORD_TIMEOUT = 420
+# Swipes to bring the nickname field into view, and the wait for its focus.
+FIELD_MOVES = 20
+FOCUS_SECONDS = 10
 # --story finished: each full play, and each of the two sets of checks.
 STORY_TIMEOUT = 600
 STORIES = ("middle", "finished")
@@ -615,20 +618,71 @@ def check_stored(record, expect, total, run_id):
         raise Failed(f"results.json holds {got}, expected {[want]}")
 
 
-def set_nickname(player, expect):
-    """So that there is a record to delete, whatever the game left."""
-    player.step = "storing a nickname"
-    texts = expect.texts
-    field = player.scroll_to("the nickname field", lambda s: s.field())
+def show_nickname_field(player, texts):
+    """Scrolls until the whole field is inside its list, and returns it and the
+    count of its characters.
 
-    def counter(screen):
-        return next(
+    A node's bounds are cut at the list's edge, so a field that is only partly
+    in view still has its middle inside the list and passes for reachable,
+    with the input itself under the app bar. So neither the field nor the count
+    may touch an edge. A list that the keyboard or an inset made shorter has
+    its edge there."""
+    last, part = None, 2
+    for _ in range(FIELD_MOVES):
+        screen = player.look(again=True)
+        field = screen.field()
+        count = next(
             (n for n in screen.nodes
              if any(re.fullmatch(texts["counter"], x) for x in n.lines)),
             None,
         )  # fmt: skip
+        areas = screen.scrollables()
+        area = field.scroller if field else None
+        if area is None and areas:
+            area = max(areas, key=lambda n: n.bounds[3] - n.bounds[1])
+        if area is None:
+            if field and count:
+                return field, count
+            time.sleep(1)
+            continue
+        top, bottom = area.bounds[1], area.bounds[3]
+        # The field is near the top of the list: if it is not there, go up.
+        down = field is not None and field.bounds[1] > top
+        if down and count and count.bounds[3] < bottom:
+            return field, count
+        # Short moves, shorter after each turn back, so that the field is not
+        # carried from past one edge to past the other again and again.
+        if last is not None and down != last:
+            part = min(part * 2, 8)
+        last = down
+        height = (bottom - top) // part
+        low = top + (bottom - top - height) // 2
+        middle = (area.bounds[0], low, area.bounds[2], low + height)
+        player.swipe(dataclasses.replace(area, bounds=middle), down)
+    player.shot("nickname-field-out-of-view")
+    player.fail("the nickname field cannot be brought wholly into view")
 
-    count = player.wait("the count of the nickname's characters", counter)
+
+def wait_focus(player):
+    """After one tap on the input. Never taps again."""
+    end = time.monotonic() + FOCUS_SECONDS
+    while True:
+        field = player.look(again=True).field()
+        if (field and field.focused) or "mInputShown=true" in smoke.shell_read(
+            "dumpsys", "input_method"
+        ):
+            return
+        if time.monotonic() > end:
+            player.shot("nickname-field-not-focused")
+            player.fail("the tap on the nickname field did not give it focus")
+        time.sleep(1)
+
+
+def set_nickname(player, expect):
+    """So that there is a record to delete, whatever the game left."""
+    player.step = "storing a nickname"
+    texts = expect.texts
+    field, count = show_nickname_field(player, texts)
     # The field's node also covers its heading; the input is just above the
     # count, so tap one count's height above it.
     top, bottom = count.bounds[1], count.bounds[3]
@@ -637,7 +691,7 @@ def set_nickname(player, expect):
             field, bounds=(field.bounds[0], 2 * top - bottom, field.bounds[2], top)
         )
     )
-    time.sleep(1)
+    wait_focus(player)
     player.act("input", "text", NICKNAME)
     player.wait(
         "the typed nickname", lambda s: s.field() and s.field().text == NICKNAME

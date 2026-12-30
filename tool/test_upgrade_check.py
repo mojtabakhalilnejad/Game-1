@@ -668,6 +668,7 @@ class RecordApp(screens.FakePhone):
         self.kind, self.fault, self.total = kind, fault, total
         self.run_id = None if kind == upgrade.NO_RUN_ID else run_id
         self.view, self.typed, self.deleted = "case", "", False
+        self.focused = False
         self.record = {}
         version = save(2, self.run_id)
         folder = f"{upgrade.SAVES}/{CASE_ID}"
@@ -724,7 +725,7 @@ class RecordApp(screens.FakePhone):
             return [(t["deleteQuestion"], None, nothing),
                     ("cancel", None, self.to("record")),
                     (t["delete"], None, self.delete)]
-        rows = [(t["onThisPhone"], None, nothing), ("field", None, nothing),
+        rows = [(t["onThisPhone"], None, nothing), ("field", None, self.focus),
                 (t["saveNickname"], None, self.store)]
         if not self.has_results():
             rows.append((t["noResultsTitle"], None, nothing))
@@ -750,6 +751,7 @@ class RecordApp(screens.FakePhone):
                 count = play.persian(f"{len(self.typed)} از 24") + " نویسه"
                 out.append(screens.node(
                     self.typed, top, bottom, clickable=True,
+                    focused=self.focused,
                     cls="android.widget.EditText",
                     children=screens.node(count, bottom - 20, bottom),
                 ))  # fmt: skip
@@ -767,6 +769,9 @@ class RecordApp(screens.FakePhone):
             self.view = view
 
         return go
+
+    def focus(self):
+        self.focused = True
 
     def store(self):
         self.record.setdefault("profile.json", dict(self.OLD))
@@ -810,6 +815,126 @@ class RecordApp(screens.FakePhone):
                 return json.dumps(self.record[name]).encode()
             return self.saves[args[2]]
         return b""
+
+
+class ScrolledRecordApp(RecordApp):
+    """The profile screen in a list that scrolls under an app bar. As on a
+    device, a node's bounds are cut at the list's edges, a node outside them is
+    not there, and a tap reaches the list only between them."""
+
+    # From, to, in the list's content.
+    FIELD, INPUT, COUNT = (72, 332), (180, 290), (300, 332)
+    NOTE, SAVE, LAST = (16, 56), (348, 448), (1000, 1080)
+    HEIGHT = 1098
+
+    def __init__(self, offset, bottom=1000, deaf=False):
+        super().__init__(upgrade.COUNTED)
+        self.view, self.top, self.bottom = "record", 200, bottom
+        self.offset, self.deaf = offset, deaf
+        self.on_input, self.shots = 0, []
+
+    def cut(self, span):
+        """(top, bottom) on the screen, or None."""
+        top, bottom = (self.top + y - self.offset for y in span)
+        top, bottom = max(top, self.top), min(bottom, self.bottom)
+        return (top, bottom) if top < bottom else None
+
+    def dump(self):
+        def shown(span, make):
+            at = self.cut(span)
+            return make(*at) if at else ""
+
+        count = play.persian(f"{len(self.typed)} از 24") + " نویسه"
+        rows = [
+            shown(self.NOTE, lambda *at: screens.node(TEXTS["onThisPhone"], *at)),
+            shown(self.FIELD, lambda *at: screens.node(
+                self.typed, *at, clickable=True, focused=self.focused,
+                cls="android.widget.EditText",
+            )),
+            shown(self.COUNT, lambda *at: screens.node(count, *at)),
+            shown(self.SAVE, lambda *at: screens.button(TEXTS["saveNickname"], *at)),
+            shown(self.LAST, lambda *at: screens.button(TEXTS["deleteProfile"], *at)),
+        ]  # fmt: skip
+        self.ui = screens.dump(screens.node(
+            top=self.top, bottom=self.bottom, scrollable=True,
+            children="".join(rows),
+        ))  # fmt: skip
+        return self.ui
+
+    def screenshot(self, name):
+        self.shots.append(name)
+
+    def shell(self, *command, **options):
+        if command[:2] == ("input", "tap"):
+            self.commands.append(command)
+            y = int(command[3])
+            if not self.top <= y < self.bottom:
+                return ""
+            at = y - self.top + self.offset
+            if self.INPUT[0] <= at < self.INPUT[1]:
+                self.on_input += 1
+                self.focused = not self.deaf
+            elif self.SAVE[0] <= at < self.SAVE[1]:
+                self.store()
+            return ""
+        if command[:2] == ("input", "swipe"):
+            self.commands.append(command)
+            moved = self.offset + int(command[3]) - int(command[5])
+            limit = self.HEIGHT - (self.bottom - self.top)
+            self.offset = max(0, min(limit, moved))
+            return ""
+        if command[:2] == ("input", "text") and not self.focused:
+            self.commands.append(command)
+            return ""
+        return super().shell(*command, **options)
+
+
+class NicknameFieldTest(screens.PlayerCase):
+    def store(self, app):
+        player = self.player(app)
+        for patch in (
+            mock.patch.object(upgrade.smoke, "shell", app.shell),
+            mock.patch.object(upgrade.smoke, "adb", app.adb),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        upgrade.set_nickname(player, expect(upgrade.COUNTED, 2))
+
+    def stored(self, app):
+        self.store(app)
+        self.assertEqual(app.record["profile.json"]["nickname"], upgrade.NICKNAME)
+        self.assertEqual(app.on_input, 1)
+
+    def test_only_the_count_is_left_under_the_app_bar(self):
+        # Where reading the screen to its end leaves the list.
+        app = ScrolledRecordApp(offset=298)
+        self.assertEqual(app.cut(app.FIELD), (200, 234))
+        self.stored(app)
+
+    def test_from_any_place_of_the_list(self):
+        for offset in range(0, 299, 13):
+            with self.subTest(offset):
+                self.stored(ScrolledRecordApp(offset))
+
+    def test_below_the_bottom_of_a_short_list(self):
+        for offset in (0, 40, 298):
+            with self.subTest(offset):
+                self.stored(ScrolledRecordApp(offset, bottom=520))
+
+    def test_a_field_that_never_fits_is_not_tapped(self):
+        app = ScrolledRecordApp(offset=298, bottom=400)
+        with self.assertRaisesRegex(smoke.SmokeFailure, "wholly into view"):
+            self.store(app)
+        self.assertEqual([c for c in app.commands if c[1] == "tap"], [])
+        self.assertIn("nickname-field-out-of-view", app.shots[-1])
+
+    def test_no_focus_is_said_and_nothing_is_typed_or_tapped_again(self):
+        app = ScrolledRecordApp(offset=298, deaf=True)
+        with self.assertRaisesRegex(smoke.SmokeFailure, "did not give it focus"):
+            self.store(app)
+        self.assertEqual(app.on_input, 1)
+        self.assertEqual([c for c in app.commands if c[:2] == ("input", "text")], [])
+        self.assertIn("nickname-field-not-focused", app.shots[-1])
 
 
 class RecordTest(screens.PlayerCase):
