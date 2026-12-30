@@ -102,3 +102,37 @@ class FailingFileSystem extends SaveFileSystem {
     return super.rename(from, to);
   }
 }
+
+/// Finished, with some of each: wrong answers on the first puzzle and only one
+/// field of the report right.
+Playthrough partialGame(CaseBundle bundle) {
+  var game = playUntil(Playthrough.start(bundle.engine), atPuzzle);
+  for (var i = 0; i < 2; i++) {
+    game = game.apply(const SubmitCode('0')).playthrough;
+  }
+  final puzzles = bundle.scenario.puzzles;
+  AccusationPuzzle? accusationAt(Playthrough g) =>
+      switch (bundle.scenario.nodes[g.state.nodeId]) {
+        PuzzleNode(:final puzzle) => switch (puzzles[puzzle]) {
+          final AccusationPuzzle p => p,
+          _ => null,
+        },
+        _ => null,
+      };
+  game = playUntil(game, (g) => accusationAt(g) != null);
+  final fields = accusationAt(game)!.fields;
+  game = game
+      .apply(
+        SubmitAccusation({
+          for (final (i, field) in fields.indexed)
+            field.id: i == 0
+                ? field.solution
+                : field.options.firstWhere((o) => o.id != field.solution).id,
+        }),
+      )
+      .playthrough;
+  return playUntil(
+    game,
+    (g) => bundle.scenario.nodes[g.state.nodeId] is EndingNode,
+  );
+}

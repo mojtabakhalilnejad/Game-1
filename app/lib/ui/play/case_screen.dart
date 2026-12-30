@@ -15,6 +15,7 @@ import 'case_view.dart';
 import 'chat_screen.dart';
 import 'evidence.dart';
 import 'notebook.dart';
+import 'report_card.dart';
 import 'session_notices.dart';
 import 'waiting_cards.dart';
 import 'watches_case.dart';
@@ -47,6 +48,12 @@ class _CaseScreenState extends State<CaseScreen> with WatchesCase {
     final title = bundle.text(bundle.scenario.info.titleKey);
     final state = session.state;
 
+    final help = IconButton(
+      tooltip: Strings.help,
+      icon: const Icon(Icons.help_outline),
+      onPressed: () => openIntro(context, view),
+    );
+
     final Widget? blocked = switch (state) {
       SessionLoading() => const LoadingState(),
       SessionRefused() => NoticeDialog.saveUnreadable(
@@ -69,7 +76,7 @@ class _CaseScreenState extends State<CaseScreen> with WatchesCase {
     };
     if (blocked != null) {
       return Scaffold(
-        appBar: GameAppBar(title: title),
+        appBar: GameAppBar(title: title, actions: [help]),
         body: blocked,
       );
     }
@@ -82,9 +89,12 @@ class _CaseScreenState extends State<CaseScreen> with WatchesCase {
         if (!popped) setState(() => _tab = 0);
       },
       child: Scaffold(
-        appBar: GameAppBar(title: title),
+        appBar: GameAppBar(title: title, actions: [help]),
         body: switch (_tab) {
-          0 => _ThreadList(view: view),
+          0 => _ThreadList(
+            view: view,
+            onReview: () => setState(() => _tab = 1),
+          ),
           1 => EvidenceList(view: view),
           _ => Notebook(view: view),
         },
@@ -113,9 +123,10 @@ class _CaseScreenState extends State<CaseScreen> with WatchesCase {
 }
 
 class _ThreadList extends StatelessWidget {
-  const _ThreadList({required this.view});
+  const _ThreadList({required this.view, required this.onReview});
 
   final CaseView view;
+  final VoidCallback onReview;
 
   @override
   Widget build(BuildContext context) {
@@ -137,7 +148,11 @@ class _ThreadList extends StatelessWidget {
             children: [
               SessionNotices(view: view),
               if (state is SessionEnded)
-                EndingCard(view: view, endingId: state.endingId),
+                EndingCard(
+                  view: view,
+                  endingId: state.endingId,
+                  onReview: onReview,
+                ),
               WaitingCard(view: view),
             ],
           );
@@ -167,12 +182,20 @@ class _ThreadList extends StatelessWidget {
   }
 }
 
-/// The ending's title and text, from the case.
+/// The ending's title and text, from the case, and the report card.
 class EndingCard extends StatelessWidget {
-  const EndingCard({super.key, required this.view, required this.endingId});
+  const EndingCard({
+    super.key,
+    required this.view,
+    required this.endingId,
+    required this.onReview,
+  });
 
   final CaseView view;
   final String endingId;
+
+  /// To look at the evidence and the chats again.
+  final VoidCallback onReview;
 
   @override
   Widget build(BuildContext context) {
@@ -181,6 +204,8 @@ class EndingCard extends StatelessWidget {
     return Card(
       margin: const EdgeInsets.all(Spacing.md),
       color: AppColors.surface,
+      // A screen reader reads the parts one by one, not the card as one.
+      semanticContainer: false,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(Radii.lg),
         side: const BorderSide(color: AppColors.amber),
@@ -204,13 +229,18 @@ class EndingCard extends StatelessWidget {
             ),
             for (final line in bundle.text(ending?.textKey).split('\n'))
               ContentText(line),
+            if (bundle.scenario.scoring != null) ReportCard(view: view),
             FilledButton(
-              onPressed: () => backHome(context),
-              child: const Text(Strings.returnHome),
+              onPressed: onReview,
+              child: const Text(Strings.reviewCase),
             ),
             OutlinedButton(
               onPressed: () => unawaited(confirmStartOver(context, view)),
               child: const Text(Strings.startOver),
+            ),
+            TextButton(
+              onPressed: () => backHome(context),
+              child: const Text(Strings.returnHome),
             ),
           ],
         ),

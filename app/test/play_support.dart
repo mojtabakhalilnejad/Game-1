@@ -8,8 +8,10 @@ import 'package:game_app/main.dart';
 import 'package:game_app/ui/components/chat_list_row.dart';
 import 'package:game_app/ui/play/case_screen.dart';
 import 'package:game_app/ui/play/chat_screen.dart';
+import 'package:game_app/ui/play/intro_screen.dart';
 import 'package:game_app/ui/session/case_bundle.dart';
 import 'package:game_app/ui/session/game_session.dart';
+import 'package:game_app/ui/strings.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'case_support.dart';
@@ -51,11 +53,18 @@ class MemoryFileSystem extends SaveFileSystem {
 class Game {
   /// [saveDirectory] gives the app's own saves instead: the real disk and the
   /// real worker. Waiting for those takes `tester.runAsync`.
-  Game({MemoryFileSystem? files, CaseBundle? bundle, this.saveDirectory})
-    : files = files ?? MemoryFileSystem(),
-      bundle = bundle ?? caseBundle();
+  Game({
+    MemoryFileSystem? files,
+    CaseBundle? bundle,
+    this.saveDirectory,
+    this.worker = runHere,
+  }) : files = files ?? MemoryFileSystem(),
+       bundle = bundle ?? caseBundle();
 
   final String? saveDirectory;
+
+  /// For saves in memory.
+  final SaveWorker worker;
 
   final MemoryFileSystem files;
   final CaseBundle bundle;
@@ -65,7 +74,7 @@ class Game {
 
   SaveFiles _saves() => switch (saveDirectory) {
     final directory? => SaveFiles(directory),
-    null => SaveFiles('root', files: files, worker: runHere),
+    null => SaveFiles('root', files: files, worker: worker),
   };
 
   String text(String? key) => bundle.text(key);
@@ -92,13 +101,14 @@ class Game {
     await tester.pumpAndSettle();
   }
 
-  /// Home, then the case.
+  /// Home, then the case, past the introduction if it is the first time.
   Future<void> openCase(WidgetTester tester) async {
     await start(tester);
     await tester.ensureVisible(find.byType(FilledButton).first);
     await tester.pumpAndSettle();
     await tester.tap(find.byType(FilledButton).first);
     await tester.pumpAndSettle();
+    await skipIntro(tester);
   }
 
   Future<void> openThread(WidgetTester tester, String threadId) async {
@@ -107,6 +117,12 @@ class Game {
     );
     await tester.pumpAndSettle();
   }
+}
+
+Future<void> skipIntro(WidgetTester tester) async {
+  if (find.byType(IntroScreen).evaluate().isEmpty) return;
+  await tester.tap(find.text(Strings.introSkip));
+  await tester.pumpAndSettle();
 }
 
 /// The case as the app ships it, with its pictures. Those on screen still need

@@ -87,6 +87,14 @@ Set<String> allowedTexts(Game game) {
     Strings.caseEnded,
     Strings.seeEnding,
     Strings.returnHome,
+    Strings.help,
+    Strings.reportCard,
+    Strings.reportPreparing,
+    Strings.reviewCase,
+    for (var i = 0; i <= 100; i++)
+      for (final section in scenario.scoring!.sections)
+        Strings.outOf(i, section.criteria.fold(0, (sum, c) => sum + c.points)),
+    for (var i = 0; i <= 100; i++) Strings.outOf(i, scoreTotal),
     Strings.startOver,
     Strings.puzzleTitle,
     Strings.seeEvidence,
@@ -440,6 +448,7 @@ void main() {
       await until(() => game.session.state is! SessionLoading);
       await tester.tap(find.byType(FilledButton).first);
       await tester.pumpAndSettle();
+      await skipIntro(tester);
       if (ringing) await leaveCall();
       await game.openThread(tester, thread);
     }
@@ -595,12 +604,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(TypingIndicator), findsOneWidget);
-      // At rest at its end. The first jump of a long lazy list can go past the
-      // end it estimated, and springs back over the following frames; this
-      // puts it there without using up the typing delay.
+      // At rest at its end.
       final position = positionOf(tester);
-      position.jumpTo(position.maxScrollExtent);
-      await tester.pump();
       expect(position.pixels, moreOrLessEquals(position.maxScrollExtent));
       expect(position.isScrollingNotifier.value, isFalse);
       return game;
@@ -618,6 +623,50 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
     }
+
+    testWidgets('opening a long chat lands on its real end, without a spring', (
+      tester,
+    ) async {
+      setScreen(tester, 320, height: 460);
+      final game = Game();
+      final saved = playUntil(Playthrough.start(game.bundle.engine), (g) {
+        if (g.history.length < 8 || interactionOf(g) is! AwaitContinue) {
+          return false;
+        }
+        final here = (interactionOf(g) as AwaitContinue).threadId;
+        return g
+            .apply(const Continue())
+            .result
+            .events
+            .any((e) => e is MessageShown && e.threadId == here);
+      });
+      await game.save(saved);
+      await game.openCase(tester);
+      final thread = (interactionOf(saved) as AwaitContinue).threadId;
+      await tester.tap(find.text(game.bundle.threadTitle(thread)).first);
+      await tester.pump();
+      // Less than the typing delay in all, and nothing is scrolled here.
+      for (var frame = 0; frame < 30; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (list.evaluate().isEmpty) continue;
+        final position = positionOf(tester);
+        final at =
+            'frame $frame: ${position.pixels} of '
+            '${position.maxScrollExtent}';
+        // The first frame lays the list out and asks for the jump.
+        if (frame > 1) {
+          expect(position.extentAfter, lessThan(1), reason: at);
+          expect(
+            position.pixels,
+            lessThan(position.maxScrollExtent + 0.5),
+            reason: at,
+          );
+          expect(position.isScrollingNotifier.value, isFalse, reason: at);
+        }
+      }
+      expect(find.byType(TypingIndicator), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
 
     for (final step in [2.0, 8.0, 20.0]) {
       testWidgets('a drag of $step dp a frame leaves the end', (tester) async {
@@ -1381,6 +1430,9 @@ void main() {
       await meets();
       await tester.tap(find.text(Strings.startCase));
       await tester.pumpAndSettle();
+      // The introduction, then the case.
+      await meets();
+      await skipIntro(tester);
       await meets();
       await game.openThread(tester, 'th_taraneh');
       await meets();

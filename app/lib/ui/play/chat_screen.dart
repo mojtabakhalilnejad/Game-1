@@ -36,6 +36,33 @@ void openThread(BuildContext context, CaseView view, String threadId) {
   unawaited(Navigator.of(context).push(chatRoute(view, threadId)));
 }
 
+/// The end of a lazy list is an estimate until it is built, so a jump to it can
+/// land past the real end. This takes the position back while the list is being
+/// laid out: nothing past the end is drawn, and nothing springs back. A spring
+/// would also look like a list in motion, which the chat leaves alone.
+class _NeverPastEnd extends ScrollPhysics {
+  const _NeverPastEnd({super.parent});
+
+  @override
+  _NeverPastEnd applyTo(ScrollPhysics? ancestor) =>
+      _NeverPastEnd(parent: buildParent(ancestor));
+
+  @override
+  double adjustPositionForNewDimensions({
+    required ScrollMetrics oldPosition,
+    required ScrollMetrics newPosition,
+    required bool isScrolling,
+    required double velocity,
+  }) => newPosition.pixels > newPosition.maxScrollExtent
+      ? newPosition.maxScrollExtent
+      : super.adjustPositionForNewDimensions(
+          oldPosition: oldPosition,
+          newPosition: newPosition,
+          isScrolling: isScrolling,
+          velocity: velocity,
+        );
+}
+
 class ChatScreen extends StatefulWidget {
   const ChatScreen({super.key, required this.view, required this.threadId});
 
@@ -376,6 +403,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
             child: CustomScrollView(
               key: const Key('chat-lines'),
               controller: _scroll,
+              physics: const _NeverPastEnd(),
               center: _newLines,
               anchor: split == 0 ? 0 : 1,
               slivers: [
