@@ -1,11 +1,8 @@
 package ir.gameone.game_app
 
-import ir.cafebazaar.poolakey.Payment
-
+/** Cafe Bazaar. No billing SDK: this version sells nothing. */
 class StoreBillingImpl : StoreBilling {
     override fun storeName() = "bazaar"
 
-    // The class reference makes the build fail if Poolakey is missing.
-    override fun isSdkLinked() =
-        Payment::class.java.name.startsWith("ir.cafebazaar.poolakey.")
+    override fun isSdkLinked() = false
 }

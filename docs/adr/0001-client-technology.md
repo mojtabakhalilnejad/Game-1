@@ -31,6 +31,7 @@ The game is a text, list, image and audio interface, not a simulation. The decid
 - Each store gets its own Android build flavor holding only that store's billing code.
 - Amended in Phase 1, task 1: both stores use their native Android SDK directly (Poolakey 2.2.0, Myket billing 2.2), behind one small Kotlin interface. Flutter packages would put both stores in every APK, and Bazaar's is ageing.
 - Both SDKs come from their own Maven servers, each limited to its own package group.
+- Note, 30 December 2026: the owner decided the first store version is free with no purchases, so both SDKs and their Maven servers were removed. The flavors and the Kotlin interface stay. The amendment above and check 3 below record what was built and proved before; Git history has the adapters.
 
 ## Proof required in the first Phase 1 task
 **Status: check 2 is OPEN.** The owner has no Android 7 or 8 phone with 2 GB now. Check 2 must be closed on a borrowed suitable phone before any store release. Meanwhile:

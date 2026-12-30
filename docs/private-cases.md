@@ -59,7 +59,8 @@ change before or after except `app/pubspec_overrides.yaml` and
 `app/pubspec.lock`, and that the lock changed only by the cases. It validates
 each case, has the engine play every route and reach every ending, loads all
 cases in the app and, with `--apk`, builds the mock APKs and applies the public
-CI's checks: each at most 20,000,000 bytes to download, no store SDK, and
+CI's checks: each at most 20,000,000 bytes to download, no store SDK,
+the mock manifest (id, permissions, not debuggable), and
 `tool/check_apk_native.py` (installed size, 16 KB alignment). Last,
 `tool/check_apk_cases.py` requires the case package assets of each APK to be exactly
 the files that case 1 and the private cases name, byte for byte.

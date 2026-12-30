@@ -1,11 +1,8 @@
 package ir.gameone.game_app
 
-import ir.myket.billingclient.IabHelper
-
+/** Myket. No billing SDK: this version sells nothing. */
 class StoreBillingImpl : StoreBilling {
     override fun storeName() = "myket"
 
-    // The class reference makes the build fail if the Myket SDK is missing.
-    override fun isSdkLinked() =
-        IabHelper::class.java.name.startsWith("ir.myket.billingclient.")
+    override fun isSdkLinked() = false
 }

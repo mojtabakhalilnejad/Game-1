@@ -2,15 +2,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        // Each store repository serves only its own group.
-        exclusiveContent {
-            forRepository { maven("https://jitpack.io") }
-            filter { includeGroup("com.github.cafebazaar.Poolakey") }
-        }
-        exclusiveContent {
-            forRepository { maven("https://maven.myket.ir") }
-            filter { includeGroup("ir.myket") }
-        }
     }
 }
 

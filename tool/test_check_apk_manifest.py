@@ -1,0 +1,234 @@
+import contextlib
+import io
+import os
+import pathlib
+import unittest
+from unittest import mock
+
+import check_apk_manifest as checker
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# aapt2 36.0.0 `dump xmltree --file AndroidManifest.xml` of a bazaar release
+# APK (arm64-v8a), cut after MainActivity's launcher filter.
+RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
+  E: manifest (line=2)
+    A: http://schemas.android.com/apk/res/android:versionCode(0x0101021b)=2001
+    A: http://schemas.android.com/apk/res/android:versionName(0x0101021c)="0.1.0" (Raw: "0.1.0")
+    A: http://schemas.android.com/apk/res/android:compileSdkVersion(0x01010572)=36
+    A: http://schemas.android.com/apk/res/android:compileSdkVersionCodename(0x01010573)="16" (Raw: "16")
+    A: package="ir.gameone.game_app" (Raw: "ir.gameone.game_app")
+    A: platformBuildVersionCode=36
+    A: platformBuildVersionName=16
+      E: uses-sdk (line=7)
+        A: http://schemas.android.com/apk/res/android:minSdkVersion(0x0101020c)=24
+        A: http://schemas.android.com/apk/res/android:targetSdkVersion(0x01010270)=36
+      E: queries (line=17)
+          E: intent (line=18)
+              E: action (line=19)
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.PROCESS_TEXT" (Raw: "android.intent.action.PROCESS_TEXT")
+              E: data (line=21)
+                A: http://schemas.android.com/apk/res/android:mimeType(0x01010026)="text/plain" (Raw: "text/plain")
+      E: permission (line=25)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
+      E: uses-permission (line=29)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+      E: application (line=31)
+        A: http://schemas.android.com/apk/res/android:label(0x01010001)="Game One" (Raw: "Game One")
+        A: http://schemas.android.com/apk/res/android:icon(0x01010002)=@0x7f0a0000
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.GameApplication" (Raw: "ir.gameone.game_app.GameApplication")
+        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=true
+        A: http://schemas.android.com/apk/res/android:appComponentFactory(0x0101057a)="androidx.core.app.CoreComponentFactory" (Raw: "androidx.core.app.CoreComponentFactory")
+          E: activity (line=37)
+            A: http://schemas.android.com/apk/res/android:theme(0x01010000)=@0x7f0c0000
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.MainActivity" (Raw: "ir.gameone.game_app.MainActivity")
+            A: http://schemas.android.com/apk/res/android:exported(0x01010010)=true
+            A: http://schemas.android.com/apk/res/android:taskAffinity(0x01010012)=""
+            A: http://schemas.android.com/apk/res/android:launchMode(0x0101001d)=1
+            A: http://schemas.android.com/apk/res/android:configChanges(0x0101001f)=0x40003fb4
+            A: http://schemas.android.com/apk/res/android:windowSoftInputMode(0x0101022b)=0x00000010
+            A: http://schemas.android.com/apk/res/android:hardwareAccelerated(0x010102d3)=true
+              E: meta-data (line=53)
+                A: http://schemas.android.com/apk/res/android:name(0x01010003)="io.flutter.embedding.android.NormalTheme" (Raw: "io.flutter.embedding.android.NormalTheme")
+                A: http://schemas.android.com/apk/res/android:resource(0x01010025)=@0x7f0c0001
+              E: intent-filter (line=57)
+                  E: action (line=58)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
+                  E: category (line=60)
+                    A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+"""
+
+APP = "      E: application (line=31)\n"
+URI = "http://schemas.android.com/apk/res/android:"
+
+
+def permission_request(name, element="uses-permission"):
+    return (
+        f"      E: {element} (line=30)\n"
+        f'        A: {URI}name(0x01010003)="{name}" (Raw: "{name}")\n'
+    )
+
+
+def with_lines(extra, before=APP):
+    assert before in RECORDED
+    return RECORDED.replace(before, extra + before, 1)
+
+
+class CheckApkManifestTest(unittest.TestCase):
+    def assert_fails(self, text, expected, flavor="bazaar"):
+        problems = checker.problems_in(flavor, text)
+        self.assertTrue(any(expected in p for p in problems), problems)
+
+    def test_the_recorded_manifest_passes_both_stores(self):
+        self.assertEqual(checker.problems_in("bazaar", RECORDED), [])
+        self.assertEqual(checker.problems_in("myket", RECORDED), [])
+
+    def test_the_mock_id_has_its_suffix(self):
+        text = RECORDED.replace("ir.gameone.game_app.DYNAMIC", "x.DYNAMIC")
+        text = text.replace('"ir.gameone.game_app"', '"ir.gameone.game_app.mock"')
+        text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
+        self.assertEqual(checker.problems_in("mock", text), [])
+
+    def test_wrong_id_fails(self):
+        self.assert_fails(RECORDED, "package", flavor="mock")
+        self.assert_fails(
+            RECORDED.replace('package="ir.gameone.game_app"', 'package="a.b"'),
+            "package a.b",
+        )
+
+    def test_internet_fails_however_it_is_requested(self):
+        for element in ("uses-permission", "uses-permission-sdk-23"):
+            self.assert_fails(
+                with_lines(permission_request("android.permission.INTERNET", element)),
+                "requests permission android.permission.INTERNET",
+            )
+
+    def test_billing_and_other_permissions_fail(self):
+        for name in (
+            "com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR",
+            "ir.mservices.market.BILLING",
+            "com.android.vending.BILLING",
+            "android.permission.ACCESS_NETWORK_STATE",
+        ):
+            self.assert_fails(with_lines(permission_request(name)), name)
+
+    def test_a_request_without_a_name_fails(self):
+        self.assert_fails(
+            with_lines("      E: uses-permission (line=30)\n"), "permission None"
+        )
+
+    def test_another_declared_or_weaker_permission_fails(self):
+        self.assert_fails(
+            with_lines(permission_request("a.b.C", "permission")), "declares"
+        )
+        self.assert_fails(
+            RECORDED.replace("=0x00000002\n", "=0x00000000\n"), "declares"
+        )
+
+    def test_debuggable_and_test_only_fail(self):
+        for flag, number in (("debuggable", "0101000f"), ("testOnly", "01010272")):
+            for value in ("true", "(type 0x12)0xffffffff"):
+                line = f"        A: {URI}{flag}(0x{number})={value}\n"
+                text = RECORDED.replace(APP, APP + line)
+                self.assert_fails(text, f"sets {flag}")
+            # The resource id counts, whatever the name says.
+            line = f"        A: {URI}x(0x{number})=true\n"
+            self.assert_fails(RECORDED.replace(APP, APP + line), f"sets {flag}")
+            line = f"        A: {URI}{flag}(0x{number})=false\n"
+            self.assertEqual(
+                checker.problems_in("bazaar", RECORDED.replace(APP, APP + line)), []
+            )
+
+    def test_an_attribute_that_would_replace_another_fails(self):
+        internet = "android.permission.INTERNET"
+        request = permission_request(internet)
+        own = f"{checker.ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        for second in (
+            f'{URI}name(0x01010003)="{own}" (Raw: "{own}")',
+            f'{URI}other(0x01010003)="{own}" (Raw: "{own}")',
+            f'name(0x01010003)="{own}" (Raw: "{own}")',
+        ):
+            text = with_lines(f"{request}        A: {second}\n")
+            self.assert_fails(text, "cannot read")
+        package = '    A: package="ir.gameone.game_app" (Raw: "ir.gameone.game_app")\n'
+        self.assert_fails(RECORDED.replace(package, package * 2), "cannot read")
+
+    def test_an_android_name_without_its_resource_id_fails(self):
+        for attribute in (f"{URI}debuggable=false", f"{URI}name(0x01010099)=1"):
+            text = RECORDED.replace(APP, f"{APP}        A: {attribute}\n")
+            self.assert_fails(text, "cannot read")
+
+    def test_an_attribute_that_is_not_androids_is_not_taken_as_it(self):
+        own = f"{checker.ID}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        for space in ("", "http://example.invalid/x:", "android:"):
+            plain = f'        A: {space}name="{own}" (Raw: "{own}")\n'
+            # It cannot hide the android one ...
+            request = permission_request("android.permission.INTERNET")
+            for text in (request + plain, request.replace("\n", f"\n{plain}", 1)):
+                self.assert_fails(
+                    with_lines(text),
+                    "requests permission android.permission.INTERNET",
+                )
+            # ... nor stand in for it.
+            self.assert_fails(
+                with_lines(f"      E: uses-permission (line=30)\n{plain}"),
+                "requests permission None",
+            )
+            # Android does not read it as the flag, beside the real one or alone.
+            line = f"        A: {space}debuggable=false\n"
+            real = f"        A: {URI}debuggable(0x0101000f)=true\n"
+            for lines in (real + line, line + real):
+                self.assert_fails(
+                    RECORDED.replace(APP, APP + lines), "sets debuggable"
+                )
+            text = RECORDED.replace(APP, f"{APP}        A: {space}debuggable=true\n")
+            self.assertEqual(checker.problems_in("bazaar", text), [])
+
+    def test_a_store_package_in_queries_fails(self):
+        for name in ("com.farsitel.bazaar", "ir.mservices.market"):
+            query = permission_request(name, "package")
+            text = with_lines(query, "          E: intent (line=18)\n")
+            self.assert_fails(text, name)
+
+    def test_output_that_cannot_be_read_fails(self):
+        for text in (
+            "",
+            "\n",
+            "error: failed to open APK\n",
+            RECORDED + "W: something new\n",
+            RECORDED.replace(APP, ""),
+            RECORDED.replace("E: manifest", "E: other"),
+            RECORDED.split("\n")[0] + "\n",
+        ):
+            self.assert_fails(text, "cannot read")
+
+    def test_main_reports_a_failing_tool_and_a_bad_call(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(checker.main([]), 2)
+            self.assertEqual(checker.main(["play", "a.apk"]), 2)
+        with (
+            mock.patch.dict(os.environ, {"ANDROID_HOME": ""}),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            self.assertEqual(checker.main(["bazaar", "a.apk"]), 1)
+        self.assertIn("aapt2", said.getvalue())
+
+    def test_main_passes_and_fails_on_what_aapt2_says(self):
+        for text, code in ((RECORDED, 0), ("", 1)):
+            with (
+                mock.patch.object(checker.sign_mock, "build_tool", return_value="aapt2"),
+                mock.patch.object(checker.sign_mock, "run", return_value=text),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(checker.main(["bazaar", "a.apk"]), code)
+
+    def test_the_ids_are_those_of_the_gradle_file(self):
+        gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
+        self.assertIn(f'applicationId = "{checker.ID}"', gradle)
+        self.assertIn('applicationIdSuffix = ".mock"', gradle)
+        self.assertEqual(gradle.count("applicationIdSuffix"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
