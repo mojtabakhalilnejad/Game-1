@@ -861,7 +861,7 @@ class Player:
 
         self.wait(f"the field showing '{shown}'", typed)
         self.shot("code-keyboard")
-        if "mInputShown=true" in smoke.shell("dumpsys", "input_method"):
+        if "mInputShown=true" in smoke.shell_read("dumpsys", "input_method"):
             self.back()
             time.sleep(1)
         # Back with no keyboard up leaves the puzzle; the answer is still there.
