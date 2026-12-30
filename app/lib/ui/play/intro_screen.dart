@@ -34,10 +34,12 @@ class _IntroScreenState extends State<IntroScreen> {
     super.dispose();
   }
 
-  /// Each page starts at its top.
-  void _turnTo(int page) {
+  /// Each page starts at its top. A tap or a back press counts for the page
+  /// it was made on: a second one before the next frame does nothing.
+  void _turn({required int from, required int to}) {
+    if (_page != from) return;
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() => _page = page);
+    setState(() => _page = to);
   }
 
   /// The last button, and skipping.
@@ -101,14 +103,16 @@ class _IntroScreenState extends State<IntroScreen> {
           ],
         ),
     ];
-    final (title, body) = pages[_page];
-    final last = _page == pages.length - 1;
+    // The page drawn now, which the callbacks below belong to.
+    final page = _page;
+    final (title, body) = pages[page];
+    final last = page == pages.length - 1;
 
     // Back goes one page back, then leaves.
     return PopScope(
-      canPop: _page == 0,
+      canPop: page == 0,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) _turnTo(_page - 1);
+        if (!popped) _turn(from: page, to: page - 1);
       },
       child: Scaffold(
         appBar: const GameAppBar(title: Strings.help),
@@ -129,7 +133,7 @@ class _IntroScreenState extends State<IntroScreen> {
                       spacing: Spacing.lg,
                       children: [
                         Text(
-                          Strings.introPage(_page + 1, pages.length),
+                          Strings.introPage(page + 1, pages.length),
                           style: TextStyles.small.copyWith(
                             color: AppColors.textMuted,
                           ),
@@ -156,7 +160,9 @@ class _IntroScreenState extends State<IntroScreen> {
                   runSpacing: Spacing.sm,
                   children: [
                     FilledButton(
-                      onPressed: last ? _leave : () => _turnTo(_page + 1),
+                      onPressed: last
+                          ? _leave
+                          : () => _turn(from: page, to: page + 1),
                       child: Text(
                         !last
                             ? Strings.introNext

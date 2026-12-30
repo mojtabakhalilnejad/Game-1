@@ -386,6 +386,121 @@ void main() {
       expect(find.text(Strings.introNext), findsNothing);
       expect(find.text(Strings.introStart), findsOneWidget);
     });
+
+    // Two inputs before the next frame: no pump between them.
+    Future<void> tapAtOnce(
+      WidgetTester tester,
+      String first, [
+      String? second,
+    ]) async {
+      await tester.tap(find.text(first));
+      await tester.tap(find.text(second ?? first), warnIfMissed: false);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> backAtOnce(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    void onPage(WidgetTester tester, int page, {int of = 3}) {
+      expect(tester.takeException(), isNull);
+      expect(find.text(Strings.introPage(page, of)), findsOneWidget);
+    }
+
+    Future<Game> intro1(WidgetTester tester, {CaseBundle? bundle}) async {
+      final game = await home(tester, bundle: bundle);
+      await tap(tester, Strings.startCase);
+      return game;
+    }
+
+    testWidgets('next tapped twice turns one page', (tester) async {
+      await intro1(tester);
+      await tapAtOnce(tester, Strings.introNext);
+      onPage(tester, 2);
+      await tapAtOnce(tester, Strings.introNext);
+      onPage(tester, 3);
+    });
+
+    testWidgets('next tapped twice in the two-page version', (tester) async {
+      await intro1(tester, bundle: caseBundle(unscoredCaseJson()));
+      await tapAtOnce(tester, Strings.introNext);
+      onPage(tester, 2, of: 2);
+    });
+
+    testWidgets('back pressed twice goes back one page', (tester) async {
+      await intro1(tester);
+      await tap(tester, Strings.introNext);
+      await tap(tester, Strings.introNext);
+      await backAtOnce(tester);
+      onPage(tester, 2);
+      await backAtOnce(tester);
+      onPage(tester, 1);
+    });
+
+    testWidgets('next and back at once: the first one counts', (tester) async {
+      await intro1(tester);
+      await tap(tester, Strings.introNext);
+      await tester.tap(find.text(Strings.introNext));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      onPage(tester, 3);
+
+      await back(tester);
+      await tester.binding.handlePopRoute();
+      await tester.tap(find.text(Strings.introNext));
+      await tester.pumpAndSettle();
+      onPage(tester, 1);
+
+      // The first page was still shown, so back leaves it.
+      await tester.tap(find.text(Strings.introNext));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(intro, findsNothing);
+      expect(find.text(Strings.startCase), findsOneWidget);
+    });
+
+    for (final (name, first, second) in [
+      ('skip twice', Strings.introSkip, Strings.introSkip),
+      ('next, then skip', Strings.introNext, Strings.introSkip),
+      ('skip, then next', Strings.introSkip, Strings.introNext),
+    ]) {
+      testWidgets('$name at once: one case screen', (tester) async {
+        await intro1(tester);
+        await tapAtOnce(tester, first, second);
+        expect(tester.takeException(), isNull);
+        expect(intro, findsNothing);
+        expect(caseScreen, findsOneWidget);
+        await back(tester);
+        expect(find.text(Strings.startCase), findsOneWidget);
+      });
+    }
+
+    testWidgets('start tapped twice: one case screen', (tester) async {
+      await intro1(tester);
+      await tap(tester, Strings.introNext);
+      await tap(tester, Strings.introNext);
+      await tapAtOnce(tester, Strings.introStart);
+      expect(tester.takeException(), isNull);
+      expect(caseScreen, findsOneWidget);
+      await back(tester);
+      expect(find.text(Strings.startCase), findsOneWidget);
+    });
+
+    testWidgets('close tapped twice leaves only the help', (tester) async {
+      await intro1(tester);
+      await tap(tester, Strings.introSkip);
+      await tester.tap(find.byTooltip(Strings.help));
+      await tester.pumpAndSettle();
+      await tap(tester, Strings.introNext);
+      await tap(tester, Strings.introNext);
+      await tapAtOnce(tester, Strings.close);
+      expect(tester.takeException(), isNull);
+      expect(intro, findsNothing);
+      expect(caseScreen, findsOneWidget);
+    });
   });
 }
 
