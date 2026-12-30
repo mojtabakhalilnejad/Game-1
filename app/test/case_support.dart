@@ -9,6 +9,21 @@ const caseDir = '../scenarios/nilan-folio';
 
 String caseJson() => File('$caseDir/case.json').readAsStringSync();
 
+/// Case 1 as an update would ship it: the same package, a later patch version.
+String newerCaseJson() {
+  final json = caseJson();
+  final [major, minor, patch] = caseBundle(json).scenario.info.version
+      .split('.')
+      .map(int.parse)
+      .toList();
+  final newer = json.replaceFirst(
+    '"version": "$major.$minor.$patch"',
+    '"version": "$major.$minor.${patch + 1}"',
+  );
+  if (newer == json) throw StateError('the version was not replaced');
+  return newer;
+}
+
 CaseBundle caseBundle([String? json]) => CaseBundle.parse(
   caseJson: json ?? caseJson(),
   localeJson: File('$caseDir/locales/fa.json').readAsStringSync(),

@@ -20,6 +20,7 @@ const ASSETS = {
   photo_after: 90000,
   courier_slip: 30000,
   backing_note: 55000,
+  painting_wall: 50000,
 };
 
 // Every piece of lettering, with the locale entry it has to be part of. The
@@ -134,7 +135,7 @@ async function main() {
   console.log(`total ${total} bytes, Chromium ${browser.version()}`);
   if (process.argv.includes('--sheet')) {
     const url = await page.evaluate(([names, words]) => {
-      const [c, ctx] = canvas(1320, 900);
+      const [c, ctx] = canvas(1320, 1330);
       ctx.fillStyle = '#0b171c';
       ctx.fillRect(0, 0, c.width, c.height);
       names.forEach((name, i) => {

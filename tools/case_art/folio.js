@@ -486,7 +486,9 @@ function folio(before) {
   return clean;
 }
 
-function drawFolio(before) {
+// `mark` false leaves out the flat dark mark of the newer page: seen across a
+// room the painting must not show it.
+function drawFolio(before, mark = true) {
   const { w, h, page, regions, hole } = FOLIO;
   const [c, ctx] = canvas(w, h);
   // Dark cloth under the page.
@@ -558,7 +560,7 @@ function drawFolio(before) {
 
   // rg_border in the print: the outline and dark tone, flat on the paper.
   const grain = holeShape(hole);
-  if (!before) {
+  if (!before && mark) {
     p.fillStyle = '#1d130d';
     p.fill(grain);
   }

@@ -93,8 +93,15 @@ List<GameAction> actionsFrom(Engine engine, GameState state) {
 }
 
 /// Breadth-first search over all play; the shortest route to each ending.
-Map<String, List<GameAction>> routesToEndings(Engine engine) {
+/// Whether the nodes in [track] were visited keeps states apart too, and
+/// [atEnd] sees every such state that rests on an ending.
+Map<String, List<GameAction>> routesToEndings(
+  Engine engine, {
+  Set<String> track = const {},
+  void Function(String ending, GameState state)? atEnd,
+}) {
   final (evidence, visited) = observed(engine.scenario);
+  visited.addAll(track);
   // Only what can change later behaviour, or there are too many states.
   String key(GameState s) => jsonEncode([
     s.nodeId,
@@ -114,6 +121,7 @@ Map<String, List<GameAction>> routesToEndings(Engine engine) {
     final (state, path) = queue.removeFirst();
     final node = engine.scenario.nodes[state.nodeId]!;
     if (node is EndingNode) {
+      atEnd?.call(node.ending, state);
       routes.putIfAbsent(node.ending, () => path);
       continue;
     }

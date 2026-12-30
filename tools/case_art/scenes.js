@@ -110,6 +110,81 @@ DRAW.empty_frame = () => {
   return c;
 };
 
+// The painting in its frame on the museum wall, seen from across the room, as it
+// was before that night. The frame is the empty one with the page in its place.
+DRAW.painting_wall = () => {
+  const W = 960, H = 720;
+  const [c, ctx] = canvas(W, H);
+  // Deep green plaster above a wooden dado, and a tiled floor.
+  ctx.fillStyle = '#4d6459';
+  ctx.fillRect(0, 0, W, H);
+  surface(ctx, 0, 0, W, H, { seed: 201, scale: 4, relief: 0.1, tone: 0.07, blotch: 170 });
+  wood(ctx, 0, 530, W, 112, 203, [96, 58, 32]);
+  ctx.fillStyle = 'rgba(255,220,170,0.3)';
+  ctx.fillRect(0, 530, W, 7);
+  ctx.fillStyle = 'rgba(15,6,0,0.5)';
+  ctx.fillRect(0, 537, W, 7);
+  ctx.fillStyle = '#8a6a50';
+  ctx.fillRect(0, 642, W, H - 642);
+  ctx.strokeStyle = 'rgba(40,22,12,0.55)';
+  ctx.lineWidth = 2;
+  for (let x = -480; x <= 1440; x += 120) {
+    ctx.beginPath();
+    ctx.moveTo(480 + (x - 480) * 0.72, 642);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(20,8,0,0.45)';
+  ctx.fillRect(0, 636, W, 8);
+
+  // A warm lamp above the picture.
+  const lamp = ctx.createRadialGradient(480, 30, 20, 480, 210, 380);
+  lamp.addColorStop(0, 'rgba(255,226,170,0.42)');
+  lamp.addColorStop(1, 'rgba(255,226,170,0)');
+  ctx.fillStyle = lamp;
+  ctx.fillRect(0, 0, W, 530);
+
+  // Frame and page, at the proportions of the empty frame (32 by 45).
+  const [fc, f] = canvas(488, 644);
+  f.drawImage(DRAW.empty_frame(), 236, 38, 488, 644, 0, 0, 488, 644);
+  const page = drawFolio(false, false), p = FOLIO.page;
+  f.drawImage(page, p.x, p.y, p.w, p.h, 91, 106, 307, 432);
+  const w = 318, h = Math.round((w * 644) / 488), x = 480 - w / 2, y = 70;
+  cast(ctx, poly([[x, y], [x + w, y], [x + w, y + h], [x, y + h]]), '#3b2415', -20, 14, 26, 0.6);
+  ctx.drawImage(fc, x, y, w, h);
+  // The lamp itself.
+  ctx.fillStyle = '#b08a44';
+  ctx.fillRect(476, 24, 8, 30);
+  const hood = new Path2D();
+  hood.roundRect(410, 40, 140, 18, 9);
+  cast(ctx, hood, linear(ctx, 0, 40, 0, 58, ['#f0d695', '#9a7433']), -8, 8, 10, 0.5);
+
+  // Two posts and a red rope keep visitors at a distance.
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#7d1f28';
+  ctx.lineWidth = 11;
+  ctx.beginPath();
+  ctx.moveTo(196, 556);
+  ctx.quadraticCurveTo(480, 652, 764, 556);
+  ctx.stroke();
+  for (const px of [196, 764]) {
+    ctx.fillStyle = 'rgba(10,4,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(px - 14, 688, 46, 9, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = linear(ctx, px - 30, 0, px + 30, 0, ['#5c4620', '#c6a35c', '#f3dda0']);
+    ctx.fillRect(px - 7, 552, 14, 132);
+    ctx.beginPath();
+    ctx.ellipse(px, 686, 34, 10, 0, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px, 548, 14, 0, TAU);
+    ctx.fill();
+  }
+  rightLight(ctx, W, H, 0.2);
+  return c;
+};
+
 // An eight-pointed star.
 function star(ctx, x, y, radius, fill, inner = 0.72) {
   const pts = [];
