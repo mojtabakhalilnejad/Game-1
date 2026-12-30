@@ -31,6 +31,11 @@
         <meta-data
             android:name="ir.gameone.game_app.BUILD_COMMIT"
             android:value="${buildCommit}" />
+        <!-- The flavor this APK was built as (build.gradle.kts), for the same
+             tools. -->
+        <meta-data
+            android:name="ir.gameone.game_app.STORE_FLAVOR"
+            android:value="${storeFlavor}" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

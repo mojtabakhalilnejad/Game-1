@@ -207,6 +207,20 @@ class CompareTest(unittest.TestCase):
     def test_same_key_and_higher_code(self):
         self.assertTrue(self.compare())
 
+    def test_the_old_build_needs_no_flavor_marker(self):
+        # An older mock APK has none: no APK's manifest is judged here.
+        judged = AssertionError("the manifest was checked")
+        with (
+            mock.patch.object(
+                upgrade.sign_mock.check_apk_manifest, "problems_in",
+                side_effect=judged,
+            ),
+            mock.patch.object(
+                upgrade.sign_mock, "check_identity", side_effect=judged
+            ),
+        ):  # fmt: skip
+            self.assertTrue(self.compare())
+
     def test_rotated_key_cannot_be_checked(self):
         self.assertFalse(self.compare(old="cd" * 32))
 
@@ -239,6 +253,96 @@ class RehearsalRunTest(unittest.TestCase):
                 self.assertEqual(upgrade.main(argv), code)
             self.assertIn(words, out.getvalue())
             self.assertNotIn("PASS", out.getvalue())
+
+
+class RehearsalCertificateTest(unittest.TestCase):
+    def test_each_mode_reads_its_own_certificate_and_refuses_the_others(self):
+        own = {"MOCK_CERT_SHA256": CERT}
+        rehearsal = {"REHEARSAL_CERT_SHA256": CERT}
+        fixed = {"REHEARSAL_CERT_SHA256": upgrade.sign_mock.MOCK_CERT}
+        for env, options, words in (
+            (own, ["--rehearsal"], "refuses to run with MOCK_CERT_SHA256"),
+            (own | rehearsal, ["--rehearsal"], "refuses to run"),
+            (rehearsal, [], "refuses to run with REHEARSAL_CERT_SHA256"),
+            (own | rehearsal, [], "refuses to run"),
+            (fixed, ["--rehearsal"], "fixed mock certificate"),
+            ({}, ["--rehearsal"], "REHEARSAL_CERT_SHA256 is unset"),
+        ):
+            out = io.StringIO()
+            with (
+                tempfile.TemporaryDirectory() as temporary,
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(upgrade.smoke, "use_emulator"),
+                mock.patch.object(upgrade, "compare_builds") as compare,
+                contextlib.redirect_stderr(out),
+            ):
+                argv = ["run", "--old", "a", "--new", "b", "--old-source", str(ROOT),
+                        "--out", temporary, *options]  # fmt: skip
+                self.assertEqual(upgrade.main(argv), 1, env)
+            self.assertIn(words, out.getvalue())
+            compare.assert_not_called()
+
+
+class FlavorTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(upgrade.use_flavor, "mock")
+
+    def test_the_default_is_mock(self):
+        self.assertEqual(smoke.PACKAGE, "ir.gameone.game_app.mock")
+        self.assertEqual(upgrade.SAVES, f"/data/data/{smoke.PACKAGE}/no_backup/saves")
+
+    def test_the_allow_list_holds_the_chosen_package_only(self):
+        mock_id, store_id = smoke.PACKAGES["mock"], smoke.PACKAGES["bazaar"]
+
+        def reads(package):
+            data = f"/data/data/{package}"
+            return (
+                ("shell", "dumpsys", "package", package),
+                ("shell", "pm", "path", package),
+                ("shell", "find", f"{data}/no_backup/saves", "-type", "f"),
+                ("shell", "ls", "-d", "-i", data),
+                ("exec-out", "cat", f"{data}/no_backup/saves/case.json"),
+                ("pull", f"/data/app/~~a==/{package}-b==/base.apk", "installed.apk"),
+            )
+
+        for flavor, own, other in (
+            ("mock", mock_id, store_id),
+            ("bazaar", store_id, mock_id),
+            ("myket", store_id, mock_id),
+        ):
+            upgrade.use_flavor(flavor)
+            self.assertEqual(upgrade.DATA, f"/data/data/{own}")
+            for command in reads(own):
+                smoke.require_read(command)
+            for command in (*reads(other), *reads("*"), *reads(".*")):
+                with self.assertRaises(ValueError, msg=(flavor, command)):
+                    smoke.require_read(command)
+            self.assertEqual(smoke.Phone(pathlib.Path(".")).package, own)
+
+    def test_a_store_flavor_needs_a_rehearsal(self):
+        for argv in (
+            ["run", "--flavor", "bazaar"],
+            ["run", "--flavor", "myket", "--old", "a", "--new", "b"],
+            ["find", "--flavor", "bazaar"],
+            ["find", "--flavor", "bazaar", "--rehearsal"],
+            ["run", "--rehearsal", "--flavor", "other"],
+        ):
+            with (
+                mock.patch.object(upgrade, "run") as run_,
+                mock.patch.object(upgrade, "find") as find_,
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit),
+            ):
+                upgrade.main(argv)
+            run_.assert_not_called()
+            find_.assert_not_called()
+
+    def test_a_rehearsal_takes_a_store_flavor(self):
+        argv = ["run", "--rehearsal", "--flavor", "bazaar", "--old", "a",
+                "--new", "b", "--old-source", "c", "--out", "d"]  # fmt: skip
+        with mock.patch.object(upgrade, "run", return_value=0):
+            self.assertEqual(upgrade.main(argv), 0)
+        self.assertEqual(smoke.PACKAGE, "ir.gameone.game_app")
 
 
 class Device:

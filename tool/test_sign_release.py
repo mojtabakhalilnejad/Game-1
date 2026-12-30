@@ -472,7 +472,9 @@ class RealToolsTest(unittest.TestCase):
                     'android:targetSdkVersion="36"/>'
                     '<application android:hasCode="false"><meta-data '
                     f'android:name="{sign_release.check_apk_manifest.COMMIT_KEY}" '
-                    f'android:value="{SHA}"/></application></manifest>'
+                    f'android:value="{SHA}"/><meta-data '
+                    f'android:name="{sign_release.check_apk_manifest.FLAVOR_KEY}" '
+                    'android:value="bazaar"/></application></manifest>'
                 )
                 apk = source / sign_release.apk_name(abi, "bazaar")
                 subprocess.run(

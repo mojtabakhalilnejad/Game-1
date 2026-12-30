@@ -38,10 +38,10 @@ import check_apk_billing
 import check_apk_manifest
 import check_apk_native
 import sign_mock
-from sign_mock import Failed
+from sign_mock import Failed, keytool
 
 # The certificate of the mock key, which CI holds. It never signs a store build.
-MOCK_CERT = "e6a749389b06468d9df4579c1af04c92dbf1a4c66028c22b02420b77aea12f96"
+MOCK_CERT = sign_mock.MOCK_CERT
 # Version code order: armeabi-v7a is build + 1000, arm64-v8a is build + 2000.
 ABIS = ("armeabi-v7a", "arm64-v8a")
 FLAVORS = ("bazaar", "myket")
@@ -100,14 +100,6 @@ def check_keystore(path):
     if any((folder / ".git").exists() for folder in path.parents):
         raise Failed("the keystore is inside a git folder: move it out of it")
     return path
-
-
-def keytool():
-    home = os.environ.get("JAVA_HOME")
-    found = shutil.which("keytool", path=os.path.join(home, "bin") if home else None)
-    if not found:
-        raise Failed("no keytool: install JDK 17 and set JAVA_HOME")
-    return found
 
 
 def check_certificate(keystore, alias, password, expected, folder):

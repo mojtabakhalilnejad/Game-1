@@ -67,6 +67,8 @@ android {
         }
     }
 
+    // Each flavor puts its own name in its manifest: bazaar and myket share the
+    // applicationId, so nothing else in an APK tells them apart.
     // One flavor per store. No flavor has a billing SDK: the first store version
     // sells nothing (tool/check_apk_billing.py, tool/check_apk_manifest.py).
     flavorDimensions += "store"
@@ -76,12 +78,15 @@ android {
             isDefault = true
             applicationIdSuffix = ".mock"
             if (privateTest) applicationIdSuffix = ".mock.privatetest"
+            manifestPlaceholders["storeFlavor"] = name
         }
         create("bazaar") {
             dimension = "store"
+            manifestPlaceholders["storeFlavor"] = name
         }
         create("myket") {
             dimension = "store"
+            manifestPlaceholders["storeFlavor"] = name
         }
     }
 
