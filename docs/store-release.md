@@ -8,7 +8,7 @@
 | # | Question | Proposal |
 |---|---|---|
 | 1 | Application id | `ir.<domain>.<game>`, on a domain the owner holds. The current `ir.gameone.game_app` is a placeholder. The id must name the game, not one case, because later cases go in the same app |
-| 2 | Store name and icon | Not chosen; the app is still labelled "Game One". Bazaar refuses a name similar to an existing one, so search it first |
+| 2 | Store name and icon | Working title «آخرین بازدید» inside the app, but the launcher still says "Game One". Neither is approved as the final name. Bazaar refuses a name similar to an existing one, so search it first |
 | 3 | Support email | Required by Bazaar and public. Not the account's own address |
 | 4 | Who makes and keeps the release key | The owner, on their own computer (see below) |
 
