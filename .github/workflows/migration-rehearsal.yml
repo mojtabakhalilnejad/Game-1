@@ -13,7 +13,7 @@ env:
   JAVA_VERSION: '17.0.16+8'
   FLUTTER_DIR: ${{ github.workspace }}/../flutter-sdk
   OLD_SHA: 348d4b7b0cd986d547b59b6a6637e4934c53eb0d
-  NEW_SHA: 32912753f04a9a4184910eb3790e9ea311b64b93
+  NEW_SHA: 545530b7452761dae7321750958559063797be9c
 jobs:
   build:
     runs-on: ubuntu-24.04
