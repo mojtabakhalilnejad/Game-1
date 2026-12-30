@@ -487,6 +487,128 @@ class ReleasedTest(VerifiedCase):
         self.assertNotIn(str(found["kept"]), text)
 
 
+SILENT = done(code=255)
+
+
+class RetryTest(VerifiedCase):
+    def setUp(self):
+        super().setUp()
+        for name, value in (("retries", 0), ("preexisting", None)):
+            patch = mock.patch.object(measure, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(measure.time, "sleep")
+        self.sleep = patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_adb(self, answers, action):
+        """(value or failure, adb command lines, printed) of action()."""
+        printed = io.StringIO()
+        with (
+            mock.patch.object(measure.subprocess, "run", side_effect=answers) as run,
+            contextlib.redirect_stdout(printed),
+        ):
+            try:
+                value = action()
+            except measure.smoke.SmokeFailure as failure:
+                value = failure
+        return value, [call.args[0] for call in run.call_args_list], printed.getvalue()
+
+    def df(self):
+        return measure.read_free("/dev/block/vdc")
+
+    def test_silent_once_then_answered(self):
+        with mock.patch.object(measure.smoke, "shell"):
+            value, ran, printed = self.run_adb([SILENT, done(DF_24)], self.df)
+        self.assertEqual(value, 6092144 * 1024)
+        self.assertEqual(len(ran), 2)
+        self.assertEqual(ran[0], ran[1])
+        self.assertEqual(
+            printed,
+            "MEASURE-RETRY df -k /data: exit 255 and no output, asking again "
+            "(2 of 3)\n",
+        )
+        self.assertEqual(measure.retries, 1)
+        self.sleep.assert_called_once_with(0.5)
+        self.assertIn("probes asked again: 1", measure.table("27", {}))
+
+    def test_silent_every_time_fails(self):
+        value, ran, printed = self.run_adb(
+            [SILENT] * 4, lambda: measure.du("/a")
+        )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertRegex(str(value), "exit 255, stdout '', stderr '', asked 3 times")
+        self.assertEqual(len(ran), 3)
+        self.assertEqual(printed.count("MEASURE-RETRY"), 2)
+        self.assertIn("(3 of 3)", printed)
+        self.assertEqual(measure.retries, 2)
+
+    def test_other_failures_are_not_asked_again(self):
+        for answer in (
+            done(code=255, stderr="error: closed"),
+            done(code=255, stderr="\n"),
+            done("4\t/a", 255),
+            done("\n", 255),
+            done(code=1),
+            done(code=254),
+            done(code=-9),
+            done(),
+            done("odd"),
+            subprocess.TimeoutExpired("adb", 60),
+        ):
+            value, ran, printed = self.run_adb(
+                [answer, done("4\t/a")], lambda: measure.du("/a")
+            )
+            self.assertIsInstance(value, measure.smoke.SmokeFailure, answer)
+            self.assertEqual((len(ran), printed), (1, ""), answer)
+        self.assertEqual(measure.retries, 0)
+
+    def test_ask_does_not_repeat(self):
+        value, ran, _ = self.run_adb(
+            [SILENT] * 3, lambda: measure.ask(str, "pm", "install", "a.apk")
+        )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertEqual(len(ran), 1)
+
+    def test_a_silent_pm_install_runs_once(self):
+        def adb(args, **kwargs):
+            return SILENT if args[4:6] == ["pm", "install"] else done()
+
+        def popen(args, stdout):
+            return mock.Mock(**{"poll.return_value": 0})
+
+        with (
+            tempfile.TemporaryDirectory() as out,
+            mock.patch.object(measure, "read_free", return_value=1),
+            mock.patch.object(measure, "look", return_value={}),
+            mock.patch.object(measure, "wait_for_sample"),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+        ):
+            value, ran, printed = self.run_adb(
+                adb,
+                lambda: measure.install(
+                    "a.apk", pathlib.Path(out), "/dev/a", "p", []
+                ),
+            )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertIn("pm install", str(value))
+        self.assertEqual(sum(a[4:6] == ["pm", "install"] for a in ran), 1)
+        self.assertNotIn("MEASURE-RETRY", printed)
+
+    def test_a_silent_am_start_runs_once(self):
+        def adb(args, **kwargs):
+            if args[4:6] == ["am", "start"]:
+                return SILENT
+            return done("2026-01-01_00:00:00")
+
+        phone = mock.Mock(package="p")
+        with mock.patch.object(measure.smoke, "collect_start_failure"):
+            value, ran, printed = self.run_adb(adb, lambda: measure.launch(phone))
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertEqual(sum(a[4:6] == ["am", "start"] for a in ran), 1)
+        self.assertNotIn("MEASURE-RETRY", printed)
+
+
 class ContinueTest(unittest.TestCase):
     def test_one_failed_size_leaves_the_others(self):
         def du(path):
@@ -496,7 +618,7 @@ class ContinueTest(unittest.TestCase):
 
         problems = []
         with (
-            mock.patch.object(measure, "ask", return_value="/data/app/p-1"),
+            mock.patch.object(measure, "ask_read", return_value="/data/app/p-1"),
             mock.patch.object(measure, "du", side_effect=du),
             mock.patch.object(measure, "du_if_there", return_value=5),
             mock.patch.object(measure, "unpacked_libraries", return_value=3),

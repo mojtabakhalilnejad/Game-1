@@ -62,6 +62,11 @@ start fails the run. So few starts can show a hang, not rule one out.
 Fails on a broken app, unexpected device output or an installed size over the
 limit, never on the times. A failed step is reported at once with what the device
 printed, and the steps that do not depend on it still run.
+
+One exception: an `adb shell` session can close without an answer. A read-only
+probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is asked
+again, up to READ_ATTEMPTS times. Each repeat prints a MEASURE-RETRY line and the
+summary counts them. Commands that change the device are never repeated.
 The results are printed at the end and written to DIR/results.json.
 """
 
@@ -90,6 +95,9 @@ SAMPLER = (
     "df -k /data | tail -n 1; sleep 0.05; i=$((i+1)); done"
 )
 SETTLE_SECONDS = 10
+# How often ask_read() asks a probe that gets no answer, and the pause between.
+READ_ATTEMPTS = 3
+READ_PAUSE = 0.5
 # The extra cold starts (see above).
 STRESS_APK = ("myket", "baseline")
 STRESS_STARTS = 20
@@ -140,6 +148,12 @@ DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
 # The paths in /data/app before the first install, not ours; None if unknown.
 # Only main() sets it.
 preexisting = None
+# How many probes ask_read() has asked again. main() resets it.
+retries = 0
+
+
+class Silent(smoke.SmokeFailure):
+    """Exit 255 with empty stdout and stderr: the shell gave no answer."""
 
 
 def package_of(flavor):
@@ -209,10 +223,10 @@ def total_time(answer):
 
 
 def ask(parse, *command, timeout=60):
-    """Runs command on the device and returns parse(its output).
+    """Runs command on the device once and returns parse(its output).
 
     A failed command, or output that parse answers with None, raises with
-    everything the device printed.
+    everything the device printed. Use this for commands that change the device.
     """
     name = " ".join(command)
     try:
@@ -233,10 +247,33 @@ def ask(parse, *command, timeout=60):
         if value is not None:
             return value
     errors = done.stderr.decode(errors="replace")
-    raise smoke.SmokeFailure(
+    silent = done.returncode == 255 and not done.stdout and not done.stderr
+    raise (Silent if silent else smoke.SmokeFailure)(
         f"{name}: unexpected result, exit {done.returncode}, "
         f"stdout {output!r}, stderr {errors!r}"
     )
+
+
+def ask_read(parse, *command, timeout=60):
+    """ask() for a command that only reads: one with no answer is asked again.
+
+    Only for Silent; every other failure raises at once, as from ask().
+    """
+    global retries
+    name = " ".join(" ".join(command).split())  # On one line.
+    for tried in range(1, READ_ATTEMPTS + 1):
+        try:
+            return ask(parse, *command, timeout=timeout)
+        except Silent as silent:
+            if tried == READ_ATTEMPTS:
+                raise smoke.SmokeFailure(f"{silent}, asked {tried} times")
+            retries += 1
+            print(
+                f"MEASURE-RETRY {name}: exit 255 and no output, asking again "
+                f"({tried + 1} of {READ_ATTEMPTS})",
+                flush=True,
+            )
+            time.sleep(READ_PAUSE)
 
 
 def attempt(problems, what, action, *args, **kwargs):
@@ -257,12 +294,12 @@ def du(path):
             return rows[0][0]
         return None
 
-    return ask(parse, "du", "-s", "-k", path)
+    return ask_read(parse, "du", "-s", "-k", path)
 
 
 def du_if_there(path):
     answers = {"yes": True, "no": False}
-    there = ask(
+    there = ask_read(
         lambda output: answers.get(output.strip()),
         f"if [ -e {path} ]; then echo yes; else echo no; fi",
     )
@@ -278,7 +315,7 @@ def dalvik_cache_bytes(package):
             return None
         return sum(size for size, _ in rows)
 
-    return ask(
+    return ask_read(
         parse, f"find /data/dalvik-cache -name '*{package}*' -exec du -k {{}} \\;"
     )
 
@@ -298,14 +335,14 @@ def unpacked_libraries(code):
             return None
         return sum(path.endswith(".so") for path in paths)
 
-    return ask(parse, "find", code, "-type", "f")
+    return ask_read(parse, "find", code, "-type", "f")
 
 
 def read_free(device):
     if device is None:
         raise smoke.SmokeFailure("the device of /data is unknown, see above")
     smoke.shell("sync")
-    return ask(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
+    return ask_read(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
 
 
 def settle(device, first):
@@ -390,7 +427,7 @@ def list_preexisting():
 
     label = "MEASURE-DIAG before the first install"
     try:
-        rows = ask(parse, f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}")
+        rows = ask_read(parse, f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}")
     except (smoke.SmokeFailure, OSError) as failure:
         print(f"{label}: /data/app is unknown: {failure}", flush=True)
         return None
@@ -427,7 +464,7 @@ def look(package, label, quiet=False):
             reasons.append(str(failure))
             return None
 
-    code = read(lambda: ask(apk_folder, "pm", "path", package))
+    code = read(lambda: ask_read(apk_folder, "pm", "path", package))
     done = read(
         lambda: subprocess.run(
             smoke.command("shell", LOOK),
@@ -550,6 +587,8 @@ def install(apk, out, device, package, problems, update=False):
             if sampler.poll() is None:
                 sampler.kill()
                 sampler.wait()
+    # If df gets no answer and is asked again (ask_read), this "right after"
+    # reading is up to about a second later than it would have been.
     after = attempt(problems, f"{name}, free space after", read_free, device)
     right_after = look(package, f"{out.name} {name}, right after")
     settled = stable = waited = None
@@ -601,7 +640,9 @@ def total(*parts):
 
 def sizes(package, problems, name):
     """Blocks in use; a part that could not be read, and its sums, are None."""
-    code = attempt(problems, f"{name}, pm path", ask, apk_folder, "pm", "path", package)
+    code = attempt(
+        problems, f"{name}, pm path", ask_read, apk_folder, "pm", "path", package
+    )
 
     def part(what, action, argument):
         return attempt(problems, f"{name}, {what}", action, argument)
@@ -863,6 +904,7 @@ def table(api, results):
             "MEASURE distorted: files held since earlier installs were released "
             "meanwhile, see the MEASURE-DIAG lines"
         )
+    lines.append(f"MEASURE read-only probes asked again: {retries}")
     return "\n".join(lines)
 
 
@@ -873,7 +915,7 @@ def prepare(problems):
         print(smoke.adb("root").decode(errors="replace").strip(), flush=True)
         time.sleep(5)  # adbd restarts; do not talk to the one that is leaving.
         smoke.adb("wait-for-device", timeout=60)
-        ask(lambda output: True if output.strip() == "0" else None, "id", "-u")
+        ask_read(lambda output: True if output.strip() == "0" else None, "id", "-u")
 
     def api_level(output):
         return output.strip() if output.strip().isdecimal() else None
@@ -883,20 +925,20 @@ def prepare(problems):
             print(f"df -k /data:\n{output}", flush=True)
             return output
 
-        attempt(problems, "df", ask, show, "df", "-k", "/data")
-        device = ask(device_of_data, "cat", "/proc/mounts")
+        attempt(problems, "df", ask_read, show, "df", "-k", "/data")
+        device = ask_read(device_of_data, "cat", "/proc/mounts")
         print(f"Device of /data in /proc/mounts: {device}", flush=True)
         return device
 
     attempt(problems, "root shell", root)
     api = attempt(
-        problems, "API level", ask, api_level, "getprop", "ro.build.version.sdk"
+        problems, "API level", ask_read, api_level, "getprop", "ro.build.version.sdk"
     )
     return api or "?", attempt(problems, "device of /data", data_device)
 
 
 def main():
-    global preexisting
+    global preexisting, retries
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compressed", required=True, type=pathlib.Path)
     parser.add_argument("--baseline", required=True, type=pathlib.Path)
@@ -908,7 +950,7 @@ def main():
     except smoke.NotVerified as stopped:
         print(f"FAILED: {stopped}", file=sys.stderr)
         return 1
-    preexisting = None
+    preexisting, retries = None, 0
     args.out.mkdir(parents=True, exist_ok=True)
     folders = {"baseline": args.baseline, "compressed": args.compressed}
     results, problems, api = {}, [], "?"
