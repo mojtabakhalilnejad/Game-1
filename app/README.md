@@ -180,6 +180,12 @@ The bazaar flavor downloads from jitpack.io and the myket flavor from
 maven.myket.ir. No flavor makes a purchase or holds a store key. Release
 builds use the throwaway debug key; a real key never goes in the repository.
 
+CI gives every APK build the version code of its run (`--build-number`, the
+workflow's run number; split APKs add 1000, 2000 or 4000 by ABI). On trusted
+main builds, if the owner has set it up, CI signs the mock APKs again with one
+fixed mock-only key and checks that the new one updates the earlier one without
+losing the saved game ([mock signing](../docs/mock-signing.md)).
+
 Golden images: after an intended visual change, run
 `flutter test --update-goldens` and look at the PNGs in `test/goldens/`.
 `gallery/` holds every component at 320 and 480 dp, at 100% and 130% text, and

@@ -579,19 +579,23 @@ class Player:
             timeout=120,
         )
         self.shot("home")
-        for index, step in enumerate(self.route.steps):
-            self.step = f"step {index + 1} ({step.kind} {step.node})"
-            print(f"PLAY| {self.step}", flush=True)
-            restart = index == self.route.puzzle_restart
-            if step.kind == "call":
-                self.call(step)
-            elif step.kind == "choice":
-                self.choice(step, index == self.route.chat_restart)
-            else:
-                self.puzzle(step, restart)
+        self.play_steps(0, len(self.route.steps))
         self.step = "the ending"
         self.ending()
         self.check_complete()
+
+    def play_steps(self, start, stop, restarts=True):
+        """Plays route.steps[start:stop] from where the app is now. restarts
+        says whether to close and reopen the app at the route's two places."""
+        for index, step in enumerate(self.route.steps[start:stop], start):
+            self.step = f"step {index + 1} ({step.kind} {step.node})"
+            print(f"PLAY| {self.step}", flush=True)
+            if step.kind == "call":
+                self.call(step)
+            elif step.kind == "choice":
+                self.choice(step, restarts and index == self.route.chat_restart)
+            else:
+                self.puzzle(step, restarts and index == self.route.puzzle_restart)
 
     def call(self, step):
         button = self.go("a call", lambda s: s.button(LABELS["answerCall"]))

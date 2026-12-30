@@ -6,15 +6,21 @@ About 20 to 30 minutes. You need an Android phone with Android 7.0 or newer.
 
 1. On GitHub, open the repository, then **Actions**, then the latest green
    **android** run. Sign in first.
-2. Under **Artifacts**, download **apk-mock-** (the long code after it is the
-   commit) and unzip it. The run's summary page shows **Test APK**: the files,
-   their size and their SHA-256.
+2. Under **Artifacts**, download **owner-apk-mock-** (the long code after it is
+   the commit) and unzip it. The run's summary page shows **Owner test APK**:
+   the files, their size and their SHA-256. A newer one of these installs over an
+   older one and keeps your saved game ([mock signing](../mock-signing.md)).
+   Take it only from a run where every job is green and **upgrade** says PASS,
+   not "NOT checked", unless we tell you it is the first signed build.
+   If the run has no such artifact, signing is not set up or was skipped:
+   **apk-mock-** is then the only one, and it cannot update an installed copy.
 3. Most phones need the file with `arm64-v8a` in its name. Older or cheap phones
    need `armeabi-v7a`. If one refuses to install, try the other.
 4. Open the file on the phone and allow installing from this source if asked.
 5. If the phone says the app can't be updated or conflicts with an installed
    copy, **stop and tell us**. Don't uninstall the old copy: that deletes your
-   saved game for good.
+   saved game for good. This will happen once, going from an **apk-mock-** file
+   to the first **owner-apk-mock-** one: they are signed with different keys.
 
 ## Play
 
