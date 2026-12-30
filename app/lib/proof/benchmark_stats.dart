@@ -121,6 +121,8 @@ class CadenceStats {
     required this.gaps,
     required this.bigGaps,
     required this.worstGapUs,
+    required this.worstGapAt,
+    required this.worstGapFromUs,
   });
 
   /// Null when it cannot be measured.
@@ -141,24 +143,28 @@ class CadenceStats {
     final end = endTarget - periodUs;
     int refreshes(int us) => (us * hz / 1e6).round();
 
-    var lost = 0, gaps = 0, bigGaps = 0, worst = 0;
-    void add(int gapUs, int lostHere) {
+    var lost = 0, gaps = 0, bigGaps = 0, worst = 0, worstAt = 0, worstFrom = 0;
+    void add(int fromUs, int gapUs, int lostHere) {
       final n = max(0, lostHere);
       gaps++;
       lost += n;
       if (n >= Limits.bigGapLost) bigGaps++;
-      worst = max(worst, gapUs);
+      if (gapUs > worst) {
+        worst = gapUs;
+        worstAt = gaps - 1;
+        worstFrom = fromUs - start;
+      }
     }
 
     // A frame is due at the window start itself, so nothing is subtracted.
     final lead = frames.first.vsyncStartUs - start;
-    add(lead, refreshes(lead));
+    add(start, lead, refreshes(lead));
     for (var i = 1; i < frames.length; i++) {
       final gap = frames[i].vsyncStartUs - frames[i - 1].vsyncStartUs;
-      add(gap, refreshes(gap) - 1);
+      add(frames[i - 1].vsyncStartUs, gap, refreshes(gap) - 1);
     }
     final tail = end - frames.last.vsyncStartUs;
-    add(tail, refreshes(tail) - 1);
+    add(frames.last.vsyncStartUs, tail, refreshes(tail) - 1);
 
     return CadenceStats(
       expected: refreshes(end - start),
@@ -166,6 +172,8 @@ class CadenceStats {
       gaps: gaps,
       bigGaps: bigGaps,
       worstGapUs: worst,
+      worstGapAt: worstAt,
+      worstGapFromUs: worstFrom,
     );
   }
 
@@ -174,6 +182,13 @@ class CadenceStats {
   final int gaps;
   final int bigGaps;
   final int worstGapUs;
+
+  /// Which gap was the first longest one: 0 is before the first frame, i is
+  /// after the i-th frame, and the number of frames is up to the window end.
+  final int worstGapAt;
+
+  /// Where that gap began, from the window start.
+  final int worstGapFromUs;
 
   double get lostShare => expected <= 0 ? 1 : lost / expected;
   double get bigGapShare => gaps == 0 ? 0 : bigGaps / gaps;

@@ -58,6 +58,32 @@ String buildReport({
   final median = coldStart.medianMs;
   final emulator = device.isEmulator;
 
+  // Positions count frames from 1 and time from the window start, which is one
+  // refresh before the first frame timestamp, as in CadenceStats.
+  var worstFrameAt = na;
+  if (hasFrames) {
+    final i = frames.indexWhere((f) => f.workUs == work.worstUs);
+    final worst = frames[i];
+    final start = run.windowStartUs;
+    final from = rate == null || rate <= 0 || start == null
+        ? null
+        : worst.vsyncStartUs - (start - (1e6 / rate).round());
+    worstFrameAt =
+        'frame ${i + 1} of ${total.count}, '
+        '${from == null ? 'time $na' : '${ms(from)} into the window'}, '
+        'build ${ms(worst.buildUs)}, raster ${ms(worst.rasterUs)}';
+  }
+  var worstGapAt = na;
+  if (cadence != null) {
+    final at = cadence.worstGapAt;
+    final where = at == 0
+        ? 'before frame 1'
+        : at == total.count
+        ? 'after frame $at, to the window end'
+        : 'between frames $at and ${at + 1}';
+    worstGapAt = '$where, from ${ms(cadence.worstGapFromUs)} into the window';
+  }
+
   return [
     'Benchmark report (one run)',
     'Commit: ${isCommitSha(commit) ? commit : na}',
@@ -94,6 +120,9 @@ String buildReport({
     '  over 16.7 ms: ${hasFrames ? pct(total.share16) : na}',
     '  over 33 ms: ${hasFrames ? pct(total.share33) : na}',
     '  worst frame: ${hasFrames ? ms(total.worstUs) : na}',
+    'Where the worst was (information only)',
+    '  worst frame at: $worstFrameAt',
+    '  worst gap at: $worstGapAt',
     '',
     'Total PSS after scroll: ${mb(pssKb == null ? null : pssKb * 1024)}'
         ' (limit 250 MB) ${verdicts.memory.label}',

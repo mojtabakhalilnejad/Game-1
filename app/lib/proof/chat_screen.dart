@@ -49,6 +49,9 @@ class _ChatScreenState extends State<ChatScreen>
   int? _windowEndUs;
   bool _interrupted = false;
 
+  /// Changes to replace the list with one at the newest message.
+  int _list = 0;
+
   /// Changes when a run is abandoned, so its pending steps stop.
   int _run = 0;
 
@@ -72,11 +75,29 @@ class _ChatScreenState extends State<ChatScreen>
   }
 
   void _start() {
+    // A second tap can arrive before the button is rebuilt as disabled.
+    if (_running) return;
+    // Jumping back to the newest message would lay out everything in between,
+    // inside the measured window. A reader who scrolled gets a new list.
+    final scrolled = _scroll.offset != 0;
     setState(() {
       _running = true;
       _interrupted = false;
+      if (scrolled) _list++;
     });
-    _scroll.jumpTo(0);
+    if (!scrolled) return _measure();
+    // The new list is built in a frame of its own, before the window, so that
+    // the run then starts as it does on a fresh screen.
+    final run = _run;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || run != _run) return;
+      // Like the tap on a fresh screen, rebuild in the first measured frame.
+      setState(() {});
+      _measure();
+    });
+  }
+
+  void _measure() {
     _timings.clear();
     _direction = 1;
     _lastTick = Duration.zero;
@@ -187,14 +208,17 @@ class _ChatScreenState extends State<ChatScreen>
       appBar: AppBar(title: const Text(Strings.chatTitle)),
       body: AbsorbPointer(
         absorbing: _running,
-        child: ListView.builder(
-          key: const Key('chat-list'),
-          controller: _scroll,
-          // Newest message at the bottom, as in a messenger.
-          reverse: true,
-          itemCount: _messages.length,
-          itemBuilder: (context, index) =>
-              SampleBubble(message: _messages[_messages.length - 1 - index]),
+        child: KeyedSubtree(
+          key: ValueKey(_list),
+          child: ListView.builder(
+            key: const Key('chat-list'),
+            controller: _scroll,
+            // Newest message at the bottom, as in a messenger.
+            reverse: true,
+            itemCount: _messages.length,
+            itemBuilder: (context, index) =>
+                SampleBubble(message: _messages[_messages.length - 1 - index]),
+          ),
         ),
       ),
       bottomNavigationBar: SafeArea(
