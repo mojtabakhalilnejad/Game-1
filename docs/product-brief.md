@@ -28,7 +28,7 @@ Hints have three steps, cost no money in the free case, and never state the answ
 | Download | Free, with one complete case |
 | Main revenue | Paid cases and season bundles, bought once, kept forever |
 | Secondary | Optional hint packs in paid cases; the game is always solvable without them |
-| Ads | None at launch. Rewarded ads only if tests show paid cases are not enough |
+| Ads | None in case 1. Another case may be opened for good by one rewarded ad the player chooses to watch ([ADR 0004](adr/0004-case-unlock.md)); no real provider yet |
 | Never | Energy, timers, forced ads, paying to finish a case |
 
 Prices are not set. They need a store price check before Phase 3.

@@ -37,3 +37,20 @@ no payment.
 - The file is checksummed, not signed. A rooted phone can edit it.
 - A real ad SDK needs the internet permission, a privacy notice and the owner's
   approval, in a later decision.
+
+## Before a real provider
+Nothing here is chosen or installed. All of it needs the owner's approval first.
+
+- One network only, pinned to an exact version. No user id, profile data, location
+  or phone state goes to it. The merged manifest is checked for every permission.
+- The ad starts only from the player's own tap on a button that says so, and can be
+  closed. Never at start-up or inside a case. The reward is for watching, never for
+  installing an app.
+- Myket: ads for apps that Myket carries may lead only to Myket
+  ([its rule](https://myket.ir/docs/publishing-rules/publishing/advertising-content/)).
+  The network must guarantee that, and the age category, for the Myket flavor.
+- Bazaar's rules on ads could not be read yet. They are not confirmed.
+- The store text ("no ads", "no internet") and the privacy notice change in the same
+  release.
+- Checked on API 24 and 27: offline, no ad available, closed early, 16 KB pages and
+  each APK under 20 MB.
