@@ -134,10 +134,16 @@ def card(screen, title):
         root = ET.fromstring(screen.xml)
     except ET.ParseError:
         return []
-    # The same order as screen.nodes, which holds every node with bounds.
-    for index, element in enumerate(root.iter("node")):
-        node = screen.nodes[index] if index < len(screen.nodes) else None
-        if node and title in node.lines:
+    # screen.nodes leaves out a node without bounds and all below it. If a
+    # dump has one, places differ, so it counts as not readable: wait or fail.
+    elements = list(root.iter("node"))
+    if len(elements) != len(screen.nodes) or any(
+        play.clean(e.get("content-desc") or e.get("text") or "") != n.text
+        for e, n in zip(elements, screen.nodes)
+    ):
+        return []
+    for index, element in enumerate(elements):
+        if title in screen.nodes[index].lines:
             return screen.nodes[index : index + sum(1 for _ in element.iter("node"))]
     return []
 
@@ -314,6 +320,11 @@ class LockCheck:
         self.check_stored()
         self.open_without_ad(TITLE, "unlocked case")
 
+        self.step("f. going on with it after another restart, without an ad")
+        self.restart()
+        self.open_without_ad(TITLE, "unlocked case again")
+        self.check_stored()
+
     def check_stored(self):
         found = unlock_files()
         if f"{UNLOCKS}.json" not in found:
@@ -413,7 +424,8 @@ def main(argv=None):
         "locked with no unlock file; case 1 opens without an ad; close button "
         "and Android back leave it locked with the message, also after a "
         "restart; a watched ad opens it; after a restart it is open without the "
-        "lock label or an ad; unlocks.json names only it; no INTERNET "
+        "lock label or an ad, and again after it was opened and the app "
+        "restarted; unlocks.json names only it; no INTERNET "
         "permission in the APK or the installed app; no crash in the log"
     )
     return 0

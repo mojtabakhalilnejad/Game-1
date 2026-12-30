@@ -26,6 +26,7 @@ class FakeApp:
         self.fault = fault
         self.screen, self.message, self.unlocked = "home", None, False
         self.stored, self.targets, self.ui = False, {}, ""
+        self.played = False
 
     def draw(self):
         self.targets = {}
@@ -79,6 +80,7 @@ class FakeApp:
         elif then == "case" and self.fault == "free case shows an ad":
             self.screen = "ad"
         else:
+            self.played = self.played or (self.unlocked and then == "case")
             self.screen = then
 
     def shell(self, *command, **_):
@@ -94,7 +96,11 @@ class FakeApp:
 
     def force_stop(self):
         self.screen, self.message = "home", None
-        if not self.stored or self.fault == "forgotten":
+        if (
+            not self.stored
+            or self.fault == "forgotten"
+            or (self.fault == "locked again once played" and self.played)
+        ):
             self.unlocked = False
 
     def new_launch(self):
@@ -135,6 +141,7 @@ class LockSmokeTest(unittest.TestCase):
             "free case shows an ad",
             "close unlocks",
             "forgotten",
+            "locked again once played",
             "not stored",
         ):
             with self.subTest(fault), self.assertRaises(smoke.SmokeFailure):
@@ -146,6 +153,16 @@ class LockSmokeTest(unittest.TestCase):
             node(f"{lock.TITLE}\ny", 100, 200, button("b", 100, 150)),
         ))
         self.assertEqual([n.lines[0] for n in lock.card(screen, FREE)], [FREE, "a"])
+
+    def test_a_dump_with_a_node_without_bounds_is_not_read(self):
+        whole = dump(
+            node(f"{FREE}\nx", 0, 100, button("a", 0, 50)),
+            node(f"{lock.TITLE}\ny", 100, 200, button("b", 100, 150)),
+        )
+        cut = whole.replace("<node ", '<node text="no bounds" /><node ', 1)
+        self.assertNotEqual(cut, whole)
+        self.assertEqual(lock.card(play.Screen(cut), FREE), [])
+        self.assertEqual(lock.card(play.Screen(cut), lock.TITLE), [])
 
     def test_labels_are_those_of_the_app(self):
         strings = (ROOT / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
