@@ -34,6 +34,7 @@ import hashlib
 import os
 import pathlib
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -68,10 +69,26 @@ def apk_name(abi):
 
 def build_tool(name):
     home = os.environ.get("ANDROID_HOME")
+    # On Windows the tools are programs (.exe) or batch files (.bat).
+    if os.name == "nt":
+        name += ".bat" if name == "apksigner" else ".exe"
     path = pathlib.Path(home or "") / "build-tools" / BUILD_TOOLS / name
     if not home or not path.is_file():
         raise Failed(f"no {name} of build tools {BUILD_TOOLS} under ANDROID_HOME")
     return str(path)
+
+
+def apksigner_command():
+    """How to start apksigner. On Windows its jar is run directly: arguments to
+    a batch file are read again by cmd.exe, which breaks on & or ^ in a path."""
+    if os.name != "nt":
+        return [build_tool("apksigner")]
+    jar = pathlib.Path(build_tool("apksigner")).parent / "lib/apksigner.jar"
+    home = os.environ.get("JAVA_HOME")
+    java = shutil.which("java", path=os.path.join(home, "bin") if home else None)
+    if not java or not jar.is_file():
+        raise Failed("no java or no apksigner.jar: install JDK 17 and set JAVA_HOME")
+    return [java, "-jar", str(jar)]
 
 
 def clean_environment():
@@ -108,18 +125,18 @@ def inputs(folder):
     return {abi: pathlib.Path(folder) / apk_name(abi) for abi in ABIS}
 
 
-def signer(apk):
-    """(certificate SHA-256, DNs) of an APK that verifies with a v2 signature or
-    newer for minSdk, and has exactly one signer."""
+def signer(apk, schemes=("v2",)):
+    """(certificate SHA-256, DNs) of an APK that verifies for minSdk, carries
+    a signature of every scheme named, and has exactly one signer."""
     said = run(
-        [build_tool("apksigner"), "verify", "--verbose", "--print-certs",
+        [*apksigner_command(), "verify", "--verbose", "--print-certs",
          "--min-sdk-version", str(MIN_SDK), str(apk)]
     )  # fmt: skip
     lines = said.splitlines()
-    if not any(
-        re.fullmatch(r"Verified using v2 scheme \(.*\): true", line) for line in lines
-    ):
-        raise Failed(f"{apk.name}: no v2 signature")
+    for scheme in schemes:
+        pattern = rf"Verified using {scheme} scheme \(.*\): true"
+        if not any(re.fullmatch(pattern, line) for line in lines):
+            raise Failed(f"{apk.name}: no {scheme} signature")
     if "Number of signers: 1" not in lines:
         raise Failed(f"{apk.name}: not exactly one signer")
     # A source stamp is not the app's signer.
@@ -167,9 +184,11 @@ def entries(apk, archive):
     return found
 
 
-def check_code(apk, abi, sha):
-    """Native libraries of this ABI only, and the commit compiled into the app:
-    --dart-define=GIT_SHA is a const string, kept as ASCII bytes in libapp.so."""
+def check_code(apk, abi, sha=None):
+    """Native libraries of this ABI only, no entry twice and, with sha, the
+    commit compiled into the app: --dart-define=GIT_SHA is a const string, kept
+    as ASCII bytes in libapp.so. Only the mock app reads it; a store build drops
+    it."""
     with zipfile.ZipFile(apk) as archive:
         names = [i.filename for i in entries(apk, archive)]
         abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/")})
@@ -178,7 +197,7 @@ def check_code(apk, abi, sha):
         library = f"lib/{abi}/libapp.so"
         if library not in names:
             raise Failed(f"{apk.name}: no {library}")
-        if sha.encode("ascii") not in archive.read(library):
+        if sha and sha.encode("ascii") not in archive.read(library):
             raise Failed(f"{apk.name}: {library} does not name BUILD_SHA {sha}")
 
 

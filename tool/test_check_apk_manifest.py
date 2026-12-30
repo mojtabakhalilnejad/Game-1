@@ -57,7 +57,11 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
                   E: category (line=60)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+          E: meta-data (line=65)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.BUILD_COMMIT" (Raw: "ir.gameone.game_app.BUILD_COMMIT")
+            A: http://schemas.android.com/apk/res/android:value(0x01010024)="0123456789abcdef0123456789abcdef01234567" (Raw: "0123456789abcdef0123456789abcdef01234567")
 """
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 APP = "      E: application (line=31)\n"
 URI = "http://schemas.android.com/apk/res/android:"
@@ -84,11 +88,83 @@ class CheckApkManifestTest(unittest.TestCase):
         self.assertEqual(checker.problems_in("bazaar", RECORDED), [])
         self.assertEqual(checker.problems_in("myket", RECORDED), [])
 
+    def test_the_build_commit_must_be_there_once_and_match(self):
+        self.assertEqual(checker.problems_in("bazaar", RECORDED, SHA), [])
+        problems = checker.problems_in("bazaar", RECORDED, "f" * 40)
+        self.assertEqual(problems, [f"built from commit {SHA}, not {'f' * 40}"])
+        for value in ("unknown", SHA[:7], SHA.upper(), ""):
+            self.assert_fails(RECORDED.replace(SHA, value), "not 40 lowercase hex")
+        entry = RECORDED[RECORDED.index("          E: meta-data (line=65)") :]
+        self.assert_fails(RECORDED.replace(entry, ""), "0 <meta-data> entries")
+        self.assert_fails(RECORDED + entry, "2 <meta-data> entries")
+
+    def test_the_commit_option_of_main(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            for argv in (["--commit"], ["--commit", SHA], ["--commit", "", "a.apk"]):
+                self.assertEqual(checker.main(["bazaar", *argv]), 2)
+        with (
+            mock.patch.object(checker.sign_mock, "build_tool", return_value="aapt2"),
+            mock.patch.object(checker.sign_mock, "run", return_value=RECORDED),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            for commit, code in ((SHA, 0), ("f" * 40, 1)):
+                argv = ["bazaar", "--commit", commit, "a.apk"]
+                self.assertEqual(checker.main(argv), code)
+
+    def test_gradle_and_the_manifest_fill_the_commit(self):
+        app = ROOT / "app/android/app"
+        manifest = (app / "src/main/AndroidManifest.xml").read_text()
+        self.assertIn(f'android:name="{checker.COMMIT_KEY}"', manifest)
+        self.assertIn('android:value="${buildCommit}"', manifest)
+        gradle = (app / "build.gradle.kts").read_text()
+        self.assertIn('manifestPlaceholders["buildCommit"]', gradle)
+
     def test_the_mock_id_has_its_suffix(self):
         text = RECORDED.replace("ir.gameone.game_app.DYNAMIC", "x.DYNAMIC")
         text = text.replace('"ir.gameone.game_app"', '"ir.gameone.game_app.mock"')
         text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
         self.assertEqual(checker.problems_in("mock", text), [])
+
+    def mock_apk(self, package):
+        """RECORDED as the manifest of a mock APK with this id."""
+        return RECORDED.replace(checker.ID + ".DYNAMIC", package + ".DYNAMIC").replace(
+            f'"{checker.ID}"', f'"{package}"'
+        )
+
+    def test_the_private_test_id_passes_only_with_its_option(self):
+        private = self.mock_apk(checker.PRIVATE_TEST)
+        self.assertEqual(
+            checker.problems_in("mock", private, SHA, private_test=True), []
+        )
+        for flavor in checker.PACKAGES:
+            self.assert_fails(private, "package", flavor=flavor)
+        # The option accepts that id alone: not the public mock app.
+        public = self.mock_apk(checker.PACKAGES["mock"])
+        self.assertTrue(checker.problems_in("mock", public, private_test=True))
+
+    def test_the_private_test_option_of_main(self):
+        private = self.mock_apk(checker.PRIVATE_TEST)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for argv in (["bazaar", "--private-test", "a.apk"],
+                         ["myket", "--private-test", "a.apk"],
+                         ["mock", "--private-test"]):
+                self.assertEqual(checker.main(argv), 2, argv)
+        with (
+            mock.patch.object(checker.sign_mock, "build_tool", return_value="aapt2"),
+            mock.patch.object(checker.sign_mock, "run", return_value=private),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            for options, code in (
+                (["--private-test", "--commit", SHA], 0),
+                (["--commit", SHA], 1),
+            ):
+                self.assertEqual(checker.main(["mock", *options, "a.apk"]), code)
+
+    def test_the_public_ci_never_accepts_the_private_test_id(self):
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            text = workflow.read_text(encoding="utf-8")
+            self.assertNotIn("--private-test", text, workflow.name)
+            self.assertNotIn("privateTest", text, workflow.name)
 
     def test_wrong_id_fails(self):
         self.assert_fails(RECORDED, "package", flavor="mock")
@@ -227,7 +303,11 @@ class CheckApkManifestTest(unittest.TestCase):
         gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
         self.assertIn(f'applicationId = "{checker.ID}"', gradle)
         self.assertIn('applicationIdSuffix = ".mock"', gradle)
-        self.assertEqual(gradle.count("applicationIdSuffix"), 1)
+        suffix = checker.PRIVATE_TEST.removeprefix(checker.ID)
+        self.assertIn(
+            f'if (privateTest) applicationIdSuffix = "{suffix}"', gradle
+        )
+        self.assertEqual(gradle.count("applicationIdSuffix"), 2)
 
 
 if __name__ == "__main__":

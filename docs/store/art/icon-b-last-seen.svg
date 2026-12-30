@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Proposal B: the last-seen lens</title>
+  <g id="background">
+    <rect width="1024" height="1024" fill="#132529"/>
+    <circle cx="512" cy="512" r="390" fill="#1A3238"/>
+    <circle cx="512" cy="512" r="290" fill="#213F46"/>
+  </g>
+  <g id="foreground" transform="translate(512 512) scale(0.88) translate(-498 -498)" stroke-linecap="round">
+    <path stroke="#F2B65C" stroke-width="96" d="M628 628 L712 712"/>
+    <circle cx="476" cy="476" r="208" fill="#ECE4D0" stroke="#F2B65C" stroke-width="66"/>
+    <!-- clock: when were they last seen -->
+    <g stroke="#2F4E8C" stroke-width="28"><path d="M476 310 v18"/><path d="M642 476 h-18"/><path d="M476 642 v-18"/><path d="M310 476 h18"/></g>
+    <path fill="none" stroke="#0B171C" stroke-width="46" stroke-linejoin="round" d="M476 362 V476 L389 526"/>
+    <circle cx="476" cy="476" r="36" fill="#0B171C"/>
+    <circle cx="476" cy="476" r="14" fill="#7FD0C4"/>
+  </g>
+</svg>

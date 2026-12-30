@@ -8,6 +8,8 @@ PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
 checked out in PRIVATE_DIR/engine at the commit named in engine.sha. The private
 side is data only: anything else is refused before any tool reads it. Needs git,
 flutter and dart on PATH and tools/validator/requirements.txt installed.
+The APK of --apk is a private test build, with the id
+ir.gameone.game_app.mock.privatetest: it installs next to the public mock app.
 --target-platform (android-arm, android-arm64 or android-x64) builds one APK
 in place of three.
 
@@ -38,6 +40,8 @@ FOLDER = r"[a-z0-9]+([_-][a-z0-9]+)*"
 PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 # The suffixes of SIGNATURES in tools/validator/validate.py, in lower case only.
 MEDIA = (".webp", ".png", ".jpg", ".jpeg")
+# Gives the APK its own id and label (app/android/app/build.gradle.kts).
+PRIVATE_TEST = "gameone.privateTest=true"
 # Bytes of one APK file, as .github/workflows/android.yml.
 DOWNLOAD_LIMIT = 20_000_000
 
@@ -310,8 +314,9 @@ def pub_get(command, cwd, *options):
         run([command, "pub", "get", *options], cwd)
 
 
-def check_apks(engine, app, cases, count):
-    """The limits and checks of the public CI, on the [count] mock APKs."""
+def check_apks(engine, app, cases, count, commit):
+    """The limits and checks of the public CI, on the [count] mock APKs of a
+    private test build."""
     apks = sorted(app.glob("build/app/outputs/flutter-apk/app-*-mock-release.apk"))
     if len(apks) != count:
         raise Failed(f"expected {count} mock APKs, found {len(apks)}")
@@ -321,7 +326,10 @@ def check_apks(engine, app, cases, count):
         if size > DOWNLOAD_LIMIT:
             raise Failed(f"{path.name} is over the download limit")
     run([sys.executable, engine / "tool/check_apk_billing.py", *apks], app)
-    run([sys.executable, engine / "tool/check_apk_manifest.py", "mock", *apks], app)
+    run([sys.executable, engine / "tool/check_apk_manifest.py", "mock",
+         "--private-test", "--commit", commit, *apks], app)
+    run([sys.executable, engine / "tool/check_apk_launcher.py", "mock",
+         "--private-test", *apks], app)
     # 16 KB page alignment and computed installed size.
     run([sys.executable, engine / "tool/check_apk_native.py", "--libs", "compressed",
          *apks], app)
@@ -375,12 +383,13 @@ def verify(private, apk=False, platform=None, number=None):
         run(
             ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
              "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
+             f"--android-project-arg={PRIVATE_TEST}",
              *(["--target-platform", platform] if platform else []),
              *([f"--build-number={number}"] if number else []),
              f"--dart-define=GIT_SHA={pin}"],
             app,
         )
-        check_apks(engine, app, bundled, 1 if platform else 3)
+        check_apks(engine, app, bundled, 1 if platform else 3, pin)
     check_tree(engine, allowed, packages)
 
 

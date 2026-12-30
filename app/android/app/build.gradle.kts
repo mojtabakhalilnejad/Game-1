@@ -1,8 +1,35 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The commit of the build, kept in every APK's manifest for
+// tool/check_apk_manifest.py and tool/sign_release.py. It is the value of
+// --dart-define=GIT_SHA, which the Flutter tool hands to Gradle in the property
+// "dart-defines" (base64, comma separated). Without a full SHA: "unknown".
+val buildCommit: String =
+    providers.gradleProperty("dart-defines").orNull.orEmpty()
+        .split(",")
+        .filter { it.isNotEmpty() }
+        .map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+        .lastOrNull { it.startsWith("GIT_SHA=") }
+        ?.removePrefix("GIT_SHA=")
+        ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
+        ?: "unknown"
+
+// A private test build, with cases that are not published: only
+// tool/private_cases.py --apk sets gameone.privateTest=true. Its mock APK has an
+// id and a launcher label of its own, so that it installs next to the public
+// mock app and no saved game has to be removed. No store flavor can be built
+// with it.
+val privateTestValue: String? = providers.gradleProperty("gameone.privateTest").orNull
+if (privateTestValue != null && privateTestValue != "true") {
+    throw GradleException("gameone.privateTest must be 'true' or not set")
+}
+val privateTest = privateTestValue == "true"
 
 android {
     namespace = "ir.gameone.game_app"
@@ -26,6 +53,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["buildCommit"] = buildCommit
     }
 
     // Store libflutter.so and libapp.so compressed: the download is about half
@@ -47,6 +75,7 @@ android {
             dimension = "store"
             isDefault = true
             applicationIdSuffix = ".mock"
+            if (privateTest) applicationIdSuffix = ".mock.privatetest"
         }
         create("bazaar") {
             dimension = "store"
@@ -56,11 +85,28 @@ android {
         }
     }
 
+    // In place of the label of src/mock/res.
+    if (privateTest) {
+        sourceSets.getByName("mock").res.setSrcDirs(listOf("src/privatetest/res"))
+    }
+
     buildTypes {
         release {
             // Throwaway debug key, for test builds only. A real signing key is
             // never put in this repository.
             signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+}
+
+// Fails before anything runs if a task of another flavor is to run.
+if (privateTest) {
+    val others = android.productFlavors.names.filter { it != "mock" }
+        .map { name -> name.replaceFirstChar { it.uppercase() } }
+    val app = project
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { task -> task.project == app && others.any { it in task.name } }) {
+            throw GradleException("gameone.privateTest is for the mock flavor only")
         }
     }
 }

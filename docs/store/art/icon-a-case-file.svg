@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Proposal A: case file and lens</title>
+  <g id="background">
+    <rect width="1024" height="1024" fill="#132529"/>
+    <circle cx="470" cy="450" r="390" fill="#1A3238"/>
+    <circle cx="470" cy="450" r="290" fill="#213F46"/>
+  </g>
+  <g id="foreground" transform="translate(512 512) scale(0.9) translate(-512 -520)">
+    <!-- folder back with its tab on the right, the start side in Persian -->
+    <path fill="#B9813A" d="M250 346 q0-30 30-30 h220 q18 0 27 -15 l14 -22 q9-15 27-15 h150 q30 0 30 30 v376 q0 30-30 30 H280 q-30 0-30-30z"/>
+    <path fill="#ECE4D0" d="M288 352 h420 v120 h-420z"/>
+    <rect x="250" y="394" width="498" height="306" rx="30" fill="#F2B65C"/>
+    <!-- magnifier, separated from the folder by an ink edge -->
+    <path stroke="#0B171C" stroke-width="112" stroke-linecap="round" d="M648 648 L718 718"/>
+    <circle cx="552" cy="552" r="184" fill="#0B171C"/>
+    <path stroke="#ECE4D0" stroke-width="70" stroke-linecap="round" d="M652 652 L718 718"/>
+    <circle cx="552" cy="552" r="136" fill="#7FD0C4" stroke="#ECE4D0" stroke-width="48"/>
+    <!-- chat bubble in the lens -->
+    <path fill="#0B171C" d="M500 488 h104 q34 0 34 34 v46 q0 34-34 34 h-60 l-58 40 12-42 q-32-4-32-34 v-44 q0-34 34-34z"/>
+    <g fill="#ECE4D0"><circle cx="510" cy="545" r="15"/><circle cx="552" cy="545" r="15"/><circle cx="594" cy="545" r="15"/></g>
+  </g>
+</svg>
