@@ -18,7 +18,7 @@ The id cannot be changed after the first release: a new id is a new app, without
 - Android updates an app only if the new APK has the **same id, the same certificate** and a higher version code. Bazaar does not keep the developer's key, so **losing it means no update ever again**.
 - The release key is new and separate from the mock key: another file, another password, another place. The mock key has been in CI and signs test builds; it must never sign a store build.
 - The owner makes it offline and keeps two backups in different places, one outside the computer, and tests that one of them opens.
-- Proposal for the first release: CI builds the APK unsigned or with its throwaway key, and the owner signs it locally with a script that prints the checksum before and after. The key never reaches GitHub. Signing in CI can be decided later.
+- Proposal for the first release: CI builds the APK unsigned or with its throwaway key, and the owner signs it locally with a script that first checks the APK's build commit and the key's fingerprint and prints the checksum before and after ([release signing](release-signing.md)). The key never reaches GitHub. Signing in CI can be decided later.
 - We upload APKs, not an App Bundle: a bundle for Bazaar needs its own signing tool, and gains little for an app split by ABI already.
 
 ## Packages for one release
@@ -42,7 +42,7 @@ The mock app has another id (`.mock`), so it stays beside the store app and its 
 
 ## Work before the first upload
 1. Done in branch `phase-1/store-build-without-billing`: no flavor has a billing SDK. Bazaar may refuse extra permissions, and an app that sells nothing should ask for none.
-2. Done in the same branch: CI reads each finished APK (`tool/check_apk_manifest.py`, `tool/check_apk_billing.py`) and fails on a wrong id, a debuggable or test-only app, any permission but the one androidx adds for itself (so no `INTERNET` or billing), or a trace of a store SDK.
+2. Done in the same branch: CI reads each finished APK (`tool/check_apk_manifest.py`, `tool/check_apk_billing.py`) and fails on a wrong id or build commit, a debuggable or test-only app, any permission but the one androidx adds for itself (so no `INTERNET` or billing), or a trace of a store SDK.
 3. Final name, icon, label and at least one screenshot, without spoilers.
 4. The save test above on the store flavor, on API 24 and 27, and one real arm64 phone.
 5. ADR 0001 check 2 on a 2 GB phone, the 16 KB page check, and the debug symbols kept outside CI ([roadmap](roadmap.md)).
@@ -53,6 +53,37 @@ The mock app has another id (`.mock`), so it stays beside the store app and its 
 Needed: APKs, category (cannot be changed later), specifications form, name, description, support email, icon, at least one screenshot. The page does not give picture sizes or an age rating question; read them in the panel. The price of a free app cannot be changed after release, so **ask Bazaar whether in-app purchases can still be added later** before publishing it as free.
 
 Review takes up to 3 working days, and Thursday, Friday and holidays do not count. 31 December 2026 is a Thursday, so a file sent then or on Friday is not looked at before Saturday 2 January and may be published as late as the middle of that week.
+
+## Checklist for the first Bazaar release
+
+State on 30 December 2026. "Done" means written and tested here, not reviewed or
+run on a real device unless it says so.
+
+| Item | Who | State |
+|---|---|---|
+| Store build without billing, checked by CI (work 1 and 2 above) | Engineer | done |
+| Application id (decision 1) | Owner | waiting for owner |
+| Store name, launcher label and icon (decision 2) | Owner | waiting for owner |
+| Support email (decision 3) | Owner | waiting for owner |
+| Description, category, specifications form ([Panel](#panel)) | Owner | waiting for owner |
+| Screenshots without spoilers | Owner | waiting for owner |
+| Bazaar's answer on adding purchases later ([Panel](#panel)) | Owner | waiting for owner |
+| Signing script and [its guide](release-signing.md) | Engineer | done |
+| Release key, two backups, one tested | Owner | waiting for owner |
+| `arm64-v8a` package of the release commit, signed | Owner | waiting for owner |
+| `armeabi-v7a` package of the release commit, signed | Owner | waiting for owner |
+| `release-checksums.txt` and certificate fingerprint recorded | Owner | waiting for owner |
+| Debug symbols of that run kept outside CI | Owner | waiting for owner |
+| Save test on the store flavor (work 4) | Engineer, owner's phone | waiting for test |
+| [2 GB Android 7 or 8 phone](testing/release-devices.md) (ADR 0001 check 2) | Owner borrows one | waiting for test |
+| [16 KB pages](testing/release-devices.md), run on a system | Engineer | waiting for test |
+| Playtest by about 5 new people (work 6) | Owner | waiting for test |
+| Review of the exact commit | Dot | waiting for test |
+| Approval of the exact files by SHA-256, then upload | Owner | waiting for owner |
+
+The two packages come from the `apk-bazaar-<commit>` artifact of that commit's
+`android` run; how to download and sign them is in
+[release signing](release-signing.md). The `x86_64` APK in it is not uploaded.
 
 ## Sources
 1. [Package name](https://developers.cafebazaar.ir/en/guidelines/build-app/package-name)

@@ -26,6 +26,11 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- The commit this APK was built from (build.gradle.kts). Android
+             shows it to no one; the release tools read it. -->
+        <meta-data
+            android:name="ir.gameone.game_app.BUILD_COMMIT"
+            android:value="${buildCommit}" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

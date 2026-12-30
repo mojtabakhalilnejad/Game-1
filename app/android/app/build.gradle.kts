@@ -1,8 +1,24 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// The commit of the build, kept in every APK's manifest for
+// tool/check_apk_manifest.py and tool/sign_release.py. It is the value of
+// --dart-define=GIT_SHA, which the Flutter tool hands to Gradle in the property
+// "dart-defines" (base64, comma separated). Without a full SHA: "unknown".
+val buildCommit: String =
+    providers.gradleProperty("dart-defines").orNull.orEmpty()
+        .split(",")
+        .filter { it.isNotEmpty() }
+        .map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
+        .lastOrNull { it.startsWith("GIT_SHA=") }
+        ?.removePrefix("GIT_SHA=")
+        ?.takeIf { it.matches(Regex("[0-9a-f]{40}")) }
+        ?: "unknown"
 
 android {
     namespace = "ir.gameone.game_app"
@@ -26,6 +42,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["buildCommit"] = buildCommit
     }
 
     // Store libflutter.so and libapp.so compressed: the download is about half
