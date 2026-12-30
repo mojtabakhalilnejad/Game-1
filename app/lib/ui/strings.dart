@@ -105,8 +105,9 @@ abstract final class Strings {
   static const allHintsShown = 'همهٔ راهنمایی‌ها را دیدید';
   static String nextHintCosts(int points) =>
       toPersianDigits('راهنمایی بعدی $points نمره کم می‌کند.');
-  static const nextHintFree =
-      'سقف کسر راهنمایی پر شده؛ راهنمایی بعدی از نمره کم نمی‌کند.';
+
+  /// At the cap and after the report alike, so it gives no reason.
+  static const nextHintFree = 'راهنمایی بعدی از نمره کم نمی‌کند.';
   static const rereadFree = 'دوباره خواندن راهنمایی‌ها از نمره کم نمی‌کند.';
 
   // Notices.

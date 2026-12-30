@@ -28,6 +28,29 @@ CaseBundle costing(int? points, [int? max]) {
   return caseBundle(jsonEncode(json));
 }
 
+/// Case 1 with one more code puzzle between the report and its best ending.
+CaseBundle puzzleAfterReport() {
+  final json = jsonDecode(caseJson()) as Map<String, Object?>;
+  (json['scoring']! as Map)['hint_cost'] = {'points': 2, 'max': 30};
+  Map<String, Object?> entry(String section, bool Function(Map) match) =>
+      (json[section]! as List).cast<Map<String, Object?>>().firstWhere(match);
+  final puzzles = json['puzzles']! as List;
+  puzzles.add({
+    ...entry('puzzles', (p) => p['type'] == 'code'),
+    'id': 'pz_late',
+  });
+  final report = entry('puzzles', (p) => p['type'] == 'accusation');
+  final best = (report['outcomes']! as List).first as Map;
+  (json['nodes']! as List).add({
+    'id': 'n_late',
+    'type': 'puzzle',
+    'puzzle': 'pz_late',
+    'next': best['next'],
+  });
+  best['next'] = 'n_late';
+  return caseBundle(jsonEncode(json));
+}
+
 int used(Game game) => game.session.state.game!.state.hintsUsed.values.fold(
   0,
   (sum, n) => sum + n,
@@ -36,10 +59,11 @@ int used(Game game) => game.session.state.game!.state.hintsUsed.values.fold(
 void main() {
   setUpAll(loadFonts);
 
-  /// The first puzzle, open and untouched.
+  /// The first puzzle [at] which the run stops, open and untouched.
   Future<Game> puzzle(
     WidgetTester tester, {
     CaseBundle? bundle,
+    bool Function(Playthrough) at = atPuzzle,
     double width = 360,
     double height = 2000,
     double textScale = 1,
@@ -47,7 +71,7 @@ void main() {
     setScreen(tester, width, height: height, textScale: textScale);
     reduceMotion(tester);
     final game = Game(bundle: bundle);
-    await game.save(playUntil(Playthrough.start(game.bundle.engine), atPuzzle));
+    await game.save(playUntil(Playthrough.start(game.bundle.engine), at));
     await game.openCase(tester);
     await tester.ensureVisible(find.text(Strings.openPuzzle).first);
     await tester.tap(find.text(Strings.openPuzzle).first);
@@ -91,6 +115,37 @@ void main() {
     expect(used(game), 3);
     expect(find.text(Strings.nextHintFree), findsNothing);
     expect(find.text(Strings.rereadFree), findsOneWidget);
+  });
+
+  testWidgets('after the report a hint below the cap takes nothing', (
+    tester,
+  ) async {
+    final game = await puzzle(
+      tester,
+      bundle: puzzleAfterReport(),
+      at: (g) => g.state.nodeId == 'n_late',
+    );
+    final scenario = game.bundle.scenario;
+    final late = scenario.puzzles['pz_late']! as CodePuzzle;
+    Scored finish() {
+      final solved = game.session.state.game!
+          .apply(SubmitCode(late.solutions.first))
+          .playthrough;
+      return scoreOf(
+        playUntil(solved, (g) => scenario.nodes[g.state.nodeId] is EndingNode),
+      ) as Scored;
+    }
+
+    final before = finish();
+    expect(before.hintPoints, inExclusiveRange(0, 30));
+    expect(find.text(Strings.nextHintFree), findsOneWidget);
+
+    final taken = used(game);
+    await take(tester, 1);
+    expect(used(game), taken + 1);
+    final after = finish();
+    expect((after.hintPoints, after.total), (before.hintPoints, before.total));
+    expect(find.text(Strings.nextHintFree), findsOneWidget);
   });
 
   testWidgets('reading shown hints again takes nothing', (tester) async {

@@ -5,6 +5,7 @@
 Usage: upgrade_check.py find
        upgrade_check.py run --old APK --new APK --old-source DIR --out DIR
                             [--serial emulator-PORT] [--rehearsal]
+                            [--story middle|finished]
 
 find asks GitHub (gh api, with GH_TOKEN) for the newest signed artifact of an
 earlier successful run of the android workflow on main of this repository,
@@ -12,7 +13,8 @@ started by a push or by hand (workflow_dispatch), and writes found, run_id,
 name and sha to GITHUB_OUTPUT.
 
 run changes the device (root, uninstall, install, input), so it only runs on an
-emulator named by --serial or ANDROID_SERIAL and verified. It installs the old
+emulator named by --serial or ANDROID_SERIAL and verified. With the default
+--story middle it installs the old
 APK, plays case 1 to the middle, installs the new one over it with
 `adb install -r`, checks that the game is still there and plays it to the end.
 --old-source is a checkout of the old build's commit (scenarios and
@@ -30,6 +32,17 @@ the old format after the first start and the new one at the ending.
 The new build's ending must show a report card with a total if the case and the
 engine version are the same in both. Otherwise, or if --old-source does not hold
 the engine's version, the card may say that the game began on an older one.
+
+--story finished is for an update that changes the rubric. The old build plays
+case 1 to the ending, so a counted result exists. After the update the finished
+game must open at its ending, with the result unchanged on the disk and on the
+profile screen, marked as of the older rubric. The case is then started over and
+played again with one hint: the report, the results file and the profile screen
+must show the new total beside the old one, and reopening adds nothing. All
+expected values come from --old-source and this checkout; a pair of builds they
+do not fit (no run ids, same rubric, no hint cost, an unknown results format)
+fails before the device is touched. It can take 35 minutes at its own limits, so
+give its step at least 40.
 
 "NOT CHECKED" is not a pass: it means there was nothing to upgrade from.
 
@@ -68,6 +81,12 @@ SAVES = f"{DATA}/no_backup/saves"
 PHASE_TIMEOUT = 600
 # The check of the personal record, after the ending on the new build.
 RECORD_TIMEOUT = 420
+# --story finished: each full play, and each of the two sets of checks.
+STORY_TIMEOUT = 600
+STORIES = ("middle", "finished")
+# The results formats that --story finished can read in the old build, and the
+# one it expects the new build to write.
+OLD_RESULT_FORMATS, NEW_RESULT_FORMAT = (1, 2), 2
 NICKNAME = "upgradecheck"
 # What the record must say of the game begun on the old build.
 NO_RUN_ID, COUNTED, CHANGED = "no run id", "counted", "versions changed"
@@ -713,6 +732,23 @@ def check_record(player, phone, expect, run_id):
         player.fail("the case saves changed after the deletion")
 
 
+def update_in_place(new, out, before, saves, certificate):
+    """Installs new over the old build and checks that nothing else changed."""
+    # Never uninstall and never -d here: that is what the owner's phone does.
+    install(new, "-r")
+    after = package_state()
+    if after["code"] <= before["code"]:
+        raise Failed(f"versionCode went from {before['code']} to {after['code']}")
+    if installed_certificate(out) != certificate:
+        raise Failed("the installed signer changed")
+    for key in ("installed", "user"):
+        if after[key] != before[key]:
+            raise Failed(f"{key} changed, so this was not an update in place")
+    if saved_files() != saves:
+        raise Failed("the data folder or the saved game changed in the update")
+    return after
+
+
 def check_upgrade(
     phone, old, new, old_route, old_names, new_route, out, rehearsal=False,
     kept_route=None, may_lack_score=False, *, expect,
@@ -757,18 +793,7 @@ def check_upgrade(
             f"{run_id!r}, but --old-source writes format {expect.old_format}"
         )
 
-    # Never uninstall and never -d here: that is what the owner's phone does.
-    install(new, "-r")
-    after = package_state()
-    if after["code"] <= before["code"]:
-        raise Failed(f"versionCode went from {before['code']} to {after['code']}")
-    if installed_certificate(out) != certificate:
-        raise Failed("the installed signer changed")
-    for key in ("installed", "user"):
-        if after[key] != before[key]:
-            raise Failed(f"{key} changed, so this was not an update in place")
-    if saved_files() != saves:
-        raise Failed("the data folder or the saved game changed in the update")
+    after = update_in_place(new, out, before, saves, certificate)
 
     player = play.Player(phone, new_route, time.monotonic() + PHASE_TIMEOUT)
     reopen(player, new_step)
@@ -796,6 +821,385 @@ def check_upgrade(
     )
 
 
+# ---------------------------------------------------------------- story finished
+
+
+def results_format(source):
+    """The format of the results file a checkout's engine writes."""
+    path = source / "packages/engine/lib/src/profile_files.dart"
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    # Format 1 had one number for the profile and the results.
+    for name in ("_resultFormat", "_recordFormat"):
+        match = re.search(rf"^const {name} = (\d+);", text, re.MULTILINE)
+        if match:
+            return int(match[1])
+    raise Failed(f"cannot tell the results format from {path}")
+
+
+def rubric_hash(scoring):
+    """As the engine's canonicalJson and sha256 make it."""
+    canonical = json.dumps(
+        scoring, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def finished_texts(source):
+    """The labels --story finished reads in the new build, beside record_texts."""
+    strings = (source / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
+    consts = dict(re.findall(r"static const (\w+) =\s*'([^'\\]*)';", strings))
+    names = "startOver startOverQuestion olderRubric".split()
+    missing = [name for name in names if name not in consts]
+    if missing:
+        raise Failed(f"strings.dart has no {missing}")
+    texts = {name: consts[name] for name in names}
+    for name, pattern in (
+        ("hintsTaken", r"hintsTaken\(int count\) =>\s*toPersianDigits\('([^']*)'\)"),
+        ("hintDeduction",
+         r"hintDeduction\(int points\) =>[^;]*?toPersianDigits\('([^']*)'\)"),
+        ("recordedHint",
+         r"recordedHintDeduction\(int points\) =>\s*toPersianDigits\('([^']*)'\)"),
+        ("caseVersion",
+         r"caseVersion\(String version\) =>\s*'([^'$]*)\\u2066\$\{"),
+    ):  # fmt: skip
+        match = re.search(pattern, strings)
+        if not match:
+            raise Failed(f"strings.dart has no {name} as expected")
+        texts[name] = match[1]
+    return texts
+
+
+@dataclasses.dataclass
+class Finished:
+    """What --story finished expects, all from the two sources."""
+
+    case_id: str
+    old_format: int
+    new_format: int
+    old_results: int
+    new_results: int
+    # The rows' fields that the sources decide, as each build writes them.
+    old_row: dict
+    new_row: dict
+    hints: int
+    texts: dict
+
+
+def full_row(source, case, ending):
+    """A counted run of the full ending that met every criterion."""
+    scoring = case["scoring"]
+    sections = [
+        {"id": section["id"], "points": points, "max": points}
+        for section in scoring["sections"]
+        for points in [sum(c["points"] for c in section["criteria"])]
+    ]
+    return {
+        "case_id": case["case"]["id"],
+        "case_version": case["case"]["version"],
+        "rubric_version": scoring["version"],
+        "rubric_sha256": rubric_hash(scoring),
+        "engine_version": engine_version(source),
+        "ending_id": ending,
+        "sections": sections,
+        "total": sum(section["max"] for section in sections),
+        "status": "counted",
+        "reason": None,
+    }
+
+
+def finished_expectation(old_source, old_case, new_case, old_ending, new_ending):
+    """Raises for a pair of builds this story does not fit."""
+
+    def unsupported(why):
+        raise Failed(f"--story finished does not support this update: {why}")
+
+    old_format, new_format = save_format(old_source), save_format(play.ROOT)
+    if old_format < 2 or new_format < old_format:
+        unsupported(f"save format {old_format} to {new_format}")
+    old_results, new_results = results_format(old_source), results_format(play.ROOT)
+    if old_results not in OLD_RESULT_FORMATS or new_results != NEW_RESULT_FORMAT:
+        unsupported(f"results format {old_results} to {new_results}")
+    if engine_version(old_source) is None or engine_version(play.ROOT) is None:
+        unsupported("no engine version in a source")
+    if old_case["case"]["id"] != new_case["case"]["id"]:
+        unsupported("another case")
+    if old_case["case"]["version"] == new_case["case"]["version"]:
+        unsupported("the case version is the same")
+    old_scoring, new_scoring = old_case.get("scoring"), new_case.get("scoring")
+    if not old_scoring or not new_scoring:
+        unsupported("a case without a rubric")
+    if rubric_hash(old_scoring) == rubric_hash(new_scoring):
+        unsupported("the rubric is the same, so no result becomes older")
+    cost = new_scoring.get("hint_cost")
+    if not cost:
+        unsupported("the new rubric has no hint_cost")
+    old_row = full_row(old_source, old_case, old_ending)
+    if old_results >= 2:
+        old_row["hint_points"] = 0
+    hints = 1
+    points = min(hints * cost["points"], cost["max"])
+    new_row = full_row(play.ROOT, new_case, new_ending)
+    new_row["total"] -= points
+    new_row["hint_points"] = points
+    if new_row["total"] == old_row["total"]:
+        unsupported("both totals would be the same")
+    return Finished(
+        new_case["case"]["id"], old_format, new_format, old_results, new_results,
+        old_row, new_row, hints,
+        {**record_texts(play.ROOT), **finished_texts(play.ROOT)},
+    )  # fmt: skip
+
+
+def check_row(row, wanted, what):
+    wrong = {k: row.get(k) for k, v in wanted.items() if k not in row or row[k] != v}
+    if wrong:
+        raise Failed(
+            f"the {what} result has {wrong}, expected "
+            f"{ {k: wanted[k] for k in wrong} }"
+        )
+
+
+def stored_results(player, count, number):
+    """results.json once it has count rows, which must have this format."""
+    record, _ = wait_record(
+        player,
+        f"results.json did not get {count} row(s)",
+        lambda r: len(r.get("results.json", {}).get("results", [])) >= count,
+    )
+    results = record["results.json"]
+    if results.get("format") != number or len(results["results"]) != count:
+        raise Failed(
+            f"results.json has format {results.get('format')} and "
+            f"{len(results['results'])} rows, expected format {number} and {count}"
+        )
+    return results["results"]
+
+
+def open_finished(player, expect):
+    """From a new launch: the finished case, at its ending."""
+    texts = expect.texts
+    player.wait(
+        "the button to open the finished case",
+        lambda s: s.button(texts["openCase"]),
+        timeout=120,
+    )
+    for label in ("startCase", "continueCase"):
+        if player.screen.button(play.LABELS[label]):
+            player.fail("the updated app does not have the case as finished")
+    player.press("the button to open the finished case", texts["openCase"])
+    player.wait("the ending", lambda s: s.line(play.LABELS["caseEnded"]))
+    title = player.route.text(player.route.ending["title_key"])
+    player.scroll_to("the ending's title", lambda s: s.line(title))
+
+
+def check_profile(player, expect, rows, best, when):
+    """rows: per past run (total, case version, lines it has, lines it lacks).
+    best: the total shown as the best of the current rubric, or None."""
+    player.step = f"the personal record {when}"
+    texts = expect.texts
+
+    def area():
+        areas = player.screen.scrollables()
+        return max(areas, key=lambda n: n.bounds[3] - n.bounds[1]) if areas else None
+
+    screens = player.read_through("the personal record", area)
+    nodes = {tuple(n.lines) for s in screens for n in s.nodes}
+    lines = {line for node in nodes for line in node}
+    player.shot(f"record-{when.replace(' ', '-')}")
+
+    def score(total):
+        return texts["score"] + play.persian(f"{total} از 100")
+
+    if texts["historyHeading"] not in lines:
+        player.fail(f"the record {when} has no past run")
+    shown = {x for x in lines if x.startswith(texts["score"])}
+    if shown != {score(total) for total, *_ in rows}:
+        player.fail(f"the record {when} shows the runs' scores {sorted(shown)}")
+    for total, version, has, lacks in rows:
+        of_run = [node for node in nodes if score(total) in node]
+        has = [texts["caseVersion"] + play.persian(version), *has]
+        if (
+            len(of_run) != 1
+            or not set(has) <= set(of_run[0])
+            or set(lacks) & set(of_run[0])
+        ):
+            player.fail(
+                f"the run of {total} {when} should have {has} and lack {lacks}, "
+                f"and shows {of_run}"
+            )
+    totals = {x for x in lines if play.TOTAL.fullmatch(x)}
+    wanted = set() if best is None else {play.persian(f"{best} از 100")}
+    if totals != wanted or (best is None) != (texts["noBest"] in lines):
+        player.fail(
+            f"the best of the current rubric {when} should be {best}, and shows "
+            f"{sorted(totals)}"
+        )
+
+
+def keep(out, name, data):
+    """Evidence beside the screenshots. An emulator's data only."""
+    (out / name).write_bytes(data)
+
+
+def check_finished_upgrade(
+    phone, old, new, old_route, old_names, new_route, out, *, expect,
+):
+    """--story finished: see the top of this file."""
+    texts = expect.texts
+    folder = f"{SAVES}/{expect.case_id}"
+
+    smoke.adb("uninstall", smoke.PACKAGE, timeout=120, check=False)
+    install(old)
+    player = play.Player(phone, old_route, time.monotonic() + STORY_TIMEOUT)
+    with labels(old_names):
+        player.launch()
+        player.wait(
+            "the home screen",
+            lambda s: s.button(play.LABELS["startCase"]),
+            timeout=120,
+        )
+        player.play_steps(0, len(old_route.steps), restarts=False)
+        player.step = "the ending on the old build"
+        player.ending()
+        if player.total != expect.old_row["total"]:
+            player.fail(
+                f"the old report shows {player.total}, not {expect.old_row['total']}"
+            )
+        rows = stored_results(player, 1, expect.old_results)
+    check_row(rows[0], expect.old_row, "old build's")
+    if expect.old_results == 1 and "hint_points" in rows[0]:
+        raise Failed("a result of format 1 has hint_points")
+    old_result = rows[0]
+    # The last writes are in the background.
+    time.sleep(2)
+    phone.force_stop()
+    before, saves = package_state(), saved_files()
+    certificate = installed_certificate(out)
+    old_save = smoke.adb_read("exec-out", "cat", f"{folder}/save.json")
+    run_id = json.loads(old_save).get("run_id")
+    if (
+        json.loads(old_save).get("save_version") != expect.old_format
+        or not run_id
+        or old_result.get("run_id") != run_id
+    ):
+        raise Failed(
+            f"the old save is not format {expect.old_format} with the run id of "
+            f"the result: {old_result.get('run_id')!r} and {run_id!r}"
+        )
+    keep(out, "old-save.json", old_save)
+    keep(out, "old-results.json",
+         smoke.adb_read("exec-out", "cat", f"{SAVES}/results.json"))  # fmt: skip
+    keep(out, "old-report.txt", f"{player.total}\n".encode())
+
+    after = update_in_place(new, out, before, saves, certificate)
+
+    player = play.Player(phone, new_route, time.monotonic() + RECORD_TIMEOUT)
+    player.step = "opening the updated app"
+    player.launch()
+    open_finished(player, expect)
+    player.scroll_to(
+        "the note that the game is of an older version",
+        lambda s: s.line(play.LABELS["reportOldVersion"]),
+    )
+    player.scroll_to(
+        "the line that the score is of an older rubric",
+        lambda s: s.line(texts["olderRubric"]),
+    )
+    player.shot("report-after-update")
+    open_record(player, expect)
+    older = (
+        expect.old_row["total"], expect.old_row["case_version"],
+        [texts["olderRubric"]], [],
+    )  # fmt: skip
+    check_profile(player, expect, [older], None, "after the update")
+    if saved_files() != saves:
+        raise Failed("the first start changed the saves or the record")
+
+    player.step = "starting the case over"
+    player.deadline = time.monotonic() + STORY_TIMEOUT
+    player.back()
+    open_finished(player, expect)
+    player.press("the button to start over", texts["startOver"])
+    yes = player.wait(
+        "the question before starting over",
+        lambda s: s.holds(texts["startOverQuestion"]) and s.button(texts["startOver"]),
+    )
+    player.tap(yes)
+    player.wait(
+        "the case as new",
+        lambda s: s.line(play.LABELS["navEvidence"])
+        and not s.line(play.LABELS["caseEnded"]),
+    )
+    # One hint, at the puzzle where the route has its wrong answer and restart.
+    hinted = new_route.puzzle_restart
+    player.play_steps(0, hinted, restarts=False)
+    player.step = f"step {hinted + 1} with a hint"
+    player.puzzle(new_route.steps[hinted], True)
+    player.play_steps(hinted + 1, len(new_route.steps), restarts=False)
+    player.step = "the ending on the new build"
+    player.ending()
+    if "hint" not in player.done:
+        player.fail("no hint was taken")
+    total, points = expect.new_row["total"], expect.new_row["hint_points"]
+    if player.total != total:
+        player.fail(f"the report shows {player.total}, not {total}")
+
+    def report(when):
+        player.step = f"the report {when}"
+        for line in (
+            texts["hintsTaken"].replace("$count", str(expect.hints)),
+            texts["hintDeduction"].replace("$points", str(points)),
+        ):
+            player.scroll_to(
+                f"the hint row's '{play.persian(line)}'",
+                lambda s: s.line(play.persian(line)),
+            )
+        report_line(player, expect, total, texts["standingNewBest"], when)
+
+    report("at the ending")
+    player.deadline = time.monotonic() + RECORD_TIMEOUT
+    rows = stored_results(player, 2, expect.new_results)
+    # The old row as it was; format 1 only gains the hint points it could not have.
+    wanted = {**old_result, "hint_points": old_result.get("hint_points", 0)}
+    if rows[0] != wanted:
+        raise Failed(f"the old result changed: {rows[0]}, was {wanted}")
+    check_row(rows[1], expect.new_row, "new run's")
+    new_id = rows[1].get("run_id")
+    if not new_id or new_id == run_id:
+        raise Failed(f"the new run has run id {new_id!r}, the old one {run_id!r}")
+    if rows[1].get("player_id") != old_result.get("player_id"):
+        raise Failed("the new run is of another player id")
+    check_saves(expect, new_id)
+    time.sleep(2)
+    written = saved_files()
+
+    player.step = "reopening after the new run"
+    player.fresh = False
+    phone.force_stop()
+    player.launch()
+    open_finished(player, expect)
+    report("after the restart")
+    open_record(player, expect)
+    newer = (
+        total, expect.new_row["case_version"],
+        [play.persian(texts["recordedHint"].replace("$points", str(points)))],
+        [texts["olderRubric"]],
+    )  # fmt: skip
+    check_profile(player, expect, [older, newer], total, "after the restart")
+    if stored_results(player, 2, expect.new_results) != rows:
+        raise Failed("reopening changed the results")
+    if saved_files() != written:
+        raise Failed("reopening changed the saves or the record")
+    note(
+        f"PASS (finished story), versionCode {before['code']} to {after['code']}, "
+        f"same signer, old result {expect.old_row['total']} kept as older rubric "
+        f"{expect.old_row['rubric_version']}, new run {total} with "
+        f"{expect.hints} hint under rubric {expect.new_row['rubric_version']}, "
+        f"results format {expect.old_results} to {expect.new_results}, two rows, "
+        "none added by reopening"
+    )
+
+
 def run(args):
     case = play.DEFAULT_CASE.relative_to(play.ROOT)
     old_case, old_texts = play.load_case(args.old_source / case)
@@ -818,8 +1222,14 @@ def run(args):
         )
         return 0
 
-    # From --old-source alone, so that no outcome can choose it.
-    expect = expectation(args.old_source, old_case, new_case)
+    # From the sources alone, so that no outcome can choose it.
+    if args.story == "finished":
+        expect = finished_expectation(
+            args.old_source, old_case, new_case,
+            old_route.ending["id"], new_route.ending["id"],
+        )  # fmt: skip
+    else:
+        expect = expectation(args.old_source, old_case, new_case)
     phone = smoke.Phone(args.out)
     phone.wait_for_boot()
     smoke.become_root()  # The saves can only be compared as root.
@@ -833,12 +1243,18 @@ def run(args):
             smoke.command("logcat", "-v", "threadtime"), stdout=log
         )
     try:
-        check_upgrade(
-            phone, args.old, args.new, old_route, old_names, new_route, args.out,
-            args.rehearsal, kept_route,
-            not scored_alike(args.old_source, old_case, new_case),
-            expect=expect,
-        )  # fmt: skip
+        if args.story == "finished":
+            check_finished_upgrade(
+                phone, args.old, args.new, old_route, old_names, new_route,
+                args.out, expect=expect,
+            )  # fmt: skip
+        else:
+            check_upgrade(
+                phone, args.old, args.new, old_route, old_names, new_route,
+                args.out, args.rehearsal, kept_route,
+                not scored_alike(args.old_source, old_case, new_case),
+                expect=expect,
+            )  # fmt: skip
         crashes = smoke.crash_lines(phone.read_log(), phone.pids)
         if crashes:
             raise Failed("crash or Flutter error:\n" + "\n".join(crashes[:40]))
@@ -863,7 +1279,11 @@ def main(argv=None):
     parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
     parser.add_argument("--rehearsal", action="store_true",
                         help="run: both APKs signed with a throwaway key")
+    parser.add_argument("--story", choices=STORIES, default=STORIES[0],
+                        help="run: update mid-game, or after a scored ending")
     args = parser.parse_args(argv)
+    if args.story == "finished" and args.rehearsal:
+        parser.error("--story finished needs two versions, not a rehearsal")
     if args.action == "run" and None in (args.old, args.new, args.old_source, args.out):
         parser.error("run needs --old, --new, --old-source and --out")
     try:
