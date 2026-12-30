@@ -87,13 +87,16 @@ class RunResult {
       for (final section in _as<List<Object?>>(map['sections']))
         SectionResult._fromJson(section),
     ];
+    // Whether it counts or not.
+    if (rubricVersion != null && rubricVersion < 1 ||
+        rubricSha256 != null && !_sha256Form.hasMatch(rubricSha256)) {
+      throw const FormatException('not a rubric');
+    }
     final hasRubric = rubricVersion != null && rubricSha256 != null;
     final consistent = switch (reason) {
       // A score: sections that make up the total, out of the whole.
       null =>
         hasRubric &&
-            rubricVersion >= 1 &&
-            rubricSha256.isNotEmpty &&
             sections.isNotEmpty &&
             {for (final s in sections) s.id}.length == sections.length &&
             sections.fold(0, (sum, s) => sum + s.points) == total &&
@@ -278,6 +281,8 @@ String? cleanNickname(String text, int Function(String) length) {
       ? null
       : trimmed;
 }
+
+final _sha256Form = RegExp(r'^[0-9a-f]{64}$');
 
 T _as<T>(Object? value) =>
     value is T ? value : throw FormatException('expected $T in a record');

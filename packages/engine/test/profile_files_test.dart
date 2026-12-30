@@ -602,6 +602,72 @@ void main() {
       expect(snapshot(), before);
     });
 
+    /// run-1 and run-2 recorded, run-1 also saved, then both copies damaged.
+    Future<String> recordedThenDamaged() async {
+      await SaveFiles(temp.path).save(scenario, one);
+      final store = profile();
+      await store.setNickname('name', length);
+      await store.record(one);
+      await store.record(two);
+      final id = (await store.read()).results.first.playerId;
+      damage();
+      return id;
+    }
+
+    Future<void> expectOldOrDeleted(String root, String oldId) async {
+      final view = await profile(root).read();
+      expect(view.problem, isNull);
+      if (view.results.isNotEmpty) {
+        // Nothing happened yet: lost, with the results still there.
+        expect(view.profileLost, isTrue);
+        expect(runIds(view), ['run-1', 'run-2']);
+        return;
+      }
+      await profile(root).record(one);
+      expect((await profile(root).read()).results, isEmpty);
+      for (final MapEntry(:key, :value) in snapshot(root).entries) {
+        if (key.startsWith('/$caseId/')) continue;
+        expect(
+          String.fromCharCodes(value),
+          isNot(contains(oldId)),
+          reason: key,
+        );
+      }
+      damage(root);
+      await profile(root).record(one);
+      expect((await profile(root).read()).results, isEmpty);
+    }
+
+    test('a kill during a deletion', () async {
+      final oldId = await recordedThenDamaged();
+      file('profile.kept-1.json').writeAsStringSync('junk');
+      await killEverywhere(
+        (p) => p.delete(),
+        (root) => expectOldOrDeleted(root, oldId),
+      );
+    });
+
+    test('a kill during a deletion with only kept files left', () async {
+      await SaveFiles(temp.path).save(scenario, one);
+      file('profile.kept-1.json').writeAsStringSync('junk');
+      await killEverywhere((p) => p.delete(), (root) async {
+        await profile(root).record(one);
+        expect((await profile(root).read()).results, isEmpty);
+      });
+    });
+
+    test('a failed deletion keeps the runs in memory closed', () async {
+      await recordedThenDamaged();
+      final disk = _Full();
+      final again = profile(null, disk);
+      expect(await again.delete(openRuns: ['run-3']), isFalse);
+      // The same instance, once the disk takes writes again.
+      disk.full = false;
+      await again.read();
+      await again.record(run('run-3'));
+      expect(runIds(await again.read()), ['run-1', 'run-2']);
+    });
+
     test('a kill during recovery is safe', () async {
       await deleted();
       damage();
@@ -658,6 +724,62 @@ void main() {
     },
   );
 
+  group('nothing changes when the profile would be too large', () {
+    // Two of these do not fit in one profile.
+    final half = maxSaveBytes * 6 ~/ 10;
+
+    void savedRun(String caseId, String id) => file('$caseId/save.json')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(sign({'run_id': id}));
+
+    /// Records run-1 and gives its id in the results a great length.
+    Future<void> longResult() async {
+      await profile().record(one);
+      final body = bodyOf(file('results.json').readAsBytesSync());
+      ((body['results']! as List).single as Map)['run_id'] = 'r' * half;
+      file('results.json').writeAsBytesSync(sign(body));
+    }
+
+    test('deleting with both copies damaged', () async {
+      await longResult();
+      savedRun('other_case', 's' * half);
+      file('profile.json').writeAsStringSync('junk');
+      file('profile.backup.json').writeAsStringSync('junk');
+      file('results.kept-1.json').writeAsStringSync('old');
+      final before = snapshot();
+      expect(await profile().delete(), isFalse);
+      expect(snapshot(), before);
+    });
+
+    test('deleting after a deletion was cut short', () async {
+      await profile().record(one);
+      final oldProfile = file('profile.json').readAsBytesSync();
+      final oldResults = file('results.json').readAsBytesSync();
+      expect(await profile().delete(), isTrue);
+      // As a kill right after the new main file would leave it.
+      file('profile.backup.json').writeAsBytesSync(oldProfile);
+      file('results.json').writeAsBytesSync(oldResults);
+      file('results.backup.json').writeAsBytesSync(oldResults);
+      final before = snapshot();
+      expect(await profile().delete(openRuns: ['y' * maxSaveBytes]), isFalse);
+      expect(snapshot(), before);
+    });
+
+    test('recovering a lost profile', () async {
+      savedRun('a_case', 's' * half);
+      savedRun('b_case', 't' * half);
+      file('profile.json').writeAsStringSync('junk');
+      file('profile.backup.json').writeAsStringSync('junk');
+      final before = snapshot();
+      final store = profile();
+      expect((await store.read()).problem, SaveProblem.readFailed);
+      expect(await store.record(one), isFalse);
+      expect(await store.setNickname('name', length), NicknameResult.failed);
+      expect(await store.delete(), isFalse);
+      expect(snapshot(), before);
+    });
+  });
+
   test('a save from a newer app is not passed over for the backup', () async {
     final saves = SaveFiles(temp.path);
     await saves.save(scenario, run('run-1', 1));
@@ -673,6 +795,15 @@ void main() {
     expect((write as SaveRefused).problem, SaveProblem.newerSaveFormat);
     expect(snapshot(), before);
   });
+}
+
+class _Full extends SaveFileSystem {
+  bool full = true;
+
+  @override
+  Future<void> writeFlushed(String path, List<int> bytes) => full
+      ? throw const FileSystemException('disk full')
+      : super.writeFlushed(path, bytes);
 }
 
 class _NoSaveReads extends SaveFileSystem {

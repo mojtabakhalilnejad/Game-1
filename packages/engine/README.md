@@ -218,7 +218,10 @@ Choices the ADR leaves open:
 - A profile recovered without a good copy closes the runs of all saves and of
   memory (those given to `record` or `delete`, and those seen closed by this
   instance), except runs in the results, and is written at once. So `read` may
-  write. Call it at app start, before a new run is saved.
+  write. Call it at app start, before a new run is saved. One too large to read
+  again is not written; the call reports the failure.
+- `delete` repairs nothing first: it reads, checks the size of the new profile
+  and only then changes files.
 - A damaged save has no readable `run_id`; it cannot be loaded either. Kept files of the profile and
   results are deleted, as they hold the old identity.
 - A nickname is also refused with line separators, bidi marks or over 200 code

@@ -204,9 +204,13 @@ class ProfileFiles {
       _inTurn(() async {
         try {
           final open = openRuns.toList();
-          final profile = await _profile(holding: open);
-          if (profile.problem != null) return false;
-          final results = await _results(profile.value?.playerId);
+          // Read only, no repair: the new profile replaces all there is, and
+          // nothing may change before its size is known.
+          final old = await _storedProfile();
+          if (old.problem != null) return false;
+          // Should this fail, a later recovery still closes them.
+          if (old.value == null) _closed.addAll(open);
+          final results = await _results(null);
           if (results.problem != null) return false;
           final saved = await saves.runIds();
           if (saved == null) return false;
@@ -214,19 +218,27 @@ class ProfileFiles {
             playerId: newId(),
             createdAt: now(),
             closedRuns: {
-              ...?profile.value?.closedRuns,
+              ...?old.value?.closedRuns,
+              ..._closed,
               ...saved,
               ...open,
               for (final row in results.rows) row.runId,
             },
           );
           final bytes = _sign(next.toJson());
-          // Before any change: neither copy could be read again.
+          // Neither copy could be read again.
           if (bytes.length > maxSaveBytes) return false;
           await _files.createDirectory(saves.root);
-          // Copies that are never read, but hold the old identity.
-          await _deleteKept(_profilePaths);
-          await _deleteKept(_resultPaths);
+          // Kept copies are never read, but hold the old identity. Without a
+          // profile file they may be the only sign that one was lost, so then
+          // they stay until the new one is written.
+          final marked = old.main != null || old.backup != null;
+          Future<void> deleteKept() async {
+            await _deleteKept(_profilePaths);
+            await _deleteKept(_resultPaths);
+          }
+
+          if (marked) await deleteKept();
           await _delete(_resultPaths.temporary);
           // The new profile first: from here on the old results belong to
           // nobody, so a kill cannot bring them back.
@@ -239,6 +251,7 @@ class ProfileFiles {
           for (final path in [_resultPaths.backup, _resultPaths.main]) {
             await _delete(path);
           }
+          if (!marked) await deleteKept();
           return true;
         } on FileSystemException {
           return false;
@@ -247,14 +260,35 @@ class ProfileFiles {
 
   _Profile _newProfile() => _Profile(playerId: newId(), createdAt: now());
 
+  /// The profile files as they are. Writes nothing.
+  Future<
+    ({
+      _Profile? value,
+      SaveProblem? problem,
+      _Stored<_Profile>? main,
+      _Stored<_Profile>? backup,
+    })
+  >
+  _storedProfile() async {
+    final main = await _read(_profilePaths.main, _Profile.fromJson);
+    final backup = await _read(_profilePaths.backup, _Profile.fromJson);
+    return (
+      value: main?.value ?? backup?.value,
+      problem: main?.problem ?? backup?.problem,
+      main: main,
+      backup: backup,
+    );
+  }
+
   /// The profile in use: the file, else its backup, else one recovered from
-  /// what is left. A null value is a new player. Also finishes a deletion that
-  /// was cut short.
+  /// what is left. A null value is a new player. Writes: it also finishes a
+  /// deletion that was cut short.
   ///
   /// A recovered profile has lost its closed runs, so it closes every run that
   /// cannot be shown to be new: those in the saves, those of [holding] (in
   /// memory) and those seen closed before, except the ones in the results. It
-  /// is written at once, so that runs started later count.
+  /// is written at once, so that runs started later count. If it would be too
+  /// large to read again, nothing is written and this throws.
   Future<
     ({
       _Profile? value,
@@ -264,10 +298,7 @@ class ProfileFiles {
     })
   >
   _profile({Iterable<String> holding = const []}) async {
-    final main = await _read(_profilePaths.main, _Profile.fromJson);
-    final backup = await _read(_profilePaths.backup, _Profile.fromJson);
-    var problem = main?.problem ?? backup?.problem;
-    var value = main?.value ?? backup?.value;
+    var (:value, :problem, :main, :backup) = await _storedProfile();
     var stored = (main: main, backup: backup);
     if (problem == null) {
       // Only on the word of a good main file is anything removed.

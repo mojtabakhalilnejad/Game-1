@@ -11,11 +11,14 @@ import 'package:test/test.dart';
 import 'case1_support.dart';
 import 'support.dart';
 
+final r0 = sha256Hex([0]);
+const r1 = '1111111111111111111111111111111111111111111111111111111111111111';
+
 RunResult result(
   String runId,
   String caseId,
   int? total, {
-  String rubric = 'r1',
+  String rubric = r1,
   NotCounted? notCounted,
   String finishedAt = '2026-01-01T00:00:00Z',
 }) => RunResult(
@@ -74,6 +77,10 @@ void main() {
       expect(hash(reordered), hash(package()));
     });
 
+    test('is 64 lowercase hex digits', () {
+      expect(hash(package()), matches(RegExp(r'^[0-9a-f]{64}$')));
+    });
+
     test('changes with any change to the block', () {
       final changed = package();
       (changed['scoring']! as Map<String, Object?>)['version'] = 2;
@@ -82,7 +89,7 @@ void main() {
   });
 
   group('the personal record', () {
-    const rubrics = {'a': 'r1', 'b': 'r1', 'c': 'r1'};
+    const rubrics = {'a': r1, 'b': r1, 'c': r1};
 
     test('best per case, total, and no replay added up', () {
       final record = PersonalRecord([
@@ -118,7 +125,7 @@ void main() {
 
     test('old rubrics and runs not counted stay in the history only', () {
       final record = PersonalRecord([
-        result('old', 'a', 100, rubric: 'r0'),
+        result('old', 'a', 100, rubric: r0),
         result('crossed', 'a', null, notCounted: NotCounted.versionsChanged),
         result('now', 'a', 10),
         result('gone', 'z', 100),
@@ -176,6 +183,35 @@ void main() {
           throwsFormatException,
           reason: '$bad',
         );
+      }
+    });
+
+    test('a rubric is checked whether or not the run counts', () {
+      for (final reason in [null, NotCounted.versionsChanged]) {
+        final good = result(
+          '1',
+          'a',
+          reason == null ? 40 : null,
+          notCounted: reason,
+        ).toJson();
+        expect(RunResult.fromJson(good).toJson(), good);
+        for (final bad in [
+          {...good, 'rubric_version': 0},
+          {...good, 'rubric_version': -1},
+          {...good, 'rubric_sha256': ''},
+          {...good, 'rubric_sha256': 'r1'},
+          {...good, 'rubric_sha256': r1.substring(1)},
+          {...good, 'rubric_sha256': '${r1}1'},
+          {...good, 'rubric_sha256': '$r1\n'},
+          {...good, 'rubric_sha256': 'A' * 64},
+          {...good, 'rubric_sha256': 'g' * 64},
+        ]) {
+          expect(
+            () => RunResult.fromJson(bad),
+            throwsFormatException,
+            reason: '$bad',
+          );
+        }
       }
     });
 
