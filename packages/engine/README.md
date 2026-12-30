@@ -209,16 +209,25 @@ Choices the ADR leaves open:
   notices after the files are written again.
 - A file of a newer format, or one that cannot be read now, blocks every write;
   the backup is not used instead of a newer one.
-- Deletion fails as a whole if a save cannot be read. A damaged save has no
-  readable `run_id`; it cannot be loaded either. Kept files of the profile and
+- A results file with one self-contradicting result is damaged as a whole; the
+  backup is used.
+- Deletion fails as a whole if a save cannot be read, or if the new profile
+  would pass `maxSaveBytes`. `closed_runs` is never pruned: that no save or
+  memory still holds a run cannot be proved here. An id takes about 40 bytes,
+  so the limit is about 200,000 closed runs.
+- A profile recovered without a good copy closes the runs of all saves and of
+  memory (those given to `record` or `delete`, and those seen closed by this
+  instance), except runs in the results, and is written at once. So `read` may
+  write. Call it at app start, before a new run is saved.
+- A damaged save has no readable `run_id`; it cannot be loaded either. Kept files of the profile and
   results are deleted, as they hold the old identity.
 - A nickname is also refused with line separators, bidi marks or over 200 code
   points; one of joiners only counts as empty.
 
 **Limits:** a finished run whose save is first opened after an update, without
-having been recorded, becomes `not_counted`. If both copies of the profile are
-damaged, `closed_runs` is lost with them, so a deleted result could be recorded
-again from its save.
+having been recorded, becomes `not_counted`. If the profile files are removed
+altogether, not damaged, and no results or kept files remain, this looks like a
+new player, and a deleted result could be recorded again from its save.
 
 ### Engine versions
 `engine_version` must be `major.minor.patch`, else the save is `corrupt`. One

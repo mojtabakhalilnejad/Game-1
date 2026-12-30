@@ -85,6 +85,10 @@ class ProfileFiles {
 
   Future<void> _queue = Future.value();
 
+  /// Closed runs of every profile read or written here. If both copies are
+  /// then lost, runs held only in memory stay closed.
+  final Set<String> _closed = {};
+
   Future<T> _inTurn<T>(Future<T> Function() task) {
     final result = _queue.then((_) => task());
     _queue = result.then<void>((_) {}, onError: (Object _) {});
@@ -149,7 +153,7 @@ class ProfileFiles {
       return true;
     }
     try {
-      final profile = await _profile();
+      final profile = await _profile(holding: [id]);
       if (profile.problem != null) return false;
       final value = profile.value ?? _newProfile();
       if (value.closedRuns.contains(id)) return true;
@@ -194,11 +198,13 @@ class ProfileFiles {
   /// Removes the profile, the results and the nickname, and makes a new player
   /// id. Saves stay; their runs, and [openRuns] (started runs held in memory),
   /// are never recorded again. False if it could not be done; calling again is
-  /// safe.
+  /// safe. Also false, with nothing changed, if the list of closed runs would
+  /// make the profile larger than [maxSaveBytes].
   Future<bool> delete({Iterable<String> openRuns = const []}) =>
       _inTurn(() async {
         try {
-          final profile = await _profile();
+          final open = openRuns.toList();
+          final profile = await _profile(holding: open);
           if (profile.problem != null) return false;
           final results = await _results(profile.value?.playerId);
           if (results.problem != null) return false;
@@ -210,11 +216,13 @@ class ProfileFiles {
             closedRuns: {
               ...?profile.value?.closedRuns,
               ...saved,
-              ...openRuns,
+              ...open,
               for (final row in results.rows) row.runId,
             },
           );
           final bytes = _sign(next.toJson());
+          // Before any change: neither copy could be read again.
+          if (bytes.length > maxSaveBytes) return false;
           await _files.createDirectory(saves.root);
           // Copies that are never read, but hold the old identity.
           await _deleteKept(_profilePaths);
@@ -224,6 +232,7 @@ class ProfileFiles {
           // nobody, so a kill cannot bring them back.
           await _files.writeFlushed(_profilePaths.temporary, bytes);
           await _files.rename(_profilePaths.temporary, _profilePaths.main);
+          _closed.addAll(next.closedRuns);
           // The backup gets a copy, so recovery cannot find the old identity.
           await _files.writeFlushed(_profilePaths.temporary, bytes);
           await _files.rename(_profilePaths.temporary, _profilePaths.backup);
@@ -238,9 +247,14 @@ class ProfileFiles {
 
   _Profile _newProfile() => _Profile(playerId: newId(), createdAt: now());
 
-  /// The profile in use: the file, else its backup, else what is left of it in
-  /// the results. A null value is a new player. Also finishes a deletion that
+  /// The profile in use: the file, else its backup, else one recovered from
+  /// what is left. A null value is a new player. Also finishes a deletion that
   /// was cut short.
+  ///
+  /// A recovered profile has lost its closed runs, so it closes every run that
+  /// cannot be shown to be new: those in the saves, those of [holding] (in
+  /// memory) and those seen closed before, except the ones in the results. It
+  /// is written at once, so that runs started later count.
   Future<
     ({
       _Profile? value,
@@ -249,11 +263,12 @@ class ProfileFiles {
       _Stored<_Profile>? backup,
     })
   >
-  _profile() async {
+  _profile({Iterable<String> holding = const []}) async {
     final main = await _read(_profilePaths.main, _Profile.fromJson);
     final backup = await _read(_profilePaths.backup, _Profile.fromJson);
     var problem = main?.problem ?? backup?.problem;
     var value = main?.value ?? backup?.value;
+    var stored = (main: main, backup: backup);
     if (problem == null) {
       // Only on the word of a good main file is anything removed.
       if (main?.value case final current?) {
@@ -269,17 +284,34 @@ class ProfileFiles {
                 results.backup != null ||
                 await _hasKept(_profilePaths) ||
                 await _hasKept(_resultPaths))) {
-          value = _Profile(
-            playerId: results.rows.isEmpty
-                ? newId()
-                : results.rows.last.playerId,
-            createdAt: now(),
-            lost: true,
-          );
+          final saved = await saves.runIds();
+          if (saved == null) {
+            problem = SaveProblem.readFailed;
+          } else {
+            final recovered = _Profile(
+              playerId: results.rows.isEmpty
+                  ? newId()
+                  : results.rows.last.playerId,
+              createdAt: now(),
+              closedRuns: {...saved, ..._closed, ...holding}
+                ..removeAll([for (final row in results.rows) row.runId]),
+              lost: true,
+            );
+            await _write(_profilePaths, recovered.toJson(), main, backup);
+            value = recovered;
+            // Bad files have been moved aside.
+            stored = (main: (value: recovered, problem: null), backup: null);
+          }
         }
       }
     }
-    return (value: value, problem: problem, main: main, backup: backup);
+    _closed.addAll(value?.closedRuns ?? const {});
+    return (
+      value: value,
+      problem: problem,
+      main: stored.main,
+      backup: stored.backup,
+    );
   }
 
   /// The results of [playerId], or of everyone if it is null.

@@ -23,11 +23,11 @@ RunResult result(
   playerId: 'p',
   caseId: caseId,
   caseVersion: '1.0.0',
-  rubricVersion: 1,
-  rubricSha256: rubric,
+  rubricVersion: notCounted == NotCounted.noRubric ? null : 1,
+  rubricSha256: notCounted == NotCounted.noRubric ? null : rubric,
   engineVersion: engineVersion,
   endingId: 'end',
-  sections: const [],
+  sections: [if (total != null) SectionResult('s', total, scoreTotal)],
   total: total,
   notCounted: notCounted,
   finishedAt: finishedAt,
@@ -128,6 +128,55 @@ void main() {
       expect(record.history, hasLength(4));
       expect(record.isCurrent(record.history.first), isFalse);
       expect(record.history.first.rubricVersion, 1);
+    });
+
+    test('a contradictory result is refused', () {
+      Map<String, Object?> section(String id, int points, int max) => {
+        'id': id,
+        'points': points,
+        'max': max,
+      };
+      final good = {
+        ...result('1', 'a', 40).toJson(),
+        'sections': [section('s', 30, 60), section('t', 10, 40)],
+      };
+      final none = result(
+        '2',
+        'a',
+        null,
+        notCounted: NotCounted.versionsChanged,
+      ).toJson();
+      expect(RunResult.fromJson(good).toJson(), good);
+      expect(RunResult.fromJson(none).toJson(), none);
+      for (final bad in [
+        for (final sections in [
+          <Object>[],
+          [section('s', 30, 60), section('s', 10, 40)],
+          [section('s', 40, 60), section('t', 10, 40)],
+          [section('s', 30, 50), section('t', 10, 40)],
+          [section('s', 61, 60), section('t', -21, 40)],
+          [section('s', 40, 100), section('t', 0, 0)],
+          [
+            {...section('s', 40, 100), 'extra': 1},
+          ],
+        ])
+          {...good, 'sections': sections},
+        {...good, 'rubric_sha256': null},
+        {...good, 'rubric_sha256': ''},
+        {...good, 'rubric_version': null},
+        {...good, 'total': null},
+        {...none, 'total': 0},
+        {...none, 'sections': good['sections']},
+        {...none, 'reason': 'noRubric'},
+        {...none, 'reason': 'profileDeleted'},
+        {...none, 'rubric_sha256': null, 'rubric_version': null},
+      ]) {
+        expect(
+          () => RunResult.fromJson(bad),
+          throwsFormatException,
+          reason: '$bad',
+        );
+      }
     });
 
     test('a result survives its JSON form', () {

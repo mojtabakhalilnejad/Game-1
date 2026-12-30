@@ -441,12 +441,16 @@ void main() {
       final view = await store.read();
       expect((view.profileLost, view.nickname), (true, null));
       expect(runIds(view), ['run-1', 'run-2']);
-      expect(file('profile.json').readAsStringSync(), 'junk');
+      // Written at once, with the bad files set aside.
+      expect(file('profile.kept-1.json').readAsStringSync(), 'junk');
+      expect(
+        bodyOf(file('profile.json').readAsBytesSync())['closed_runs'],
+        isEmpty,
+      );
       await store.record(run('run-3'));
       final after = await profile().read();
       expect(after.profileLost, isTrue);
       expect(after.results.map((r) => r.playerId).toSet(), {id});
-      expect(file('profile.kept-1.json').existsSync(), isTrue);
     });
 
     test('results with no good copy are said to be lost, and kept', () async {
@@ -528,6 +532,129 @@ void main() {
       expect((await store.read()).nickname, 'name');
       expect(await store.setNickname(' ', length), NicknameResult.saved);
       expect((await store.read()).nickname, isNull);
+    },
+  );
+
+  group('both profile copies lost', () {
+    void damage([String? root]) {
+      for (final name in ['profile.json', 'profile.backup.json']) {
+        File('${root ?? temp.path}/$name').writeAsStringSync('junk');
+      }
+    }
+
+    /// A finished save of run-1, recorded and then deleted.
+    Future<void> deleted() async {
+      await SaveFiles(temp.path).save(scenario, one);
+      await profile().record(one);
+      expect(await profile().delete(), isTrue);
+    }
+
+    test('after a deletion, an old save records nothing', () async {
+      await deleted();
+      damage();
+      final old = await SaveFiles(temp.path).load(scenario) as Loaded;
+      expect(await profile().record(old.playthrough), isTrue);
+      final view = await profile().read();
+      expect(view.profileLost, isTrue);
+      expect(view.results, isEmpty);
+      expect(view.closedRuns, {'run-1'});
+      await profile().record(two);
+      expect(runIds(await profile().read()), ['run-2']);
+    });
+
+    test('runs held in memory stay closed', () async {
+      final store = profile();
+      expect(await store.delete(openRuns: ['run-1']), isTrue);
+      damage();
+      await store.read();
+      await store.record(one);
+      expect((await store.read()).results, isEmpty);
+    });
+
+    test('a run that brings the loss to light is closed', () async {
+      await profile().setNickname('name', length);
+      damage();
+      await profile().record(one);
+      final view = await profile().read();
+      expect(view.results, isEmpty);
+      expect(view.closedRuns, {'run-1'});
+    });
+
+    test('runs in the readable results are not closed', () async {
+      final saves = SaveFiles(temp.path);
+      await saves.save(scenario, one);
+      await profile().record(one);
+      damage();
+      final view = await profile().read();
+      expect(runIds(view), ['run-1']);
+      expect(view.closedRuns, isEmpty);
+    });
+
+    test('nothing is written while a save cannot be read', () async {
+      await deleted();
+      damage();
+      final before = snapshot();
+      final blind = profile(null, _NoSaveReads(caseId));
+      expect((await blind.read()).problem, SaveProblem.readFailed);
+      expect(await blind.record(two), isFalse);
+      expect(await blind.setNickname('name', length), NicknameResult.failed);
+      expect(await blind.delete(), isFalse);
+      expect(snapshot(), before);
+    });
+
+    test('a kill during recovery is safe', () async {
+      await deleted();
+      damage();
+      await killEverywhere((p) => p.read(), (root) async {
+        await profile(root).record(one);
+        final view = await profile(root).read();
+        expect(view.profileLost, isTrue);
+        expect(view.results, isEmpty);
+        await profile(root).record(two);
+        expect(runIds(await profile(root).read()), ['run-2']);
+      });
+    });
+  });
+
+  test('a contradictory result damages its file, not the backup', () async {
+    await profile().record(one);
+    await profile().record(two);
+    final body = bodyOf(file('results.json').readAsBytesSync());
+    ((body['results']! as List).last as Map)['total'] = 0;
+    final bad = sign(body);
+    file('results.json').writeAsBytesSync(bad);
+    final view = await profile().read();
+    expect(runIds(view), ['run-1']);
+    expect(view.resultsLost, isFalse);
+    await profile().record(two);
+    expect(runIds(await profile().read()), ['run-1', 'run-2']);
+    expect(file('results.kept-1.json').readAsBytesSync(), bad);
+  });
+
+  test(
+    'a deletion that would make too large a profile changes nothing',
+    () async {
+      final saves = SaveFiles(temp.path);
+      await saves.save(scenario, one);
+      final store = profile();
+      await store.setNickname('name', length);
+      await store.record(one);
+      await store.setNickname('other', length);
+      // A profile a little under the limit, in both copies.
+      final body = bodyOf(file('profile.json').readAsBytesSync());
+      body['closed_runs'] = [''];
+      body['closed_runs'] = ['x' * (maxSaveBytes - 100 - sign(body).length)];
+      for (final name in ['profile.json', 'profile.backup.json']) {
+        file(name).writeAsBytesSync(sign(body));
+      }
+      file('results.kept-1.json').writeAsStringSync('old');
+      expect((await store.read()).nickname, 'other');
+      final before = snapshot();
+      expect(await store.delete(openRuns: ['y' * 200]), isFalse);
+      expect(snapshot(), before);
+      // One that fits still works.
+      expect(await store.delete(), isTrue);
+      expect((await store.read()).results, isEmpty);
     },
   );
 

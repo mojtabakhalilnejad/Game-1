@@ -20,6 +20,9 @@ Future<List<GameSession>> loadLibrary() async {
   if (directory == null) throw StateError('no save directory');
   final saves = SaveFiles(directory);
   final profile = PlayerProfile(saves);
+  // Before any run starts: a damaged profile is recovered now, and closes the
+  // runs saved until here (ADR 0003). It never throws.
+  await profile.read();
   return [
     for (final bundle in bundles) GameSession(bundle, saves, profile: profile),
   ];

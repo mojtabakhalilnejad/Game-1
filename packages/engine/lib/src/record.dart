@@ -33,6 +33,20 @@ enum NotCounted {
 
 class SectionResult {
   const SectionResult(this.id, this.points, this.max);
+
+  factory SectionResult._fromJson(Object? json) {
+    final map = _as<Map<String, Object?>>(json);
+    final points = _as<int>(map['points']);
+    final max = _as<int>(map['max']);
+    if (map.length != 3 ||
+        max < 1 ||
+        max > scoreTotal ||
+        points < 0 ||
+        points > max) {
+      throw const FormatException('not a section of a result');
+    }
+    return SectionResult(_as<String>(map['id']), points, max);
+  }
   final String id;
   final int points;
   final int max;
@@ -57,7 +71,8 @@ class RunResult {
     required this.finishedAt,
   });
 
-  /// Throws [FormatException].
+  /// Throws [FormatException], also for fields that contradict each other:
+  /// such a result was not made by [resultOf].
   factory RunResult.fromJson(Object? json) {
     final map = _as<Map<String, Object?>>(json);
     final status = _as<String>(map['status']);
@@ -66,10 +81,37 @@ class RunResult {
         : NotCounted.values.asNameMap()[map['reason']] ??
               (throw const FormatException('unknown reason'));
     final total = _as<int?>(map['total']);
+    final rubricVersion = _as<int?>(map['rubric_version']);
+    final rubricSha256 = _as<String?>(map['rubric_sha256']);
+    final sections = [
+      for (final section in _as<List<Object?>>(map['sections']))
+        SectionResult._fromJson(section),
+    ];
+    final hasRubric = rubricVersion != null && rubricSha256 != null;
+    final consistent = switch (reason) {
+      // A score: sections that make up the total, out of the whole.
+      null =>
+        hasRubric &&
+            rubricVersion >= 1 &&
+            rubricSha256.isNotEmpty &&
+            sections.isNotEmpty &&
+            {for (final s in sections) s.id}.length == sections.length &&
+            sections.fold(0, (sum, s) => sum + s.points) == total &&
+            sections.fold(0, (sum, s) => sum + s.max) == scoreTotal,
+      // No score. Only a case without a rubric gives none.
+      NotCounted.noRubric ||
+      NotCounted.versionsChanged ||
+      NotCounted.journalDoesNotReplay =>
+        total == null &&
+            sections.isEmpty &&
+            (rubricVersion == null) == (rubricSha256 == null) &&
+            hasRubric == (reason != NotCounted.noRubric),
+      // Such runs are never recorded.
+      NotCounted.noRunId || NotCounted.profileDeleted => false,
+    };
     if (map.length != 13 ||
         status != (reason == null ? 'counted' : 'not_counted') ||
-        (reason == null && total == null) ||
-        (total != null && (total < 0 || total > scoreTotal))) {
+        !consistent) {
       throw const FormatException('not a result');
     }
     return RunResult(
@@ -77,20 +119,11 @@ class RunResult {
       playerId: _as<String>(map['player_id']),
       caseId: _as<String>(map['case_id']),
       caseVersion: _as<String>(map['case_version']),
-      rubricVersion: _as<int?>(map['rubric_version']),
-      rubricSha256: _as<String?>(map['rubric_sha256']),
+      rubricVersion: rubricVersion,
+      rubricSha256: rubricSha256,
       engineVersion: _as<String>(map['engine_version']),
       endingId: _as<String>(map['ending_id']),
-      sections: List.unmodifiable([
-        for (final section in _as<List<Object?>>(map['sections']))
-          switch (_as<Map<String, Object?>>(section)) {
-            final s => SectionResult(
-              _as<String>(s['id']),
-              _as<int>(s['points']),
-              _as<int>(s['max']),
-            ),
-          },
-      ]),
+      sections: List.unmodifiable(sections),
       total: total,
       notCounted: reason,
       finishedAt: _as<String>(map['finished_at']),
