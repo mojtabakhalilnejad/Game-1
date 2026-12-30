@@ -349,6 +349,12 @@ class SignReleaseTest(Fakes):
         self.apk(ARM64)
         self.refused("40-character", commit=SHA[:7])
         self.refused("mock package", package=PACKAGE + ".mock")
+        # The private test build: refused by name, and by its manifest package.
+        private = PACKAGE + ".mock.privatetest"
+        self.refused("mock package", package=private)
+        self.apk(ARM64, package=private)
+        self.refused("package " + private)
+        self.apk(ARM64)
         self.path(ARMV7).unlink()
         self.digest = lambda abi: "0" * 64 if abi == ARMV7 else Fakes.digest(self, abi)
         self.refused("no app-armeabi-v7a")

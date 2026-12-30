@@ -125,6 +125,47 @@ class CheckApkManifestTest(unittest.TestCase):
         text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
         self.assertEqual(checker.problems_in("mock", text), [])
 
+    def mock_apk(self, package):
+        """RECORDED as the manifest of a mock APK with this id."""
+        return RECORDED.replace(checker.ID + ".DYNAMIC", package + ".DYNAMIC").replace(
+            f'"{checker.ID}"', f'"{package}"'
+        )
+
+    def test_the_private_test_id_passes_only_with_its_option(self):
+        private = self.mock_apk(checker.PRIVATE_TEST)
+        self.assertEqual(
+            checker.problems_in("mock", private, SHA, private_test=True), []
+        )
+        for flavor in checker.PACKAGES:
+            self.assert_fails(private, "package", flavor=flavor)
+        # The option accepts that id alone: not the public mock app.
+        public = self.mock_apk(checker.PACKAGES["mock"])
+        self.assertTrue(checker.problems_in("mock", public, private_test=True))
+
+    def test_the_private_test_option_of_main(self):
+        private = self.mock_apk(checker.PRIVATE_TEST)
+        with contextlib.redirect_stderr(io.StringIO()):
+            for argv in (["bazaar", "--private-test", "a.apk"],
+                         ["myket", "--private-test", "a.apk"],
+                         ["mock", "--private-test"]):
+                self.assertEqual(checker.main(argv), 2, argv)
+        with (
+            mock.patch.object(checker.sign_mock, "build_tool", return_value="aapt2"),
+            mock.patch.object(checker.sign_mock, "run", return_value=private),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            for options, code in (
+                (["--private-test", "--commit", SHA], 0),
+                (["--commit", SHA], 1),
+            ):
+                self.assertEqual(checker.main(["mock", *options, "a.apk"]), code)
+
+    def test_the_public_ci_never_accepts_the_private_test_id(self):
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            text = workflow.read_text(encoding="utf-8")
+            self.assertNotIn("--private-test", text, workflow.name)
+            self.assertNotIn("privateTest", text, workflow.name)
+
     def test_wrong_id_fails(self):
         self.assert_fails(RECORDED, "package", flavor="mock")
         self.assert_fails(
@@ -262,7 +303,11 @@ class CheckApkManifestTest(unittest.TestCase):
         gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
         self.assertIn(f'applicationId = "{checker.ID}"', gradle)
         self.assertIn('applicationIdSuffix = ".mock"', gradle)
-        self.assertEqual(gradle.count("applicationIdSuffix"), 1)
+        suffix = checker.PRIVATE_TEST.removeprefix(checker.ID)
+        self.assertIn(
+            f'if (privateTest) applicationIdSuffix = "{suffix}"', gradle
+        )
+        self.assertEqual(gradle.count("applicationIdSuffix"), 2)
 
 
 if __name__ == "__main__":

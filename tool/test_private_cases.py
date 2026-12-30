@@ -139,8 +139,12 @@ class Private(unittest.TestCase):
             "tool/check_apk_manifest.py":
                 "import os, sys\n"
                 f"open({str(self.log)!r}, 'a').write("
-                "f'check_apk_manifest.py {' '.join(sys.argv[1:4])} {len(sys.argv[4:])}\\n')\n"
+                "f'check_apk_manifest.py {' '.join(sys.argv[1:5])} {len(sys.argv[5:])}\\n')\n"
                 "sys.exit(int(os.environ['MANIFEST_EXIT']))\n",
+            "tool/check_apk_launcher.py":
+                "import sys\n"
+                f"open({str(self.log)!r}, 'a').write("
+                "f'check_apk_launcher.py {' '.join(sys.argv[1:3])} {len(sys.argv[3:])}\\n')\n",
         }.items():
             self.write(f"engine/{name}", text)
         engine = self.private / "engine"
@@ -205,8 +209,27 @@ class TemplateTest(Private):
         # The commit expected in the APKs is the public engine's, never one of
         # the private repository.
         pin = (self.private / "engine.sha").read_text().strip()
-        self.assertIn(f"check_apk_manifest.py mock --commit {pin} 3\n", calls)
+        self.assertIn(
+            f"check_apk_manifest.py mock --private-test --commit {pin} 3\n", calls
+        )
+        self.assertIn("check_apk_launcher.py mock --private-test 3\n", calls)
         self.assertNotIn("--target-platform", calls)
+
+    def test_the_apk_is_always_a_private_test_build(self):
+        for options in (["--apk"], ["--apk", "--target-platform", "android-arm64"]):
+            self.log.unlink(missing_ok=True)
+            code, output, calls = self.run_script(*options)
+            self.assertEqual(code, 0, output)
+            builds = [x for x in calls.splitlines() if x.startswith("flutter build")]
+            self.assertEqual(len(builds), 1, calls)
+            self.assertIn(
+                "--android-project-arg=gameone.privateTest=true", builds[0]
+            )
+            (self.private / "engine/app/pubspec.lock").write_text(lock(BASE))
+            shutil.rmtree(self.private / "engine/app/build")
+        gradle = (ROOT / "app/android/app/build.gradle.kts").read_text("utf-8")
+        name = private_cases.PRIVATE_TEST.partition("=")[0]
+        self.assertIn(f'gradleProperty("{name}")', gradle)
 
     def test_a_wrong_manifest_stops_the_run(self):
         code, output, calls = self.run_script("--apk", manifest_exit=1)

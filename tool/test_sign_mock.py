@@ -213,6 +213,7 @@ class SignTest(Fakes):
     def test_identity_is_checked_before_the_key_is_touched(self):
         for reason, config, env in (
             ("package", {"package": "ir.gameone.game_app"}, {}),
+            ("package", {"package": "ir.gameone.game_app.mock.privatetest"}, {}),
             ("versionCode", {"number": 6}, {}),
             ("BUILD_NUMBER", {}, {"BUILD_NUMBER": ""}),
             ("BUILD_SHA", {}, {"BUILD_SHA": ""}),

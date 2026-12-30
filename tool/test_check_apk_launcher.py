@@ -1,3 +1,5 @@
+import contextlib
+import io
 import pathlib
 import re
 import unittest
@@ -20,14 +22,16 @@ def badging(label="آخرین بازدید", icon="res/BW.xml"):
 
 
 class CheckTest(unittest.TestCase):
-    def problems(self, badge, tree=ADAPTIVE, manifest=ROUND, flavor="bazaar"):
+    def problems(
+        self, badge, tree=ADAPTIVE, manifest=ROUND, flavor="bazaar", private_test=False
+    ):
         def fake(kind, *args):
             if kind == "badging":
                 return badge
             return manifest if "AndroidManifest.xml" in args else tree
 
         with mock.patch.object(launcher, "aapt2", fake):
-            return launcher.check(flavor, "x.apk")
+            return launcher.check(flavor, "x.apk", private_test)
 
     def test_correct(self):
         self.assertEqual(self.problems(badging()), [])
@@ -46,6 +50,36 @@ class CheckTest(unittest.TestCase):
 
     def test_the_test_app_is_told_apart(self):
         self.assertTrue(self.problems(badging(), flavor="mock"))
+
+    def test_the_private_test_label_passes_only_with_its_option(self):
+        private = badging(label=launcher.PRIVATE_TEST_LABEL)
+        self.assertEqual(self.problems(private, flavor="mock", private_test=True), [])
+        for flavor in launcher.LABELS:
+            self.assertTrue(self.problems(private, flavor=flavor))
+        public = badging(label=launcher.LABELS["mock"])
+        self.assertTrue(self.problems(public, flavor="mock", private_test=True))
+
+    def test_the_private_test_option_of_main(self):
+        with mock.patch.object(launcher, "check", return_value=[]) as check:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(launcher.main(["mock", "--private-test", "a"]), 0)
+                check.assert_called_once_with("mock", "a", True)
+            with contextlib.redirect_stderr(io.StringIO()):
+                for argv in (["bazaar", "--private-test", "a"],
+                             ["mock", "--private-test"]):
+                    self.assertEqual(launcher.main(argv), 2, argv)
+
+    def test_the_private_test_label_is_that_of_its_resource(self):
+        path = SRC / "privatetest/res/values/strings.xml"
+        found = re.search(r'name="app_name">(.*)<', path.read_text("utf-8"))
+        self.assertEqual(found[1], launcher.PRIVATE_TEST_LABEL)
+        gradle = (SRC.parent / "build.gradle.kts").read_text("utf-8")
+        self.assertIn('setSrcDirs(listOf("src/privatetest/res"))', gradle)
+        # It replaces the mock resources, so it must hold all that they hold.
+        files = lambda name: sorted(
+            p.relative_to(SRC / name) for p in (SRC / name / "res").rglob("*")
+        )
+        self.assertEqual(files("privatetest"), files("mock"))
 
     def test_labels_are_those_of_the_resources(self):
         for flavor, label in launcher.LABELS.items():
