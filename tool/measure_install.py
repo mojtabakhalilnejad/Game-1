@@ -68,15 +68,19 @@ Fails on a broken app, unexpected device output or an installed size over the
 limit, never on the times. A failed step is reported at once with what the device
 printed, and the steps that do not depend on it still run.
 
-One exception: an `adb shell` session can close without an answer. A read-only
-probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is asked
-again, up to smoke.READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
-the same serial once more. If that fails, nothing more is sent to the device and
-the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
-them. The same holds for these commands of this file, which change the device
-but are safe to repeat and are not measured: `touch` of STOP, `sync` and `am
-force-stop` of one of the app's packages. repeat() refuses any other command
-with ValueError before anything is sent.
+One exception: an `adb shell` session can close before the exit code arrives.
+A read-only probe (ask_read) that ends with exit 255 and nothing on stderr is
+asked again, with or without output, which is thrown away: see smoke.ask_again().
+This happens up to smoke.READ_ATTEMPTS times, and only after
+smoke.use_emulator() has verified the same serial once more. If that fails,
+nothing more is sent to the device and the run fails. Each repeat prints a
+MEASURE-RETRY line and the summary counts them.
+
+Separately, repeat_safe_change() runs these commands, which change the device but
+are safe to run twice and are not measured: `touch` of STOP, `sync` and `am
+force-stop` of one of the app's packages. It repeats them only when nothing came
+on stdout either, and refuses any other command with ValueError before anything
+is sent.
 
 The two `rm -f` calls are stricter (remove_files(), which takes only REMOTE_APK
 and STOP). After a silent one the serial is verified again and a read-only probe
@@ -185,7 +189,7 @@ def probes():
     our packages; du -s -k of their data folder, code folder, base.apk, lib and
     oat; find of the files of a code folder; find in the dalvik cache with its
     fixed `-exec du`; the fixed listing of /data/app; and whether REMOTE_APK,
-    STOP, lib or oat exists. Also the commands repeat() takes.
+    STOP, lib or oat exists. Nothing here changes the device.
     """
     packages = sorted({package_of(flavor) for flavor in FLAVORS})
     ours = "|".join(map(re.escape, packages))
@@ -199,14 +203,11 @@ def probes():
         ("df", "-k", "/data"),
         ("cat", "/proc/mounts"),
         ("getprop", "ro.build.version.sdk"),
-        ("sync",),
-        ("touch", STOP),
         (f"ls {APPS} >/dev/null && {{ {ENTRIES}\necho END; }}",),
     ]
     for package in packages:
         whole += [
             ("pm", "path", package),
-            ("am", "force-stop", package),
             (f"find /data/dalvik-cache -name '*{package}*' -exec du -k {{}} \\;",),
         ]
     patterns = [tuple(map(re.escape, words)) for words in whole]
@@ -305,16 +306,16 @@ def ask(parse, *command, timeout=60):
         if value is not None:
             return value
     errors = done.stderr.decode(errors="replace")
-    raise (smoke.Silent if smoke.is_silent(done) else smoke.SmokeFailure)(
+    raise smoke.failure_type(done)(
         f"{name}: unexpected result, exit {done.returncode}, "
         f"stdout {output!r}, stderr {errors!r}"
     )
 
 
 def ask_read(parse, *command, timeout=60):
-    """ask() for a command safe to repeat: smoke.ask_again(), with this file's
-    MEASURE-RETRY label. With timeout=60 the worst case is under 15 minutes. The
-    verification bound is smoke's own on purpose: a shorter one would also cut
+    """ask() for one of probes(), which only read: smoke.ask_again(), with this
+    file's MEASURE-RETRY label. With timeout=60 the worst case is under 15
+    minutes. The verification bound is smoke's own on purpose: a shorter one would also cut
     the waits of later CI steps (smoke writes that to GITHUB_ENV when it gives
     up).
     """
@@ -324,17 +325,32 @@ def ask_read(parse, *command, timeout=60):
         label="MEASURE-RETRY",
         shown=" ".join(command),
         allowed=probes(),
+        lost=smoke.Lost,
     )
 
 
-def repeat(*command):
-    """Runs one of the fixed commands that may run twice; output does not matter."""
-    packages = {package_of(flavor) for flavor in FLAVORS}
-    allowed = [("touch", STOP), ("sync",)]
-    allowed += [("am", "force-stop", package) for package in packages]
-    if command not in allowed:
-        raise ValueError(f"not a command this script repeats: {command!r}")
-    return ask_read(lambda output: True, *command)
+def safe_changes():
+    """What repeat_safe_change() may send; none of it is in probes()."""
+    packages = sorted({package_of(flavor) for flavor in FLAVORS})
+    changes = [("touch", STOP), ("sync",)]
+    changes += [("am", "force-stop", package) for package in packages]
+    return tuple(("shell", *words) for words in changes)
+
+
+def repeat_safe_change(*command):
+    """Runs one of safe_changes(): it changes the device, but is safe to run
+    twice. Output does not matter. Sent again only after exit 255 with nothing on
+    stdout or stderr.
+    """
+    if ("shell", *command) not in safe_changes():
+        raise ValueError(f"not a change this script repeats: {command!r}")
+    return smoke.ask_again(
+        lambda _, *words: ask(lambda output: True, *words),
+        ("shell", *command),
+        label="MEASURE-RETRY",
+        shown=" ".join(command),
+        allowed=tuple(tuple(map(re.escape, words)) for words in safe_changes()),
+    )
 
 
 def is_there(path):
@@ -347,7 +363,8 @@ def is_there(path):
 
 
 def remove_files(*paths):
-    """`rm -f` of REMOTE_APK and STOP only; see above for a silent one."""
+    """`rm -f` of REMOTE_APK and STOP only; see above for a silent one. One
+    that answered and ended with 255 fails at once."""
     if not paths or any(path not in (REMOTE_APK, STOP) for path in paths):
         raise ValueError(f"not a fixed path of this script: {paths!r}")
 
@@ -457,7 +474,7 @@ def unpacked_libraries(code):
 def read_free(device):
     if device is None:
         raise smoke.SmokeFailure("the device of /data is unknown, see above")
-    repeat("sync")
+    repeat_safe_change("sync")
     return ask_read(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
 
 
@@ -698,7 +715,8 @@ def install(apk, out, device, package, problems, update=False):
             )  # fmt: skip
             seconds = time.monotonic() - start
             # If it cannot be stopped, it is killed below.
-            if attempt(problems, f"{name}, sampler stop", repeat, "touch", STOP):
+            stop = (repeat_safe_change, "touch", STOP)
+            if attempt(problems, f"{name}, sampler stop", *stop):
                 attempt(problems, f"{name}, sampler end", sampler.wait, timeout=60)
         finally:
             if sampler.poll() is None:
@@ -882,7 +900,8 @@ def measure(phone, apk, out, device, result, problems, stressed=False):
         result["cold_start_median_ms"] = statistics.median(times)
     else:
         phone.screenshot("failure.png")
-    attempt(problems, "force stop", repeat, "am", "force-stop", phone.package)
+    stop = (repeat_safe_change, "am", "force-stop", phone.package)
+    attempt(problems, "force stop", *stop)
     result["size"] = sizes(phone.package, problems, "size")
     result["update"] = attempt(
         problems,

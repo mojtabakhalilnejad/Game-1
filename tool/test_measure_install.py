@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import json
 import pathlib
@@ -251,7 +252,7 @@ class InstallTest(VerifiedCase):
         with (
             tempfile.TemporaryDirectory() as out,
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure, "repeat"),
+            mock.patch.object(measure, "repeat_safe_change"),
             mock.patch.object(measure, "remove_files"),
             mock.patch.object(measure, "ask", return_value=True),
             mock.patch.object(measure, "read_free", side_effect=free),
@@ -316,7 +317,7 @@ class ReadAfterTest(VerifiedCase):
             mock.patch.object(measure.smoke, "retries", 2),  # Earlier ones do not count.
             mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure, "repeat"),
+            mock.patch.object(measure, "repeat_safe_change"),
             mock.patch.object(measure, "remove_files"),
             mock.patch.object(measure, "ask", side_effect=pm_install),
             mock.patch.object(measure, "read_free", side_effect=read_free),
@@ -556,7 +557,7 @@ class ReleasedTest(VerifiedCase):
         with (
             tempfile.TemporaryDirectory() as out,
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure, "repeat"),
+            mock.patch.object(measure, "repeat_safe_change"),
             mock.patch.object(measure, "remove_files"),
             mock.patch.object(measure, "ask", return_value=True),
             mock.patch.object(measure, "read_free", side_effect=[1000, 139_000_000]),
@@ -678,8 +679,7 @@ class RetryTest(VerifiedCase):
         for answer in (
             done(code=255, stderr="error: closed"),
             done(code=255, stderr="\n"),
-            done(f"4\t{DATA}", 255),
-            done("\n", 255),
+            done(f"4\t{DATA}", 255, stderr="error: closed"),
             done(code=1),
             done(code=254),
             done(code=-9),
@@ -970,28 +970,85 @@ class RetryTest(VerifiedCase):
         self.assertIn("no verified emulator", problems[1])
         self.assertEqual(len(measure.smoke.unanswered), 1)
 
-    def test_repeat_takes_only_its_fixed_commands(self):
-        for command in (
-            (),
-            ("pm", "install", measure.REMOTE_APK),
-            ("am", "start", "-W", "ir.gameone.game_app"),
-            ("am", "force-stop", "other.app"),
-            ("am", "force-stop", "ir.gameone.game_app", "x"),
-            ("touch", "/data/x"),
-            ("sync; reboot",),
-        ):
+    def assert_refused(self, function, commands):
+        for command in commands:
             with mock.patch.object(measure.subprocess, "run") as run:
                 with self.assertRaises(ValueError, msg=command):
-                    measure.repeat(*command)
+                    function(*command)
             run.assert_not_called()
-        allowed = [("touch", measure.STOP), ("sync",)]
-        allowed += [
-            ("am", "force-stop", measure.package_of(flavor))
-            for flavor in measure.FLAVORS
-        ]
-        for command in allowed:
-            value, ran, _ = self.run_adb([done()], lambda: measure.repeat(*command))
+
+    def test_ask_read_refuses_every_change(self):
+        changes = [("touch", measure.STOP), ("sync",), ("rm", "-f", measure.STOP)]
+        changes += [("pm", "install", measure.REMOTE_APK)]
+        for flavor in measure.FLAVORS:
+            package = measure.package_of(flavor)
+            changes += [("am", "force-stop", package), ("am", "start", "-W", package)]
+        self.assert_refused(functools.partial(measure.ask_read, str), changes)
+
+    def test_repeat_safe_change_takes_only_its_fixed_commands(self):
+        self.assert_refused(
+            measure.repeat_safe_change,
+            (
+                (),
+                ("df", "-k", "/data"),
+                ("cat", "/proc/mounts"),
+                ("getprop", "ro.build.version.sdk"),
+                ("pm", "path", "ir.gameone.game_app"),
+                ("du", "-s", "-k", DATA),
+                (f"if [ -e {measure.STOP} ]; then echo present; else echo absent; fi",),
+                ("rm", "-f", measure.STOP),
+                ("pm", "install", measure.REMOTE_APK),
+                ("am", "start", "-W", "ir.gameone.game_app"),
+                ("am", "force-stop", "other.app"),
+                ("am", "force-stop", "ir.gameone.game_app", "x"),
+                ("touch", "/data/x"),
+                ("sync; reboot",),
+            ),
+        )
+        for command in measure.safe_changes():
+            value, ran, _ = self.run_adb(
+                [SILENT, done()], lambda: measure.repeat_safe_change(*command[1:])
+            )
             self.assertIs(value, True, command)
+            self.assertEqual(len(ran), 2, command)
+
+    def test_the_two_lists_share_nothing(self):
+        self.assertFalse(set(measure.safe_changes()) & set(measure.probes()))
+
+    def test_a_change_with_output_and_255_is_not_run_again(self):
+        for action in (
+            lambda: measure.repeat_safe_change("sync"),
+            lambda: measure.remove_files(measure.STOP),
+        ):
+            value, ran, printed = self.run_adb([done("x\n", 255), done()], action)
+            self.assertIs(type(value), measure.smoke.Lost)
+            self.assertEqual((len(ran), printed), (1, ""))
+        self.verify.assert_not_called()
+
+    def test_output_with_255_is_thrown_away_and_asked_again(self):
+        for lost in ("yes\n", "ye", "no\n"):
+            value, ran, printed = self.run_adb(
+                [done(lost, 255), done("yes\n"), done(f"4\t{CODE}/oat")],
+                lambda: measure.du_if_there(f"{CODE}/oat"),
+            )
+            self.assertEqual((value, len(ran)), (4096, 3), lost)
+            self.assertEqual(ran[0], ran[1])
+            self.assertIn("no stderr, output thrown away", printed)
+        value, ran, _ = self.run_adb(
+            [done(f"4\t{DATA}", 255), done(f"8\t{DATA}")], lambda: measure.du(DATA)
+        )
+        self.assertEqual((value, len(ran)), (8192, 2))
+        self.assertEqual(self.verify.call_count, 4)
+
+    def test_lost_three_times_names_the_first_cause(self):
+        value, ran, _ = self.run_adb(
+            [done(f"4\t{DATA}", 255), done("4", 255), SILENT, done(f"4\t{DATA}")],
+            lambda: measure.du(DATA),
+        )
+        self.assertIsInstance(value, measure.smoke.SmokeFailure)
+        self.assertIn(f"stdout '4\\t{DATA}', stderr '', asked 3 times", str(value))
+        self.assertEqual(len(ran), 3)
+        self.assertEqual(measure.smoke.unanswered, [str(value)])
 
     def test_not_verified_in_the_first_cleanup_stops_the_install(self):
         self.refuse()

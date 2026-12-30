@@ -28,9 +28,11 @@ started: see collect_start_failure(). The step still fails; nothing is retried.
 Stacks need a root adb, so without one they are reported as unavailable. Only a
 live process whose command line is the package is asked for them.
 
-An adb command can be lost: exit 255 with nothing on stdout or stderr. A command
-that only reads the device and would otherwise end the run is then asked again:
-see ask_again(). Nothing that changes the device or judges the game is.
+An adb answer can be lost: exit 255 with nothing on stderr, because the
+connection closed before the exit code came. There may be output, even all of
+it. A command that only reads the device and would otherwise end the run is then
+asked again, and the output is thrown away: see ask_again(). Nothing that changes
+the device or judges the game is.
 
 While the emulator does not answer, use_emulator() asks again for up to
 VERIFY_BOUND seconds, with read-only questions only. become_root() asks the same
@@ -186,12 +188,20 @@ retries = 0
 unanswered = []
 
 
-class Silent(SmokeFailure):
-    """Exit 255 with empty stdout and stderr: adb gave no answer."""
+class Lost(SmokeFailure):
+    """Exit 255 with empty stderr: the answer was lost. Any output may be cut
+    short."""
 
 
-def is_silent(done):
-    return done.returncode == 255 and not done.stdout and not done.stderr
+class Silent(Lost):
+    """Lost, with empty stdout too: adb gave no answer."""
+
+
+def failure_type(done):
+    """The exception class for a command that failed."""
+    if done.returncode != 255 or done.stderr:
+        return SmokeFailure
+    return Lost if done.stdout else Silent
 
 
 class Unanswered(NotVerified):
@@ -444,7 +454,7 @@ def adb(*args, timeout=60, check=True):
         return b""
     if check and done.returncode != 0:
         output = (done.stdout + done.stderr).decode(errors="replace")
-        raise (Silent if is_silent(done) else SmokeFailure)(
+        raise failure_type(done)(
             f"adb {' '.join(args)} failed, exit {done.returncode}: {output}"
         )
     return done.stdout
@@ -488,17 +498,28 @@ def require_read(command, allowed=READS):
     raise ValueError(f"not an allowed read, nothing was sent: {command!r}")
 
 
-def ask_again(send, command, label="ADB-RETRY", shown=None, allowed=READS):
-    """send(*command), sent again while it raises Silent.
+def ask_again(
+    send, command, label="ADB-RETRY", shown=None, allowed=READS, lost=Silent
+):
+    """send(*command), sent again while it raises lost.
 
     command must pass require_read() before anything is sent; it is what send
-    gets. allowed is READS, except for the fixed list of measure_install.py.
+    gets. allowed is READS, except for the fixed lists of measure_install.py.
 
-    Every other failure raises at once: any message, any other exit code, a
+    lost is Lost for reads: exit 255 and empty stderr, with or without output.
+    The default, Silent (no output either), is for the changes measure_install.py
+    may run twice. Output that came with 255 is never an answer, as it can be cut
+    short. No allowed read ends with 255 by itself: the shell tools and `if` here
+    report 0 or 1, adb's own commands (wait-for-device, pull) print their errors
+    on stderr, and 255 is what adb gives when the connection closes without an
+    exit code. If one ever did, it would be asked again and then fail the run.
+
+    Every other failure raises at once: any stderr text, any other exit code, a
     timeout. Before each repeat use_emulator() verifies the serial in use again.
-    Each repeat prints a line with label and the command.
+    Each repeat prints a line with label and the command. Giving up names the
+    first lost answer.
 
-    Repeating cannot turn a real failure green. A lost command says nothing
+    Repeating cannot turn a real failure green. A lost answer says nothing
     about the device or the game, and a pure read changes neither, so asking
     again does not remove or redo what a check looks for. The answer then given
     is judged like a first answer: a dead app, a missing save or a changed file
@@ -512,19 +533,26 @@ def ask_again(send, command, label="ADB-RETRY", shown=None, allowed=READS):
     global retries
     require_read(command, allowed)
     name = " ".join((shown or f"adb {' '.join(command)}").split())  # On one line.
+    first = None
     for tried in range(1, READ_ATTEMPTS + 1):
         try:
             return send(*command)
-        except Silent as silent:
+        except lost as failure:
+            first = first or failure
             if tried == READ_ATTEMPTS:
-                gave_up = f"{silent}, asked {tried} times"
+                gave_up = f"{first}, asked {tried} times"
                 unanswered.append(gave_up)
                 raise SmokeFailure(gave_up)
             time.sleep(READ_PAUSE)
-            verify_after(silent)
+            verify_after(first)
             retries += 1
+            what = (
+                "no output"
+                if isinstance(failure, Silent)
+                else "no stderr, output thrown away"
+            )
             print(
-                f"{label} {name}: exit 255 and no output, asking again "
+                f"{label} {name}: exit 255 and {what}, asking again "
                 f"({tried + 1} of {READ_ATTEMPTS})",
                 flush=True,
             )
@@ -532,7 +560,7 @@ def ask_again(send, command, label="ADB-RETRY", shown=None, allowed=READS):
 
 def adb_read(*args, **kwargs):
     """adb() for one of READS: see ask_again()."""
-    return ask_again(lambda *words: adb(*words, **kwargs), args)
+    return ask_again(lambda *words: adb(*words, **kwargs), args, lost=Lost)
 
 
 def shell_read(*args, **kwargs):
@@ -540,6 +568,7 @@ def shell_read(*args, **kwargs):
     return ask_again(
         lambda _, *words: shell(*words, **kwargs),
         ("shell", *args),
+        lost=Lost,
     )
 
 

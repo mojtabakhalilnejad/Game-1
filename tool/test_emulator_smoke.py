@@ -211,7 +211,7 @@ class ReadAgainTest(unittest.TestCase):
     def test_anything_else_is_not_asked_again(self):
         for found in (
             subprocess.CompletedProcess([], 255, b"", b"error: closed"),
-            subprocess.CompletedProcess([], 255, b"part", b""),
+            subprocess.CompletedProcess([], 255, b"part", b"error: closed"),
             answer("", 1),
             subprocess.TimeoutExpired("adb", 60),
         ):
@@ -219,6 +219,19 @@ class ReadAgainTest(unittest.TestCase):
             self.assertIsInstance(value, smoke.SmokeFailure, found)
             self.assertEqual((len(ran), printed), (1, ""), found)
         self.verify.assert_not_called()
+
+    def test_output_with_255_is_thrown_away_and_asked_again(self):
+        for part in (b"said\n", b"sa"):
+            cut = subprocess.CompletedProcess([], 255, part, b"")
+            value, ran, printed = self.run_adb([cut, answer("said\n")], self.read)
+            self.assertEqual((value, len(ran)), ("said", 2), part)
+            self.assertIn("no stderr, output thrown away", printed)
+
+    def test_lost_three_times_names_the_first_cause(self):
+        cut = subprocess.CompletedProcess([], 255, b"first", b"")
+        value, ran, _ = self.run_adb([cut, lost(), lost(), answer("x")], self.read)
+        self.assertIn("exit 255: first, asked 3 times", str(value))
+        self.assertEqual(len(ran), 3)
 
     def test_not_verified_again_sends_nothing_more(self):
         def refuse(serial):
