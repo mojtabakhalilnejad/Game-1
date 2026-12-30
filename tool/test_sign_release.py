@@ -17,7 +17,9 @@ from unittest import mock
 
 import sign_release
 
-CERT = "ab" * 32
+# What the fake keytool exports, and its fingerprint.
+KEY = "a test certificate"
+CERT = hashlib.sha256(KEY.encode()).hexdigest()
 SHA = "0123456789abcdef0123456789abcdef01234567"
 PACKAGE = "ir.gameone.game_app"
 PASSWORD = "throwaway-password-0123"
@@ -50,6 +52,23 @@ else:
     print("Number of signers: " + config.get("signers", "1"))
     print("Signer #1 certificate DN: " + dn)
     print("Signer #1 certificate SHA-256 digest: " + cert)
+'''
+# The certificate is the file's bytes: "exporting" it needs PASSWORD.
+FAKE_KEYTOOL = r'''
+import json, os, pathlib, sys
+
+here = pathlib.Path(__file__).parent
+config = json.loads((here / "config.json").read_text())
+args = sys.argv[1:]
+if "-exportcert" in args:
+    password = os.environ.get("SIGN_RELEASE_STOREPASS")
+    with (here / "keytool.jsonl").open("a") as file:
+        file.write(json.dumps({"args": args, "password": password}) + "\n")
+    if config.get("export_fails"):
+        sys.exit("keystore password was incorrect " + str(password))
+    pathlib.Path(args[args.index("-file") + 1]).write_bytes(config["key"].encode())
+else:
+    print("Owner: " + config["dn"])
 '''
 FAKE_AAPT2 = r'''
 import json, sys, zipfile
@@ -90,6 +109,7 @@ class Fakes(unittest.TestCase):
             ("apksigner", FAKE_APKSIGNER),
             ("aapt2", FAKE_AAPT2),
             ("zipalign", FAKE_ZIPALIGN),
+            ("keytool", FAKE_KEYTOOL),
         ):
             path = self.tools / name
             path.write_text(f"#!{sys.executable} -IS\n{text}")
@@ -102,7 +122,12 @@ class Fakes(unittest.TestCase):
         self.apk(ARM64)
         self.apk(ARMV7)
         self.checks = {}
-        patches = [mock.patch.dict(os.environ, {"ANDROID_HOME": str(self.dir / "sdk")})]
+        patches = [
+            mock.patch.dict(os.environ, {"ANDROID_HOME": str(self.dir / "sdk")}),
+            mock.patch.object(
+                sign_release, "keytool", return_value=str(self.tools / "keytool")
+            ),
+        ]
         for module in ("check_apk_manifest", "check_apk_billing", "check_apk_native"):
             patches.append(
                 mock.patch.object(
@@ -115,7 +140,7 @@ class Fakes(unittest.TestCase):
         self.manifest = sign_release.check_apk_manifest.check
 
     def configure(self, **changes):
-        config = {"cert": CERT, "dn": "CN=Test Studio"}
+        config = {"cert": CERT, "dn": "CN=Test Studio", "key": KEY}
         (self.tools / "config.json").write_text(json.dumps({**config, **changes}))
 
     def path(self, abi):
@@ -168,8 +193,11 @@ class Fakes(unittest.TestCase):
             self.assertEqual(list(self.out.parent.iterdir()), [])
         return said
 
-    def calls(self):
-        path = self.tools / "signed.jsonl"
+    def keytool_calls(self):
+        return self.calls("keytool.jsonl")
+
+    def calls(self, log="signed.jsonl"):
+        path = self.tools / log
         if not path.exists():
             return []
         return [json.loads(x) for x in path.read_text().splitlines()]
@@ -194,7 +222,8 @@ class SignReleaseTest(Fakes):
             out = self.out / sign_release.apk_name(abi, "bazaar")
             self.assertIn(self.digest(abi), table)
             self.assertIn(hashlib.sha256(out.read_bytes()).hexdigest(), table)
-        for call in self.calls():
+        (asked,) = self.keytool_calls()
+        for call in [asked, *self.calls()]:
             self.assertEqual(call["password"], PASSWORD)
             self.assertNotIn(PASSWORD, " ".join(call["args"]))
         self.assertNotIn(PASSWORD, said + table)
@@ -219,7 +248,7 @@ class SignReleaseTest(Fakes):
                 sign_release.parser().parse_args(
                     ["--in", str(self.source), "--out", str(self.out),
                      "--keystore", str(self.keystore), "--commit", SHA,
-                     "--package", PACKAGE, "--first-time",
+                     "--package", PACKAGE, "--cert-sha256", CERT,
                      "--sha256-arm64", self.digest(ARM64),
                      "--sha256-armv7", self.digest(ARMV7)]
                 )  # fmt: skip
@@ -228,6 +257,10 @@ class SignReleaseTest(Fakes):
         for command, kwargs in seen:
             self.assertEqual(kwargs, {})
             self.assertFalse([a for a in command if a.startswith("--ks-pass")])
+        # keytool asks for itself too.
+        (asked,) = self.keytool_calls()
+        self.assertIsNone(asked["password"])
+        self.assertNotIn("-storepass:env", asked["args"])
 
     def test_no_terminal_without_the_stdin_option(self):
         self.refused("no terminal", options=[])
@@ -235,16 +268,43 @@ class SignReleaseTest(Fakes):
     def test_stdin_option_on_a_terminal_would_show_the_password(self):
         self.refused("would show what you type", stdin=Terminal())
 
-    def test_the_commit_is_reported_as_given(self):
-        # A store build drops GIT_SHA, so no APK can confirm it.
-        code, said = self.main(commit="f" * 40)
+    def test_the_commit_inside_the_apks_must_be_the_one_given(self):
+        # The real manifest check, on what aapt2 would print of each APK.
+        sign_release.check_apk_manifest.check.side_effect = (
+            lambda flavor, apk, commit: sign_release.check_apk_manifest.commit_problems(
+                [("meta-data", {
+                    "=name": sign_release.check_apk_manifest.COMMIT_KEY, "=value": SHA,
+                })],
+                commit,
+            )
+        )  # fmt: skip
+        # Checksums are right; only the commit is not.
+        self.refused(f"built from commit {SHA}, not {'f' * 40}", commit="f" * 40)
+        # Nothing touched the keystore.
+        self.assertEqual(self.keytool_calls(), [])
+        self.assertEqual(self.calls(), [])
+        code, said = self.main()
         self.assertEqual(code, 0, said)
-        self.assertIn(f"Commit (as given, not read from the APKs): {'f' * 40}", said)
+        self.assertIn(f"Commit (read from both APKs): {SHA}", said)
 
-    def test_first_time_needs_no_certificate_and_says_so(self):
-        code, said = self.main("--first-time", cert_sha256=None)
-        self.assertEqual(code, 0, said)
-        self.assertIn("FIRST TIME", said)
+    def test_the_certificate_is_checked_before_signing(self):
+        for reason, config in (
+            ("expected " + CERT, {"key": "another key"}),
+            ("debug key", {"dn": "C=US, O=Android, CN=Android Debug"}),
+            ("could not read the key", {"export_fails": True}),
+        ):
+            self.configure(**config)
+            self.assertNotIn(PASSWORD, self.refused(reason))
+        mock_cert = hashlib.sha256(b"the mock key").hexdigest()
+        self.configure(key="the mock key")
+        with mock.patch.object(sign_release, "MOCK_CERT", mock_cert):
+            self.refused("MOCK key")
+        self.assertEqual(self.calls(), [])
+
+    def test_the_certificate_is_required(self):
+        with self.assertRaises(SystemExit):
+            self.main(cert_sha256=None)
+        self.assertEqual(self.calls(), [])
 
     def test_certificate_as_keytool_prints_it(self):
         colons = ":".join([CERT[i : i + 2].upper() for i in range(0, 64, 2)])
@@ -404,7 +464,9 @@ class RealToolsTest(unittest.TestCase):
                     f'android" package="{PACKAGE}" android:versionCode="{code}" '
                     'android:versionName="0.1.0"><uses-sdk android:minSdkVersion="24" '
                     'android:targetSdkVersion="36"/>'
-                    '<application android:hasCode="false"/></manifest>'
+                    '<application android:hasCode="false"><meta-data '
+                    f'android:name="{sign_release.check_apk_manifest.COMMIT_KEY}" '
+                    f'android:value="{SHA}"/></application></manifest>'
                 )
                 apk = source / sign_release.apk_name(abi, "bazaar")
                 subprocess.run(
@@ -417,27 +479,36 @@ class RealToolsTest(unittest.TestCase):
                     archive.writestr(f"lib/{abi}/libapp.so", elf(abi == ARM64))
                 digests[abi] = hashlib.sha256(apk.read_bytes()).hexdigest()
 
-            def run(out, *certificate):
+            exported = top / "certificate.der"
+            subprocess.run(
+                ["keytool", "-exportcert", "-keystore", str(keystore),
+                 "-storepass", PASSWORD, "-alias", "release", "-file", str(exported)],
+                check=True, capture_output=True,
+            )  # fmt: skip
+            certificate = hashlib.sha256(exported.read_bytes()).hexdigest()
+
+            def run(out, certificate, commit=SHA):
                 return subprocess.run(
                     [sys.executable, str(pathlib.Path(sign_release.__file__)),
                      "--in", str(source), "--out", str(out),
-                     "--keystore", str(keystore), "--commit", SHA,
+                     "--keystore", str(keystore), "--commit", commit,
                      "--package", PACKAGE, "--password-stdin",
                      "--sha256-arm64", digests[ARM64],
-                     "--sha256-armv7", digests[ARMV7], *certificate],
+                     "--sha256-armv7", digests[ARMV7], "--cert-sha256", certificate],
                     input=PASSWORD + "\n", capture_output=True, text=True,
                 )  # fmt: skip
 
-            first = run(top / "first", "--first-time")
+            first = run(top / "first", certificate)
             said = first.stdout + first.stderr
             self.assertEqual(first.returncode, 0, said)
             self.assertNotIn(PASSWORD, said)
-            certificate = first.stdout.split("Certificate SHA-256: ")[1][:64]
-            second = run(top / "second", "--cert-sha256", certificate)
-            self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-            other = run(top / "third", "--cert-sha256", CERT)
-            self.assertEqual(other.returncode, 1)
-            self.assertFalse((top / "third").exists())
+            self.assertIn(f"Certificate SHA-256: {certificate}", said)
+            for name, other in (
+                ("wrong-key", run(top / "wrong-key", CERT)),
+                ("wrong-commit", run(top / "wrong-commit", certificate, "f" * 40)),
+            ):
+                self.assertEqual(other.returncode, 1, other.stdout + other.stderr)
+                self.assertFalse((top / name).exists())
 
 
 if __name__ == "__main__":

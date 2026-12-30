@@ -40,7 +40,8 @@ be inside the game's repository. In a terminal in that folder:
 | Two-letter country code | `IR`, or press Enter |
 | Is it correct? | `yes` |
 
-Then print the key's fingerprint and write it down (the line `SHA256:`):
+Then print the key's fingerprint and write it down (the line `SHA256:`). The
+signing script asks for it every time, the first time too:
 
     keytool -J-Duser.language=en -list -v -keystore game-release.p12
 
@@ -85,21 +86,22 @@ In a terminal in the unzipped repository folder. On Windows use PowerShell and
 `python`; on macOS and Linux use `python3`. Replace the CAPITAL words, and keep
 each command on one line. Put a path with spaces in quotes.
 
-The first time:
+    python3 tool/sign_release.py --in DOWNLOAD --out SIGNED --keystore GAME-KEY/game-release.p12 --checksums sums.txt --commit FULL_COMMIT --package APPLICATION_ID --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
 
-    python3 tool/sign_release.py --in DOWNLOAD --out SIGNED --keystore GAME-KEY/game-release.p12 --checksums sums.txt --commit FULL_COMMIT --package APPLICATION_ID --sdk FULL_PATH/android-sdk --first-time
+- `FULL_COMMIT` is the 40-character code in the artifact's name. Every APK
+  carries the commit it was built from; the script reads it from both files and
+  refuses any other.
+- `FINGERPRINT` is the `SHA256:` line of step 2, with or without the colons.
+  Type it from your own note or from `keytool`, never from a message someone
+  sent you. The script refuses any other key, and the mock and Android debug
+  keys.
+- `SIGNED` is a folder that does not exist yet.
 
-`FULL_COMMIT` is the 40-character code in the artifact's name. The script writes
-it into its report but cannot read it from the files: the two lines in
-`sums.txt` are what prove they are that run's files, so copy them from that run
-and nowhere else. `SIGNED` is a
-folder that does not exist yet. The password is asked twice (once per file) by
-Android's signing tool; nothing shows while you type.
-
-Write down the **Certificate SHA-256** it prints. It must be the same as the
-`SHA256:` line of step 2 (without the colons). **From the second time on**,
-replace `--first-time` with `--cert-sha256 THAT_VALUE`: the script then refuses
-any other key.
+The password is asked **three times**: first by `keytool` ("Enter keystore
+password"), so that the certificate is checked before anything is signed, then
+by Android's signing tool once per file. Nothing shows while you type. A line
+"Certificate stored in file" is normal. The script never puts the password on a
+command line, prints it or saves it.
 
 If it says `FAIL`, nothing was written to `SIGNED`. Send us that message (it
 holds no password).

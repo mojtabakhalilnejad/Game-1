@@ -5,18 +5,19 @@ owner's own computer (docs/release-signing.md). Never run in CI.
 Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
                        --package ID [--flavor {bazaar|myket}]
                        (--checksums FILE | --sha256-arm64 HEX --sha256-armv7 HEX)
-                       (--cert-sha256 HEX | --first-time)
+                       --cert-sha256 HEX
                        [--key-alias NAME] [--password-stdin] [--sdk DIR]
 
---commit is only written into the report: a store APK holds nothing that names
-its commit. The SHA-256 values from that run's log are what tie the files to it.
+--commit must be the build commit in the manifest of both APKs, and
+--cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
+key. Both are compared before anything is signed.
 
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
 
-apksigner asks for the keystore password itself, once per APK. The password is
-never on a command line, printed or saved. --password-stdin reads it as one line
-from a pipe instead (a password manager's command line tool, or a test).
+keytool asks for the keystore password once, to read the certificate, then
+apksigner once per APK: three times. The password is never on a command line,
+printed or saved. --password-stdin reads it as one line from a pipe instead (a password manager's command line tool, or a test).
 
 Nothing is uploaded or sent. Needs Python 3.11, JDK 17 and the pinned Android
 build tools (--sdk or ANDROID_HOME).
@@ -44,6 +45,10 @@ MOCK_CERT = "e6a749389b06468d9df4579c1af04c92dbf1a4c66028c22b02420b77aea12f96"
 # Version code order: armeabi-v7a is build + 1000, arm64-v8a is build + 2000.
 ABIS = ("armeabi-v7a", "arm64-v8a")
 FLAVORS = ("bazaar", "myket")
+# The alias of the guide's keytool command.
+KEY_ALIAS = "release"
+# Holds the password for keytool with --password-stdin, in its environment only.
+PASSWORD_ENV = "SIGN_RELEASE_STOREPASS"
 PAGE_KB = "16"
 CHECKSUM_LINE = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{64})[ \t]+\*?(\S+\.apk)")
 
@@ -97,6 +102,52 @@ def check_keystore(path):
     return path
 
 
+def keytool():
+    home = os.environ.get("JAVA_HOME")
+    found = shutil.which("keytool", path=os.path.join(home, "bin") if home else None)
+    if not found:
+        raise Failed("no keytool: install JDK 17 and set JAVA_HOME")
+    return found
+
+
+def check_certificate(keystore, alias, password, expected, folder):
+    """Fails unless the key that will sign is the one the owner named. Signs
+    nothing. password None: keytool asks for it on the terminal."""
+    exported = pathlib.Path(folder, "certificate.der")
+    command = [
+        keytool(), "-J-Duser.language=en", "-exportcert",
+        "-keystore", str(keystore), "-alias", alias, "-file", str(exported),
+        *(["-storepass:env", PASSWORD_ENV] if password is not None else []),
+    ]  # fmt: skip
+    if password is None:
+        done = subprocess.run(command)
+    else:
+        done = subprocess.run(
+            command,
+            env={**os.environ, PASSWORD_ENV: password},
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=300,
+        )
+    if done.returncode != 0 or not exported.is_file():
+        said = "see above"
+        if password is not None:
+            said = (done.stdout + done.stderr)[-2000:].replace(password, "***")
+        raise Failed(f"keytool could not read the key '{alias}': {said}")
+    digest = sha256(exported)
+    if digest == MOCK_CERT:
+        raise Failed("this is the MOCK key. Never use it for a store")
+    said = sign_mock.run(
+        [keytool(), "-J-Duser.language=en", "-printcert", "-file", str(exported)]
+    )
+    if "CN=Android Debug" in said:
+        raise Failed("this is an Android debug key. Never use it for a store")
+    if digest != expected:
+        raise Failed(f"the key's certificate is {digest}, expected {expected}")
+
+
 def check_input(apk, abi, args):
     """(versionCode, versionName) of a store APK that may be signed."""
     sign_mock.check_code(apk, abi)
@@ -104,7 +155,7 @@ def check_input(apk, abi, args):
     if package != args.package:
         raise Failed(f"{apk.name}: package {package}, not {args.package}")
     problems = (
-        check_apk_manifest.check(args.flavor, apk)
+        check_apk_manifest.check(args.flavor, apk, args.commit)
         + check_apk_billing.check(str(apk))
         + check_apk_native.check(str(apk), "compressed")
     )
@@ -139,7 +190,7 @@ def sign_one(source, target, keystore, alias, password):
     command = [
         *sign_mock.apksigner_command(), "sign",
         "--ks", str(keystore),
-        *(["--ks-key-alias", alias] if alias else []),
+        "--ks-key-alias", alias,
         *(["--ks-pass", "stdin"] if password is not None else []),
         "--min-sdk-version", str(sign_mock.MIN_SDK),
         "--v1-signing-enabled", "false",
@@ -175,7 +226,7 @@ def check_output(apk, source, expected):
         raise Failed(f"{apk.name}: signed with the MOCK key. Never use it for a store")
     if any("CN=Android Debug" in name for name in names):
         raise Failed(f"{apk.name}: signed with an Android debug key")
-    if expected and digest != expected:
+    if digest != expected:
         raise Failed(f"{apk.name}: certificate {digest}, expected {expected}")
     if sign_mock.contents(apk) != sign_mock.contents(source):
         raise Failed(f"{apk.name}: the contents differ from the input APK's")
@@ -188,7 +239,7 @@ def check_output(apk, source, expected):
 
 def report(rows, args):
     lines = [
-        f"Commit (as given, not read from the APKs): {args.commit}",
+        f"Commit (read from both APKs): {args.commit}",
         f"Package: {args.package} ({args.flavor})",
         "",
         "| File | Bytes | versionCode | versionName | SHA-256 before | SHA-256 after |",
@@ -212,13 +263,12 @@ def sign(args):
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         raise Failed("--commit is the full 40-character commit of the CI run")
     wanted = expected_checksums(args)
-    expected = None
-    if args.cert_sha256 is not None:
-        expected = fingerprint(args.cert_sha256, "--cert-sha256")
-        if expected == MOCK_CERT:
-            raise Failed("--cert-sha256 is the MOCK certificate: never for a store")
+    expected = fingerprint(args.cert_sha256, "--cert-sha256")
+    if expected == MOCK_CERT:
+        raise Failed("--cert-sha256 is the MOCK certificate: never for a store")
     for name in ("apksigner", "aapt2", "zipalign"):
         sign_mock.build_tool(name)
+    keytool()
     keystore = check_keystore(args.keystore)
     out = pathlib.Path(args.out).resolve()
     if os.path.lexists(out):
@@ -253,6 +303,7 @@ def sign(args):
             password = sys.stdin.readline().rstrip("\r\n")
             if not password:
                 raise Failed("--password-stdin: no password on standard input")
+        check_certificate(keystore, args.key_alias, password, expected, folder)
         rows = []
         for abi, apk in apks.items():
             ready = apk
@@ -301,10 +352,8 @@ def parser():
     found.add_argument("--checksums")
     found.add_argument("--sha256-arm64")
     found.add_argument("--sha256-armv7")
-    certificate = found.add_mutually_exclusive_group(required=True)
-    certificate.add_argument("--cert-sha256")
-    certificate.add_argument("--first-time", action="store_true")
-    found.add_argument("--key-alias")
+    found.add_argument("--cert-sha256", required=True)
+    found.add_argument("--key-alias", default=KEY_ALIAS)
     found.add_argument("--password-stdin", action="store_true")
     found.add_argument("--sdk")
     return found
@@ -327,11 +376,6 @@ def main(argv=None):
     print()
     print(text, end="")
     print(f"\nSigned files and this table are in {pathlib.Path(args.out).resolve()}")
-    if args.first_time:
-        print(
-            "FIRST TIME: write down the certificate SHA-256 above. From now on "
-            "pass it with --cert-sha256."
-        )
     return 0
 
 
