@@ -1,8 +1,8 @@
 # Device checks before the first release
 
 Two checks of [store release](../store-release.md): 16 KB memory pages, and a
-weak old phone (ADR 0001, check 2). **Neither is closed**: the 16 KB check has
-not passed with the store (`bazaar`) app, and the phone check has not been run.
+weak old phone (ADR 0001, check 2). The 16 KB check has passed on emulators and
+is repeated for the release commit. **The phone check has not been run.**
 
 ## A. 16 KB memory pages
 
@@ -21,9 +21,10 @@ commit and runs it on Google's `google_apis_ps16k` `x86_64` images [2][3], API 3
 (revision 5) and API 36 (revision 7), with 4096 MB of memory, on GitHub's
 `ubuntu-24.04` runners. Each emulator job:
 
-- fails unless `getconf PAGE_SIZE` is `16384`;
-- turns off both compatibility properties as root, reads them back and fails if
-  they did not stick;
+- compares the APK's SHA-256 with the one the build job made, before installing;
+- turns off both compatibility properties as root;
+- fails, before the play and again after it, unless the phone itself reports this
+  API level, 16384-byte pages and both properties off (`tool/check_page_16k.sh`);
 - plays case 1 to the full ending (`tool/emulator_play.py --flavor bazaar`),
   which fails on a `FATAL EXCEPTION`, `SIGSEGV`, `SIGBUS` or `SIGABRT` of the app
   and on a Flutter error;
@@ -36,9 +37,10 @@ commit and runs it on Google's `google_apis_ps16k` `x86_64` images [2][3], API 3
 (GitHub offers the button once the file is on `main`). It also runs on a pull
 request that changes the workflow file, and on no other.
 
-**State:** a trial run with the **mock** app played case 1 on both images
-(14/14 checks) with 16 KB pages, without turning off the compatibility mode. No
-run with the `bazaar` app has passed yet.
+**State:** on 30 December 2026 the `bazaar` app of commit `a93cb77b` played case 1
+on both images (14/14 checks) with 16 KB pages and both properties off; API 36
+showed `pageSizeCompat=0`. That run had neither the check after the play nor the
+SHA-256 comparison yet. Run it again for the release commit.
 
 Limits: this is an emulator running the `x86_64` libraries. The `arm64-v8a`
 ones, which players get, are only checked by reading unless a 16 KB arm64 phone
