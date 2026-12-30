@@ -247,7 +247,7 @@ class InstallTest(VerifiedCase):
         with (
             tempfile.TemporaryDirectory() as out,
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "repeat"),
             mock.patch.object(measure, "ask", return_value=True),
             mock.patch.object(measure, "read_free", side_effect=free),
             mock.patch.object(measure, "settle", return_value=(900 * 1024, True, 3)),
@@ -311,7 +311,7 @@ class ReadAfterTest(VerifiedCase):
             mock.patch.object(measure, "retries", 2),  # Earlier ones do not count.
             mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "repeat"),
             mock.patch.object(measure, "ask", side_effect=pm_install),
             mock.patch.object(measure, "read_free", side_effect=read_free),
             mock.patch.object(measure, "settle", return_value=(900, True, 3)),
@@ -550,7 +550,7 @@ class ReleasedTest(VerifiedCase):
         with (
             tempfile.TemporaryDirectory() as out,
             mock.patch.object(measure.smoke, "adb"),
-            mock.patch.object(measure.smoke, "shell"),
+            mock.patch.object(measure, "repeat"),
             mock.patch.object(measure, "ask", return_value=True),
             mock.patch.object(measure, "read_free", side_effect=[1000, 139_000_000]),
             mock.patch.object(measure, "settle", return_value=(2000, True, 3)),
@@ -606,11 +606,11 @@ class RetryTest(VerifiedCase):
         return measure.read_free("/dev/block/vdc")
 
     def test_silent_once_then_answered(self):
-        with mock.patch.object(measure.smoke, "shell"):
-            value, ran, printed = self.run_adb([SILENT, done(DF_24)], self.df)
+        answers = [done(), SILENT, done(DF_24)]  # sync, df, df
+        value, ran, printed = self.run_adb(answers, self.df)
         self.assertEqual(value, 6092144 * 1024)
-        self.assertEqual(len(ran), 2)
-        self.assertEqual(ran[0], ran[1])
+        self.assertEqual(len(ran), 3)
+        self.assertEqual(ran[1], ran[2])
         self.assertEqual(
             printed,
             "MEASURE-RETRY df -k /data: exit 255 and no output, asking again "
@@ -720,6 +720,65 @@ class RetryTest(VerifiedCase):
         self.assertEqual(sum(a[4:6] == ["pm", "install"] for a in ran), 1)
         self.assertNotIn("MEASURE-RETRY", printed)
 
+    def update_with_a_silent(self, silent, times):
+        """An update where the command starting with silent gets no answer the
+        first times. Returns (result, problems, commands run)."""
+        left = [times]
+
+        def adb(args, **kwargs):
+            command = " ".join(args[4:])
+            if command.startswith(silent) and left[0]:
+                left[0] -= 1
+                return SILENT
+            return done("Success" if args[4:6] == ["pm", "install"] else "")
+
+        def popen(args, stdout):
+            stdout.write(b"/dev/a 9 1 500 1% /data\n")
+            stdout.flush()
+            return mock.Mock(**{"poll.return_value": 0})
+
+        problems = []
+        free = [
+            mock.patch.object(measure, "read_free", return_value=600 * 1024),
+            mock.patch.object(measure, "settle", return_value=(1024, True, 3)),
+            mock.patch.object(measure, "look", return_value={}),
+            mock.patch.object(measure.subprocess, "Popen", side_effect=popen),
+        ]
+        with tempfile.TemporaryDirectory() as out, contextlib.ExitStack() as stack:
+            for patch in free:
+                stack.enter_context(patch)
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            found, ran, _ = self.run_adb(
+                adb,
+                lambda: measure.install(
+                    "a.apk", pathlib.Path(out), "/dev/a", "p", problems, update=True
+                ),
+            )
+        return found, problems, [" ".join(args[4:]) for args in ran]
+
+    def test_a_silent_repeatable_command_is_asked_again(self):
+        for silent in (
+            f"rm -f {measure.REMOTE_APK}",
+            f"rm -f {measure.STOP}",
+            "touch",
+        ):
+            found, problems, ran = self.update_with_a_silent(silent, 1)
+            self.assertEqual(problems, [], silent)
+            self.assertEqual(found["peak"], 100 * 1024, silent)
+            self.assertEqual((found["kept"], found["samples"]), (0, 1), silent)
+            self.assertEqual(sum(x.startswith(silent) for x in ran), 2, silent)
+
+    def test_a_cleanup_that_stays_silent_keeps_the_numbers(self):
+        cleanup = f"rm -f {measure.REMOTE_APK}"
+        found, problems, ran = self.update_with_a_silent(cleanup, 3)
+        self.assertEqual(found["peak"], 100 * 1024)
+        self.assertEqual((found["kept"], found["samples"]), (0, 1))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("update, cleanup: rm -f", problems[0])
+        self.assertEqual(sum(x.startswith(cleanup) for x in ran), 3)
+        # Exit 1 through main(), which fails on what ask_read gave up on.
+        self.assertEqual(len(measure.unanswered), 1)
+
     def test_a_silent_am_start_runs_once(self):
         def adb(args, **kwargs):
             if args[4:6] == ["am", "start"]:
@@ -781,6 +840,38 @@ class JobFailsTest(VerifiedCase):
         self.assertIn("FAILED: API level:", errors)
         self.assertIn("asked 3 times", errors)
         self.assertEqual(sum("getprop" in x for x in ran), 3)
+
+    def test_a_step_that_failed_fills_its_cells_and_is_reported(self):
+        failed = {**result(), "install": None, "update": None}
+        code, errors, _ = self.main(
+            "no such command",
+            None,
+            list_preexisting=mock.Mock(return_value=None),
+            run_variant=mock.Mock(return_value=(failed, ["update: why"])),
+            FLAVORS=("mock",),
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED: mock compressed: update: why", errors)
+        text = measure.table("27", {"mock": {"compressed": failed}})
+        rows = [x for x in text.splitlines() if "update: " in x or "install: " in x]
+        self.assertEqual(len(rows), 2 * len(measure.space_rows("update")))
+        for row in rows:
+            self.assertEqual(row.split()[-2:], ["failed", "failed"], row)
+
+    def test_a_cleanup_that_never_answers_fails_the_run(self):
+        def run_variant(flavor, variant, apk, out, device):
+            measure.attempt([], "cleanup", measure.repeat, "rm", "-f", "x")
+            return result(), []
+
+        code, errors, ran = self.main(
+            "rm -f x",
+            None,
+            list_preexisting=mock.Mock(return_value=None),
+            run_variant=run_variant,
+            FLAVORS=("mock",),
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("asked 3 times", errors)
 
     def test_a_failed_verification(self):
         # In a diagnostic step, which alone never fails a run, and then with the

@@ -73,8 +73,11 @@ probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is aske
 again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
 the same serial once more. If that fails, nothing more is sent to the device and
 the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
-them. Commands that change the device are never repeated, except `adb root`
-before anything is installed (smoke.become_root(), which prints ROOT-RETRY).
+them. The same holds for this file's commands that change the device but are
+safe to repeat and are not measured (repeat(): rm -f, touch, sync, am
+force-stop). No other command that changes the device is repeated (nor pm
+install or an app start), except `adb root` before anything is installed
+(smoke.become_root(), which prints ROOT-RETRY).
 The results are printed at the end and written to DIR/results.json.
 """
 
@@ -243,7 +246,7 @@ def ask(parse, *command, timeout=60):
     """Runs command on the device once and returns parse(its output).
 
     A failed command, or output that parse answers with None, raises with
-    everything the device printed. Use this for commands that change the device.
+    everything the device printed. Use this for commands that must run once.
     """
     name = " ".join(command)
     try:
@@ -272,7 +275,7 @@ def ask(parse, *command, timeout=60):
 
 
 def ask_read(parse, *command, timeout=60):
-    """ask() for a command that only reads: one with no answer is asked again.
+    """ask() for a command safe to repeat: one with no answer is asked again.
 
     Only for Silent; every other failure raises at once, as from ask(). Before
     each repeat smoke.use_emulator() verifies the serial in use again. If it
@@ -317,6 +320,11 @@ def ask_read(parse, *command, timeout=60):
                 f"({tried + 1} of {READ_ATTEMPTS})",
                 flush=True,
             )
+
+
+def repeat(*command):
+    """Runs a command that may run twice and whose output does not matter."""
+    return ask_read(lambda output: True, *command)
 
 
 def attempt(problems, what, action, *args, **kwargs):
@@ -384,7 +392,7 @@ def unpacked_libraries(code):
 def read_free(device):
     if device is None:
         raise smoke.SmokeFailure("the device of /data is unknown, see above")
-    smoke.shell("sync")
+    repeat("sync")
     return ask_read(lambda output: df_free_bytes(output, device), "df", "-k", "/data")
 
 
@@ -604,7 +612,7 @@ def install(apk, out, device, package, problems, update=False):
     """
     name = "update" if update else "install"
     smoke.adb("push", str(apk), REMOTE_APK, timeout=120)
-    smoke.shell("rm", "-f", STOP)
+    repeat("rm", "-f", STOP)
     # What earlier installs left held: its release would distort "kept".
     held_before = look(package, f"{out.name} {name}, before", quiet=True).get("held")
     before = attempt(problems, f"{name}, free space before", read_free, device)
@@ -624,8 +632,9 @@ def install(apk, out, device, package, problems, update=False):
                 timeout=300,
             )  # fmt: skip
             seconds = time.monotonic() - start
-            smoke.shell("touch", STOP)
-            attempt(problems, f"{name}, sampler end", sampler.wait, timeout=60)
+            # If it cannot be stopped, it is killed below.
+            if attempt(problems, f"{name}, sampler stop", repeat, "touch", STOP):
+                attempt(problems, f"{name}, sampler end", sampler.wait, timeout=60)
         finally:
             if sampler.poll() is None:
                 sampler.kill()
@@ -657,7 +666,7 @@ def install(apk, out, device, package, problems, update=False):
             print(f"MEASURE-DIAG {out.name} {name}: settled unknown: {failure}")
     later = look(package, f"{out.name} {name}, settled")
     # Only now: the copy is in every free space reading above, so it cancels out.
-    smoke.shell("rm", "-f", REMOTE_APK, STOP)
+    attempt(problems, f"{name}, cleanup", repeat, "rm", "-f", REMOTE_APK, STOP)
     seen = attempt(problems, f"{name}, samples", read_samples, samples_file, device)
     complete = None not in (before, after, seen)
     kept = None if None in (before, after) else before - after
@@ -808,7 +817,7 @@ def measure(phone, apk, out, device, result, problems, stressed=False):
         result["cold_start_median_ms"] = statistics.median(times)
     else:
         phone.screenshot("failure.png")
-    attempt(problems, "force stop", smoke.shell, "am", "force-stop", phone.package)
+    attempt(problems, "force stop", repeat, "am", "force-stop", phone.package)
     result["size"] = sizes(phone.package, problems, "size")
     result["update"] = attempt(
         problems,
@@ -899,7 +908,7 @@ def space_rows(step):
 
     def kept(key, when, unread):
         def value(result):
-            if result[step].get(f"released_{when}"):
+            if (result[step] or {}).get(f"released_{when}"):
                 return "distorted"
             found = result[step][key]
             if found is None:
@@ -1045,13 +1054,14 @@ def main():
         problems.append(str(failure))
     problems[:0] = unanswered
     (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    # First, so that they are seen even if the table cannot be printed.
+    for problem in problems:
+        print(f"FAILED: {problem}", file=sys.stderr, flush=True)
     print(table(api, results))
     print(
         f"MEASURE installed limit (APK + libs, compressed): "
         f"{check_apk_native.INSTALLED_LIMIT}"
     )
-    for problem in problems:
-        print(f"FAILED: {problem}", file=sys.stderr)
     return 1 if problems else 0
 
 
