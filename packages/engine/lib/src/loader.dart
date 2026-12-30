@@ -190,6 +190,9 @@ const _imageSuffixes = ['.webp', '.png', '.jpg', '.jpeg'];
 /// The first engine that gives a score.
 const _scoreEngineMin = '0.1.1';
 
+/// The first engine that charges for hints.
+const _hintCostEngineMin = '0.1.2';
+
 class _Loader {
   _Loader(this.engine);
 
@@ -534,6 +537,9 @@ class _Loader {
         ),
       );
     }, min: 1);
+    final hintCost = o.has('hint_cost')
+        ? _hintCost(o.object('hint_cost'))
+        : null;
     o.done();
     final criteria = [for (final s in sections) ...s.criteria];
     _byId(sections, (s) => s.id, o.at('sections'));
@@ -555,7 +561,22 @@ class _Loader {
       version,
       sections,
       sha256: sha256Hex(utf8.encode(canonicalJson(o.map))),
+      hintCost: hintCost,
     );
+  }
+
+  HintCost _hintCost(_Obj o) {
+    final points = _positive(o, 'points');
+    final max = _positive(o, 'max');
+    if (max < points || max > scoreTotal) {
+      _fail(
+        ScenarioError.invalidValue,
+        o.at('max'),
+        'must be from points to $scoreTotal',
+      );
+    }
+    o.done();
+    return HintCost(points: points, max: max);
   }
 
   /// A score speaks of one report: the state just before it, and its fields.
@@ -568,6 +589,14 @@ class _Loader {
         ScenarioError.invalidValue,
         'case.engine.min',
         'a scored case needs engine.min $_scoreEngineMin or higher',
+      );
+    }
+    if (scoring.hintCost != null &&
+        compareVersions(s.info.engineMin, _hintCostEngineMin) < 0) {
+      _fail(
+        ScenarioError.invalidValue,
+        'case.engine.min',
+        'a case with hint_cost needs engine.min $_hintCostEngineMin or higher',
       );
     }
     final accusations = s.puzzles.values.whereType<AccusationPuzzle>().toList();

@@ -59,10 +59,16 @@ void main() {
     expect(loaded.state, state);
     expect(loaded.playthrough.runId, 'fx-run-1');
     expect(SaveCodec.runIdOf(fixture), 'fx-run-1');
-    expect(bodyOf(codec.encode(loaded.playthrough)), {
-      ...bodyOf(fixture),
-      'engine_version': engineVersion,
-    });
+    // Written by engine 0.1.1: the history is kept and replay starts anew.
+    expect(bodyOf(fixture)['engine_version'], '0.1.1');
+    expect(loaded.playthrough.hasReplayBase, isTrue);
+    final written = bodyOf(codec.encode(loaded.playthrough));
+    expect(written['engine_version'], engineVersion);
+    expect(written['state'], bodyOf(fixture)['state']);
+    expect(
+      (written['journal']! as Map<String, Object?>)['entries'],
+      (bodyOf(fixture)['journal']! as Map<String, Object?>)['entries'],
+    );
   });
 
   test('the run id is kept through play, a save and a restore', () {

@@ -83,7 +83,7 @@ void main() {
 
     test('changes with any change to the block', () {
       final changed = package();
-      (changed['scoring']! as Map<String, Object?>)['version'] = 2;
+      (changed['scoring']! as Map<String, Object?>)['version'] = 99;
       expect(hash(changed), isNot(hash(package())));
     });
   });
@@ -171,6 +171,10 @@ void main() {
         {...good, 'rubric_sha256': null},
         {...good, 'rubric_sha256': ''},
         {...good, 'rubric_version': null},
+        {...good}..remove('hint_points'),
+        {...good, 'hint_points': -1},
+        {...good, 'hint_points': 101},
+        {...good, 'hint_points': 1},
         {...good, 'total': null},
         {...none, 'total': 0},
         {...none, 'sections': good['sections']},

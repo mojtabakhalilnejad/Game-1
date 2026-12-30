@@ -325,7 +325,15 @@ class Outcome {
 /// The optional report card of a case. The points of all criteria add up to
 /// [scoreTotal].
 class Scoring {
-  const Scoring(this.version, this.sections, {required this.sha256});
+  const Scoring(
+    this.version,
+    this.sections, {
+    required this.sha256,
+    this.hintCost,
+  });
+
+  /// Null if hints cost nothing.
+  final HintCost? hintCost;
 
   /// Of the canonical form of the package's `scoring` block: object keys
   /// sorted, no spaces. Lowercase hex.
@@ -337,6 +345,13 @@ class Scoring {
 }
 
 const scoreTotal = 100;
+
+/// Each revealed hint takes [points] off the total, [max] at most.
+class HintCost {
+  const HintCost({required this.points, required this.max});
+  final int points;
+  final int max;
+}
 
 class ScoreSection {
   const ScoreSection(this.id, this.titleKey, this.criteria);
