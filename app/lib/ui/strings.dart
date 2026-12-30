@@ -220,7 +220,7 @@ abstract final class Strings {
   static String doesNotCount(NotCounted reason) =>
       'این دور در کارنامهٔ شخصی شما حساب نمی‌شود: ${switch (reason) {
         NotCounted.noRunId => 'پیش از آمدن کارنامهٔ شخصی شروع شده بود.',
-        NotCounted.profileDeleted => 'پیش از پاک کردن کارنامه شروع شده بود.',
+        NotCounted.profileDeleted => 'پیش از پاک شدن کارنامه شروع شده بود.',
         NotCounted.versionsChanged => 'بخشی از آن با نسخهٔ دیگری از بازی انجام شده است.',
         NotCounted.noRubric => 'این پرونده نمره ندارد.',
         NotCounted.journalDoesNotReplay => 'تاریخچهٔ آن با نتیجه‌اش جور درنمی‌آید.',
