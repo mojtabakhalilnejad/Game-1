@@ -1,0 +1,118 @@
+# Sign the store version (for the owner)
+
+You make one secret key, once, and use it to sign every version of the game. Do
+all of this on your own computer (Windows, macOS or Linux). Nothing here uploads
+or publishes anything.
+
+**Do not publish until the application id is decided**
+([store release](store-release.md)). It cannot be changed afterwards.
+
+## 1. Install (once)
+
+| What | Version | From |
+|---|---|---|
+| Python | 3.13 (3.11 or newer works) | <https://www.python.org/downloads/> |
+| Java (Temurin JDK) | 17.0.16+8, as CI uses | <https://adoptium.net/temurin/releases/?version=17> |
+| Android command line tools | 20.0 | [Windows](https://dl.google.com/android/repository/commandlinetools-win-14742923_latest.zip), [macOS](https://dl.google.com/android/repository/commandlinetools-mac-14742923_latest.zip), [Linux](https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip) |
+
+While installing Java, let it set `PATH` and `JAVA_HOME` if it offers. Unzip the
+Android tools, open a terminal (Windows: **PowerShell**) in their `bin` folder
+and run the line below. Answer `y` to the licence. Choose any folder you like for
+`android-sdk`, and remember its full path.
+
+    ./sdkmanager --sdk_root=FULL_PATH/android-sdk "build-tools;36.0.0"
+
+## 2. Make the key (once, ever)
+
+Make a new folder for it, for example `game-key` in your home folder. It must not
+be inside the game's repository. In a terminal in that folder:
+
+    keytool -J-Duser.language=en -genkeypair -keystore game-release.p12 -storetype PKCS12 -alias release -keyalg RSA -keysize 4096 -validity 10950
+
+(Validity 10950 days is 30 years; Android advises at least 25 [1].)
+
+| It asks | Answer |
+|---|---|
+| Keystore password, twice | A new, long password (16 characters or more), English letters and digits. Nothing shows while you type |
+| First and last name | Your studio's name. **Anyone who has the app can read these answers**, so no private details |
+| Organizational unit, organization | The studio's name, or press Enter |
+| City, state | Press Enter |
+| Two-letter country code | `IR`, or press Enter |
+| Is it correct? | `yes` |
+
+Then print the key's fingerprint and write it down (the line `SHA256:`):
+
+    keytool -J-Duser.language=en -list -v -keystore game-release.p12
+
+## 3. Back it up, now
+
+- Make **two copies** of `game-release.p12` in **two different places**, at least
+  one not on this computer (for example a USB stick kept elsewhere).
+- Keep the password in a password manager or on paper, apart from the copies.
+- **Test one copy:** copy it from the backup into an empty folder, run the
+  `-list -v` command above on it, type the password, and check that the
+  fingerprint is the same. Then delete that test copy.
+
+**If you lose the key or its password, the game can never be updated again.** You
+would have to publish it as a new app, and players would not get their saved
+games, your rating or your users across. If someone else gets the key and the
+password, they can make a fake update that phones accept.
+
+**Never** send the key or the password to anyone (not to us, not to support), and
+never put them in the repository, a chat, an email, an issue or a screenshot. We
+will never ask for them. The mock key of the test builds
+([mock signing](mock-signing.md)) is a different key; never use it here.
+
+## 4. Get the files of one build
+
+Use the run for the commit that was reviewed for release.
+
+1. On GitHub, signed in: **Actions**, **android**, that green run.
+2. Under **Artifacts**, download **apk-bazaar-** (then the commit) and unzip it
+   into a folder, here `download`. GitHub keeps it **14 days**.
+3. Download **symbols-bazaar-** too and keep it with the release. Without it
+   crash reports cannot be read. GitHub deletes it after 90 days.
+4. In the same run open the job **apk (bazaar)**, then the step **Check sizes,
+   store SDKs and checksums**. Near the end are lines of 64 characters followed
+   by a file name. Copy the two lines ending in `arm64-v8a-bazaar-release.apk`
+   and `armeabi-v7a-bazaar-release.apk` into a text file `sums.txt`.
+5. Get the signing script of the **same commit**: open that commit on GitHub,
+   **Browse files**, **Code**, **Download ZIP**, and unzip it.
+
+## 5. Sign
+
+In a terminal in the unzipped repository folder. On Windows use PowerShell and
+`python`; on macOS and Linux use `python3`. Replace the CAPITAL words, and keep
+each command on one line. Put a path with spaces in quotes.
+
+The first time:
+
+    python3 tool/sign_release.py --in DOWNLOAD --out SIGNED --keystore GAME-KEY/game-release.p12 --checksums sums.txt --commit FULL_COMMIT --package APPLICATION_ID --sdk FULL_PATH/android-sdk --first-time
+
+`FULL_COMMIT` is the 40-character code in the artifact's name. The script writes
+it into its report but cannot read it from the files: the two lines in
+`sums.txt` are what prove they are that run's files, so copy them from that run
+and nowhere else. `SIGNED` is a
+folder that does not exist yet. The password is asked twice (once per file) by
+Android's signing tool; nothing shows while you type.
+
+Write down the **Certificate SHA-256** it prints. It must be the same as the
+`SHA256:` line of step 2 (without the colons). **From the second time on**,
+replace `--first-time` with `--cert-sha256 THAT_VALUE`: the script then refuses
+any other key.
+
+If it says `FAIL`, nothing was written to `SIGNED`. Send us that message (it
+holds no password).
+
+## 6. Send back
+
+Only the file `SIGNED/release-checksums.txt`: file names, sizes, versions,
+checksums and the certificate fingerprint. Keep the two signed APKs yourself;
+they are the files to upload, after the checks in the
+[release checklist](store-release.md#checklist-for-the-first-bazaar-release) and
+your approval.
+
+## Sources
+
+1. [Sign your app](https://developer.android.com/studio/publish/app-signing)
+2. [apksigner](https://developer.android.com/tools/apksigner)
