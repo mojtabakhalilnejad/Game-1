@@ -2,6 +2,7 @@ import contextlib
 import copy
 import hashlib
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -14,6 +15,21 @@ import emulator_smoke as smoke
 import test_device_guard as guard
 import test_emulator_play as screens
 import upgrade_check as upgrade
+
+CASE_ID = play.load_case(play.DEFAULT_CASE)[0]["case"]["id"]
+SAVE = f"{upgrade.SAVES}/{CASE_ID}/save.json"
+TEXTS = upgrade.record_texts(play.ROOT)
+
+
+def expect(kind=upgrade.NO_RUN_ID, old_format=1):
+    return upgrade.Expectation(kind, old_format, 2, CASE_ID, TEXTS)
+
+
+def save(version, run_id=None):
+    body = {"save_version": version}
+    if version > 1:
+        body["run_id"] = run_id
+    return json.dumps(body).encode()
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO = "owner/repo"
@@ -232,7 +248,10 @@ class Device:
         self.commands = []
         self.updated = False
         self.after = {}
-        self.save = b"save"
+        self.save = save(1)
+        # What the new build has written by the ending.
+        self.ended = save(2)
+        self.finished = False
 
     def shell(self, *command, **_):
         self.commands.append(("shell", *command))
@@ -247,7 +266,7 @@ class Device:
                 f"    firstInstallTime={now['installed']}\n"
             )
         if command[0] == "find":
-            return f"{upgrade.SAVES}/case.json"
+            return SAVE
         if command[0] == "ls":
             return f"{now['inode']} {upgrade.DATA}"
         return ""
@@ -258,7 +277,7 @@ class Device:
             self.updated = "-r" in args
             return b"Success"
         if args[:2] == ("exec-out", "cat"):
-            return self.now["save"]
+            return self.ended if self.finished else self.now["save"]
         return b""
 
 
@@ -352,6 +371,7 @@ class UpgradeTest(unittest.TestCase):
             mock.patch.object(upgrade, "installed_certificate", return_value=CERT),
             mock.patch.object(upgrade, "look_at_state"),
             mock.patch.object(upgrade, "reopen"),
+            mock.patch.object(upgrade, "check_record"),
             mock.patch.object(upgrade.time, "sleep"),
             # In CI this would put a pass of the fake device in the job summary.
             mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
@@ -359,12 +379,13 @@ class UpgradeTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def check(self, rehearsal=False):
+    def check(self, rehearsal=False, expected=None):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             upgrade.check_upgrade(
                 mock.MagicMock(), "old.apk", "new.apk", self.route,
                 dict(play.LABELS), self.route, pathlib.Path("."), rehearsal,
+                expect=expected or expect(),
             )  # fmt: skip
         return out.getvalue()
 
@@ -413,6 +434,7 @@ class UpgradeTest(unittest.TestCase):
             upgrade.check_upgrade(
                 mock.MagicMock(), "old.apk", "new.apk", self.route,
                 dict(play.LABELS), new, pathlib.Path("."), kept_route=kept,
+                expect=expect(),
             )  # fmt: skip
         stop = upgrade.middle_step(self.route)
         resumed = upgrade.reopen.call_args.args[1]
@@ -436,12 +458,41 @@ class UpgradeTest(unittest.TestCase):
             ({"code": 4005}, "versionCode"),
             ({"installed": "2026-12-30 02:00:00"}, "not an update in place"),
             ({"user": 10051}, "not an update in place"),
-            ({"save": b"new game"}, "saved game changed"),
+            ({"save": save(1) + b" "}, "saved game changed"),
             ({"inode": "8"}, "saved game changed"),
         ):
             self.device.updated, self.device.after = False, change
             with self.assertRaisesRegex(upgrade.Failed, reason):
                 self.check()
+
+    def test_the_record_is_checked_after_the_ending(self):
+        self.check()
+        upgrade.check_record.assert_called_once()
+        self.assertEqual(upgrade.check_record.call_args.args[2:], (expect(), None))
+
+    def test_a_run_id_of_the_old_save_is_handed_on(self):
+        self.device.save = save(2, "run-1")
+        expected = expect(upgrade.COUNTED, 2)
+        self.check(expected=expected)
+        self.assertEqual(upgrade.check_record.call_args.args[3], "run-1")
+
+    def test_an_old_save_unlike_its_source_fails(self):
+        for old, expected in (
+            (save(2, "run-1"), expect()),
+            (save(1), expect(upgrade.COUNTED, 2)),
+            (save(2, None), expect(upgrade.COUNTED, 2)),
+        ):
+            self.device.updated, self.device.save = False, old
+            with self.assertRaisesRegex(upgrade.Failed, "--old-source writes"):
+                self.check(expected=expected)
+
+    def test_a_save_rewritten_by_the_first_start_fails(self):
+        def reopened(*_):
+            self.device.finished = True
+
+        upgrade.reopen.side_effect = reopened
+        with self.assertRaisesRegex(upgrade.Failed, "at the first start"):
+            self.check()
 
     def test_an_unfinished_game_fails(self):
         self.player.done = set()
@@ -604,6 +655,262 @@ class AddedByCaseOneTest(unittest.TestCase):
             messages, [play.clean(texts[f"node.{ident}"]) for ident in added]
         )
         self.assertEqual(titles, ["تابلوی گل\u200cومرغ"])
+
+
+class RecordApp(screens.FakePhone):
+    """The app after the ending, and its files: just enough of the screens of
+    the report, the home screen and the personal record. Fault names a bug."""
+
+    OLD = {"player_id": "old", "nickname": None, "closed_runs": []}
+
+    def __init__(self, kind, fault=None, total=90, run_id="run-1"):
+        super().__init__([""])
+        self.kind, self.fault, self.total = kind, fault, total
+        self.run_id = None if kind == upgrade.NO_RUN_ID else run_id
+        self.view, self.typed, self.deleted = "case", "", False
+        self.record = {}
+        version = save(2, self.run_id)
+        folder = f"{upgrade.SAVES}/{CASE_ID}"
+        self.saves = {f"{folder}/{n}": version
+                      for n in ("save.json", "save.backup.json")}  # fmt: skip
+        if kind != upgrade.NO_RUN_ID:
+            self.record["profile.json"] = dict(self.OLD)
+            self.record["results.json"] = self.results()
+
+    def results(self):
+        counted = self.kind == upgrade.COUNTED
+        return {"results": [{
+            "run_id": self.run_id,
+            "status": "counted" if counted else "not_counted",
+            "reason": None if counted else "versionsChanged",
+            "total": self.total if counted else None,
+        }]}  # fmt: skip
+
+    # -------------------------------------------------------------- screens
+
+    def shown_total(self):
+        return self.total + (1 if self.fault == "wrong total" else 0)
+
+    def has_results(self):
+        if self.fault == "stray result":
+            return True
+        if self.deleted:
+            return self.fault == "back after restart" and self.restarted
+        return self.kind != upgrade.NO_RUN_ID
+
+    def buttons(self):
+        """[(label, content, action)] from the top."""
+        t = TEXTS
+        nothing = lambda: None  # noqa: E731
+        if self.view == "case":
+            if self.kind == upgrade.CHANGED:
+                card = play.LABELS["reportOldVersion"]
+            else:
+                card = play.persian(f"{self.total} از 100")
+            if self.kind == upgrade.NO_RUN_ID:
+                line = expect().not_counted("noRunId")
+            elif self.deleted:
+                line = expect().not_counted("profileDeleted")
+            elif self.kind == upgrade.CHANGED:
+                line = expect().not_counted("versionsChanged")
+            else:
+                line = t["standingNewBest"]
+            return [(play.LABELS["caseEnded"], None, nothing), (card, None, nothing),
+                    (line, None, nothing), (t["returnHome"], None, self.to("home"))]
+        if self.view == "home":
+            return [("\n" + t["profileTitle"], None, self.to("record")),
+                    (t["openCase"], None, self.to("case"))]
+        if self.view == "dialog":
+            return [(t["deleteQuestion"], None, nothing),
+                    ("cancel", None, self.to("record")),
+                    (t["delete"], None, self.delete)]
+        rows = [(t["onThisPhone"], None, nothing), ("field", None, nothing),
+                (t["saveNickname"], None, self.store)]
+        if not self.has_results():
+            rows.append((t["noResultsTitle"], None, nothing))
+        else:
+            rows.append((t["historyHeading"], None, nothing))
+            if self.kind == upgrade.CHANGED:
+                rows.append(("case\n" + t["noBest"], None, nothing))
+                rows.append((expect().not_counted("versionsChanged"), None, nothing))
+            else:
+                total = play.persian(f"{self.shown_total()} از 100")
+                rows.append((t["bestHeading"], None, nothing))
+                rows.append(("case\n" + total, None, nothing))
+                rows.append((t["score"] + total, None, nothing))
+        if "profile.json" in self.record:
+            rows.append((t["deleteProfile"], None, self.to("dialog")))
+        return rows
+
+    def dump(self):
+        out = []
+        for i, (label, _, _) in enumerate(self.buttons()):
+            top, bottom = 100 * i + 40, 100 * i + 100
+            if label == "field":
+                count = play.persian(f"{len(self.typed)} از 24") + " نویسه"
+                out.append(screens.node(
+                    self.typed, top, bottom, clickable=True,
+                    cls="android.widget.EditText",
+                    children=screens.node(count, bottom - 20, bottom),
+                ))  # fmt: skip
+            else:
+                out.append(screens.button(label, top, bottom))
+        self.ui = screens.dump(*out)
+        return self.ui
+
+    # ------------------------------------------------------------- commands
+
+    restarted = False
+
+    def to(self, view):
+        def go():
+            self.view = view
+
+        return go
+
+    def store(self):
+        self.record.setdefault("profile.json", dict(self.OLD))
+        self.record["profile.json"]["nickname"] = self.typed
+
+    def delete(self):
+        self.view = "record"
+        if self.fault == "delete does nothing":
+            return
+        self.deleted, self.typed = True, ""
+        new = {"player_id": "new", "nickname": None,
+               "closed_runs": [self.run_id] if self.run_id else []}  # fmt: skip
+        self.record = {name: dict(new) for name in upgrade.PROFILES}
+        if self.fault == "save changed":
+            self.saves[next(iter(self.saves))] += b" "
+
+    def shell(self, *command, **_):
+        self.commands.append(command)
+        if command[:2] == ("input", "tap"):
+            y = int(command[3])
+            at = (y - 40) // 100
+            rows = self.buttons()
+            if 0 <= at < len(rows):
+                rows[at][2]()
+        elif command[:3] == ("input", "text", upgrade.NICKNAME):
+            self.typed = command[2]
+        elif command[:2] == ("am", "force-stop"):
+            self.view, self.restarted = "home", True
+            if self.fault == "back after restart":
+                self.record["results.json"] = self.results()
+        elif command[0] == "find":
+            return "\n".join(
+                [f"{upgrade.SAVES}/{n}" for n in self.record] + list(self.saves)
+            )
+        return ""
+
+    def adb(self, *args, **_):
+        if args[:2] == ("exec-out", "cat"):
+            name = args[2][len(upgrade.SAVES) + 1 :]
+            if name in self.record:
+                return json.dumps(self.record[name]).encode()
+            return self.saves[args[2]]
+        return b""
+
+
+class RecordTest(screens.PlayerCase):
+    """check_record() with the real player, on the fake app."""
+
+    def check(self, kind, fault=None):
+        app = RecordApp(kind, fault)
+        player = self.player(app)
+        player.total = None if kind == upgrade.CHANGED else app.total
+        player.launch = lambda: None
+        for patch in (
+            mock.patch.object(upgrade.smoke, "shell", app.shell),
+            mock.patch.object(upgrade.smoke, "adb", app.adb),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        old_format = 1 if kind == upgrade.NO_RUN_ID else 2
+        upgrade.check_record(player, app, expect(kind, old_format), app.run_id)
+        return app
+
+    def test_every_expectation_passes_and_deletes_once(self):
+        for kind in (upgrade.NO_RUN_ID, upgrade.COUNTED, upgrade.CHANGED):
+            with self.subTest(kind):
+                app = self.check(kind)
+                self.assertTrue(app.deleted and app.restarted)
+                typed = [c for c in app.commands if c[:2] == ("input", "text")]
+                self.assertEqual(len(typed), 1)
+
+    def test_faults_fail(self):
+        for kind, fault, reason in (
+            (upgrade.COUNTED, "wrong total", "should show 90 of 100"),
+            (upgrade.NO_RUN_ID, "stray result", "should be empty"),
+            (upgrade.COUNTED, "delete does nothing", "was not deleted"),
+            (upgrade.NO_RUN_ID, "delete does nothing", "was not deleted"),
+            (upgrade.COUNTED, "save changed", "changed the case saves"),
+            (upgrade.COUNTED, "back after restart", "should be empty"),
+        ):
+            with self.subTest((kind, fault)):
+                with self.assertRaisesRegex(smoke.SmokeFailure, reason):
+                    self.check(kind, fault)
+
+    def test_the_stored_result_must_be_the_one_expected(self):
+        row = {"run_id": "r", "status": "counted", "reason": None, "total": 90}
+        record = {"results.json": {"results": [row]}}
+        upgrade.check_stored(record, expect(upgrade.COUNTED, 2), 90, "r")
+        for expected, total, run_id in (
+            (expect(upgrade.COUNTED, 2), 89, "r"),
+            (expect(upgrade.COUNTED, 2), 90, "other"),
+            (expect(upgrade.CHANGED, 2), None, "r"),
+            (expect(), 90, None),
+        ):
+            with self.assertRaises(upgrade.Failed):
+                upgrade.check_stored(record, expected, total, run_id)
+
+    def test_the_ending_needs_the_new_format_and_the_same_run(self):
+        for said in (save(1), save(2, "other")):
+            with (
+                mock.patch.object(upgrade, "read_json",
+                                  return_value=json.loads(said)),
+                self.assertRaises(upgrade.Failed),
+            ):  # fmt: skip
+                upgrade.check_saves(expect(upgrade.COUNTED, 2), "run-1")
+
+
+class ExpectationTest(unittest.TestCase):
+    def source(self, top, migrations, engine=True):
+        folder = top / "packages/engine/lib/src"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "save.dart").write_text(
+            f"const List<SaveMigration> saveMigrations = [{migrations}];\n"
+        )
+        if engine:
+            real = ROOT / "packages/engine/lib/src/version.dart"
+            (folder / "version.dart").write_text(real.read_text("utf-8"))
+        return top
+
+    def test_it_is_decided_by_the_old_source(self):
+        case, _ = play.load_case(play.DEFAULT_CASE)
+        older = copy.deepcopy(case)
+        older["case"]["version"] = "0.0.1"
+        with tempfile.TemporaryDirectory() as temporary:
+            top = pathlib.Path(temporary)
+            for migrations, old, kind in (
+                ("", case, upgrade.NO_RUN_ID),
+                ("", older, upgrade.NO_RUN_ID),
+                ("_addRunId", case, upgrade.COUNTED),
+                ("_addRunId,", older, upgrade.CHANGED),
+            ):
+                self.source(top, migrations)
+                self.assertEqual(upgrade.expectation(top, old, case).kind, kind)
+        self.assertEqual(upgrade.save_format(ROOT), 2)
+
+    def test_undecidable_fails(self):
+        case, _ = play.load_case(play.DEFAULT_CASE)
+        with tempfile.TemporaryDirectory() as temporary:
+            top = pathlib.Path(temporary)
+            with self.assertRaisesRegex(upgrade.Failed, "save format"):
+                upgrade.expectation(top, case, case)
+            self.source(top, "_addRunId", engine=False)
+            with self.assertRaisesRegex(upgrade.Failed, "engine version"):
+                upgrade.expectation(top, case, case)
 
 
 class LabelTest(unittest.TestCase):

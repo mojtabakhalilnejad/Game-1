@@ -420,6 +420,8 @@ class Player:
         self.defects = []
         self.step = "start"
         self.shots = 0
+        # The report card's total, once it has been read.
+        self.total = None
 
     # ------------------------------------------------------------------ device
 
@@ -940,7 +942,9 @@ class Player:
 
         node = self.scroll_to("the report card's total", found)
         self.shot("report-card")
-        if any(map(TOTAL.fullmatch, node.lines)):
+        total = next(filter(TOTAL.fullmatch, node.lines), None)
+        if total:
+            self.total = int(total.split()[0])
             self.done.add("report card")
 
     def required(self):
