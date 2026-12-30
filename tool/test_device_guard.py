@@ -44,7 +44,13 @@ def log(pid, tag, message):
         buffer.write(f"12-29 10:00:01.000 {pid:5} {pid:5} I {tag}: {message}\n")
 
 
-if args == ["devices"]:
+if args == ["root"] and "after_root" in config:
+    # The connection drops and another device answers under the same serial.
+    config["devices"][serial] = config.pop("after_root")
+    (here / "config.json").write_text(json.dumps(config))
+    print("adb: unable to connect for root: closed", file=sys.stderr)
+    sys.exit(1)
+elif args == ["devices"]:
     print("List of devices attached")
     for name, found in config["devices"].items():
         print(name + "\t" + found["state"])
@@ -373,6 +379,29 @@ class NoTargetTest(FakeAdbCase):
             with self.assertRaises(smoke.NotVerified):
                 smoke.adb(*args)
         self.assertEqual(len(self.calls()), asked)
+
+
+class ChangedDeviceTest(FakeAdbCase):
+    def test_a_phone_after_a_dropped_adb_root_gets_only_questions(self):
+        self.configure({EMULATOR: emulator()})
+        config = json.loads((self.dir / "config.json").read_text())
+        config["after_root"] = phone()
+        (self.dir / "config.json").write_text(json.dumps(config))
+        result = self.run_main(measure, "--serial", EMULATOR)
+        self.assertEqual(result.code, 1, result.output)
+        self.assertIn("could not be verified again", result.output)
+        after = result.calls[result.calls.index(["-s", EMULATOR, "root"]) + 1 :]
+        # What follows adb root in one try, then the verification and no more.
+        self.assertEqual(
+            after[:2],
+            [
+                ["-s", EMULATOR, "wait-for-device"],
+                ["-s", EMULATOR, "shell", "id", "-u"],
+            ],
+        )
+        self.assertTrue(after[2:])
+        for call in after[2:]:
+            self.assertTrue(only_reads(call, EMULATOR), call)
 
 
 class VerifiedTest(FakeAdbCase):

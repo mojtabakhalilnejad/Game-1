@@ -168,7 +168,7 @@ def compare_builds(old, new, expected):
 
 def package_state():
     """versionCode, firstInstallTime and user id of the installed app."""
-    said = smoke.shell("dumpsys", "package", smoke.PACKAGE)
+    said = smoke.shell_read("dumpsys", "package", smoke.PACKAGE)
     state = {}
     for key, pattern in (
         ("code", r"\bversionCode=(\d+)"),
@@ -185,14 +185,14 @@ def package_state():
 
 def installed_certificate(out):
     """The certificate of the APK that is on the device now."""
-    lines = smoke.shell("pm", "path", smoke.PACKAGE).splitlines()
+    lines = smoke.shell_read("pm", "path", smoke.PACKAGE).splitlines()
     match = len(lines) == 1 and re.fullmatch(r"package:(/\S+/base\.apk)", lines[0])
     if not match:
         raise Failed(f"pm path answered {lines}")
     pulled = out / "installed.apk"
     pulled.unlink(missing_ok=True)
     try:
-        smoke.adb("pull", match[1], str(pulled), timeout=300)
+        smoke.adb_read("pull", match[1], str(pulled), timeout=300)
         return sign_mock.signer(pulled)[0]
     finally:
         pulled.unlink(missing_ok=True)
@@ -200,14 +200,14 @@ def installed_certificate(out):
 
 def saved_files():
     """{path: SHA-256} of the saves, and the inode of the data folder (root)."""
-    paths = smoke.shell("find", SAVES, "-type", "f").splitlines()
+    paths = smoke.shell_read("find", SAVES, "-type", "f").splitlines()
     if not paths or not all(re.fullmatch(rf"{SAVES}/[\w./-]+", p) for p in paths):
         raise Failed(f"no saved game under {SAVES}: {paths[:5]}")
     files = {
-        path: hashlib.sha256(smoke.adb("exec-out", "cat", path)).hexdigest()
+        path: hashlib.sha256(smoke.adb_read("exec-out", "cat", path)).hexdigest()
         for path in sorted(paths)
     }
-    inode = smoke.shell("ls", "-d", "-i", DATA).split()
+    inode = smoke.shell_read("ls", "-d", "-i", DATA).split()
     if not inode or not inode[0].isdecimal():
         raise Failed(f"no inode of {DATA}: {inode}")
     return {"files": files, "inode": inode[0]}
@@ -217,14 +217,6 @@ def install(apk, *options):
     said = smoke.adb("install", *options, str(apk), timeout=300)
     if "Success" not in said.decode(errors="replace"):
         raise Failed(f"install failed: {said.decode(errors='replace')}")
-
-
-def become_root():
-    smoke.adb("root")
-    time.sleep(5)  # adbd restarts; do not talk to the one that is leaving.
-    smoke.adb("wait-for-device", timeout=60)
-    if smoke.shell("id", "-u") != "0":
-        raise Failed("no root shell, the saves cannot be compared")
 
 
 # ---------------------------------------------------------------------- playing
@@ -453,7 +445,7 @@ def run(args):
 
     phone = smoke.Phone(args.out)
     phone.wait_for_boot()
-    become_root()
+    smoke.become_root()  # The saves can only be compared as root.
     for name in ("window_animation", "transition_animation", "animator_duration"):
         smoke.shell("settings", "put", "global", f"{name}_scale", "0")
     smoke.shell("svc", "power", "stayon", "true")
