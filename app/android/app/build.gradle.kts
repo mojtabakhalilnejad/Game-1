@@ -39,7 +39,8 @@ android {
         }
     }
 
-    // One flavor per store; each APK holds only that store's billing SDK.
+    // One flavor per store. No flavor has a billing SDK: the first store version
+    // sells nothing (tool/check_apk_billing.py, tool/check_apk_manifest.py).
     flavorDimensions += "store"
     productFlavors {
         create("mock") {
@@ -49,16 +50,9 @@ android {
         }
         create("bazaar") {
             dimension = "store"
-            proguardFile("proguard-bazaar.pro")
         }
         create("myket") {
             dimension = "store"
-            proguardFile("proguard-myket.pro")
-            // Required by the manifest inside ir.myket:billing.
-            val market = "ir.mservices.market"
-            manifestPlaceholders["marketApplicationId"] = market
-            manifestPlaceholders["marketBindAddress"] = "$market.InAppBillingService.BIND"
-            manifestPlaceholders["marketPermission"] = "$market.BILLING"
         }
     }
 
@@ -69,12 +63,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-}
-
-dependencies {
-    // Flavor-only: never use `implementation` for a store SDK.
-    "bazaarImplementation"("com.github.cafebazaar.Poolakey:poolakey:2.2.0")
-    "myketImplementation"("ir.myket:billing:2.2")
 }
 
 kotlin {

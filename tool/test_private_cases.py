@@ -136,6 +136,11 @@ class Private(unittest.TestCase):
                     "tool/check_apk_cases.py",
                 )
             },
+            "tool/check_apk_manifest.py":
+                "import os, sys\n"
+                f"open({str(self.log)!r}, 'a').write("
+                "f'check_apk_manifest.py {sys.argv[1]} {len(sys.argv[2:])}\\n')\n"
+                "sys.exit(int(os.environ['MANIFEST_EXIT']))\n",
         }.items():
             self.write(f"engine/{name}", text)
         engine = self.private / "engine"
@@ -145,7 +150,7 @@ class Private(unittest.TestCase):
             private_cases.git(engine, *args)
         self.write("engine.sha", private_cases.git(engine, "rev-parse", "HEAD"))
 
-    def run_script(self, *options, apk_bytes=1, **lock_changes):
+    def run_script(self, *options, apk_bytes=1, manifest_exit=0, **lock_changes):
         """(exit code, output, the tools that were started)."""
         new_lock = self.temporary / "new.lock"
         new_lock.write_text(lock({
@@ -165,6 +170,7 @@ class Private(unittest.TestCase):
             [sys.executable, ROOT / "tool/private_cases.py", self.private, *options],
             capture_output=True, text=True,
             env={**os.environ, "APK_BYTES": str(apk_bytes),
+                 "MANIFEST_EXIT": str(manifest_exit),
                  "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"},
         )
         calls = self.log.read_text() if self.log.exists() else ""
@@ -196,7 +202,15 @@ class TemplateTest(Private):
         self.assertIn("check_apk_billing.py", calls)
         self.assertIn("check_apk_native.py", calls)
         self.assertIn("check_apk_cases.py", calls)
+        self.assertIn("check_apk_manifest.py mock 3\n", calls)
         self.assertNotIn("--target-platform", calls)
+
+    def test_a_wrong_manifest_stops_the_run(self):
+        code, output, calls = self.run_script("--apk", manifest_exit=1)
+        self.assertEqual(code, 1, output)
+        self.assertRegex(output, r"FAIL: .*check_apk_manifest\.py")
+        self.assertNotIn("PASS", output)
+        self.assertNotIn("check_apk_native.py", calls)
 
     def test_one_abi(self):
         code, output, calls = self.run_script(

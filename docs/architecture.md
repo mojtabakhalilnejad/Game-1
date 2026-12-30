@@ -69,6 +69,8 @@ flowchart TB
 A package declares the engine range it supports. The app refuses a package outside the range and explains why.
 
 ## Purchases
+The first store version sells nothing: no flavor has a billing SDK, only the Kotlin interface that names the store. The rest of this section is the plan for later.
+
 - `BillingPort`: list products, buy, restore, stream of purchase updates. The engine only sees "case unlocked: yes or no".
 - The mock provider simulates success, cancel, failure, pending, duplicate and refund.
 - Myket documents a server endpoint that verifies a purchase token [1]. Bazaar's verification runs through its developer API with server-held credentials [2]; its exact contract is still to be confirmed from its official documentation.

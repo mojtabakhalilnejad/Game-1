@@ -269,8 +269,8 @@ def sign(source, out, work):
 
 
 def check_apk_billing_of(apk):
-    """Only a mock APK without any store's billing SDK is ever signed."""
-    problems = check_apk_billing.check("mock", str(apk))
+    """Only an APK without any store's billing SDK is ever signed."""
+    problems = check_apk_billing.check(str(apk))
     if problems:
         raise Failed(f"{apk.name}: {'; '.join(problems)}")
 
