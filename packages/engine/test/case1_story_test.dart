@@ -13,17 +13,25 @@ import 'case1_support.dart';
 import 'save_support.dart';
 import 'support.dart';
 
-/// Saves written with the case package 0.3.1 (commit c3f4fb8), by where they
-/// rest: soft replies to both suspects, then the right or a wrong report.
+/// Saves written with earlier case packages, by where they rest: soft replies
+/// to both suspects, then the right or a wrong report. 0.3.1 is from commit
+/// c3f4fb8; 0.4.0, from engine 0.1.0, is from commit 2bdc281.
 const oldSaves = {
-  'start': 'c1_01',
-  'before_talks': 'hub',
-  'sina_talking': 'p_11',
-  'kiumars_talking': 'p_16b',
-  'after_talks': 'p_17',
-  'before_accusation': 'g_acc',
-  'end_truth': 'e_tend',
-  'end_partial': 'e_pend',
+  '0.3.1': {
+    'start': 'c1_01',
+    'before_talks': 'hub',
+    'sina_talking': 'p_11',
+    'kiumars_talking': 'p_16b',
+    'after_talks': 'p_17',
+    'before_accusation': 'g_acc',
+    'end_truth': 'e_tend',
+    'end_partial': 'e_pend',
+  },
+  '0.4.0': {
+    'mid_game': 'p_sina_laleh',
+    'before_accusation': 'g_acc',
+    'end': 'e_tend',
+  },
 };
 
 const sinaLines = {'p_sina_laleh'};
@@ -170,14 +178,18 @@ void main() {
     });
   });
 
-  group('a save of 0.3.1 loads and can still be finished:', () {
-    for (final MapEntry(key: name, value: node) in oldSaves.entries) {
-      test(name, () {
-        final bytes = File('test/fixtures/saves/case1_0.3.1/$name.json')
+  group('an old save loads and can still be finished:', () {
+    for (final (version, name, node) in [
+      for (final MapEntry(key: version, value: saves) in oldSaves.entries)
+        for (final MapEntry(key: name, value: node) in saves.entries)
+          (version, name, node),
+    ]) {
+      test('$version $name', () {
+        final bytes = File('test/fixtures/saves/case1_$version/$name.json')
             .readAsBytesSync();
         final old = bodyOf(bytes);
         final oldState = old['state']! as Map<String, Object?>;
-        expect(old['case_version'], '0.3.1');
+        expect(old['case_version'], version);
         expect(oldState['node'], node);
 
         final result = codec.restore(bytes, engine.scenario);
@@ -203,6 +215,15 @@ void main() {
               .startsWith(kept.substring(0, kept.length - 1)),
           isTrue,
         );
+        // Part of it was played on another version, so it gets no score.
+        expect(
+          scoreOf(end),
+          isA<NotScored>().having(
+            (s) => s.reason,
+            'reason',
+            NoScore.versionsChanged,
+          ),
+        );
         // Saved again by the new version, it still loads.
         expect(
           restored(codec.restore(codec.encode(end), engine.scenario)),
@@ -210,5 +231,84 @@ void main() {
         );
       });
     }
+  });
+
+  test('the score of four runs', () {
+    final hard = {
+      'p_ch2': 'o_p_hard',
+      'p_ch3': 'o_p_k_hard',
+      'a_ch1': 'o_a_hard',
+      'a_ch2': 'o_a_thief',
+      'a_ch3': 'o_a_dry',
+      'g_why_ch': 'o_why_money',
+    };
+    final who = accusation.fields.first;
+    final onlyWho = {
+      for (final f in accusation.fields) f.id: f == who ? f.solution : other(f),
+    };
+    final nothing = {for (final f in accusation.fields) f.id: other(f)};
+
+    /// Plays on, after [wrong] wrong answers at each puzzle node named.
+    Playthrough run({
+      Map<String, String> picks = const {},
+      Map<String, String>? report,
+      Map<String, int> wrong = const {},
+    }) {
+      var game = Playthrough.start(engine);
+      for (final MapEntry(key: at, value: count) in wrong.entries) {
+        game = play(game, picks: picks, report: report, until: at);
+        final node = engine.scenario.nodes[at]! as PuzzleNode;
+        final miss = switch (engine.scenario.puzzles[node.puzzle]!) {
+          CodePuzzle() => const SubmitCode('0000'),
+          OrderPuzzle(:final solution) => SubmitOrder([...solution.reversed]),
+          ContradictionPuzzle(:final solution) => SubmitEvidence(
+            engine
+                .availableEvidence(game.state)
+                .firstWhere((e) => e != solution),
+          ),
+          ImageComparePuzzle(:final regions, :final solution) => SubmitRegion(
+            regions.firstWhere((r) => r.id != solution).id,
+          ),
+          AccusationPuzzle() => throw StateError('no wrong report'),
+        };
+        for (var i = 0; i < count; i++) {
+          game = advance(game, miss);
+        }
+      }
+      return play(game, picks: picks, report: report);
+    }
+
+    void expectScore(Playthrough game, String ending, List<int> sections) {
+      expect(game.state.nodeId, ending);
+      final score = scoreOf(game) as Scored;
+      expect([for (final s in score.sections) s.points], sections);
+      expect([for (final s in score.sections) s.max], [25, 25, 25, 25]);
+      expect(score.total, sections.fold(0, (a, b) => a + b));
+    }
+
+    // Everything found, nothing wrong: 100.
+    expectScore(run(), 'e_tend', [25, 25, 25, 25]);
+    // The truth without the extra lines or the note: 75.
+    expectScore(run(picks: hard), 'e_tend', [10, 25, 25, 15]);
+    // Only the culprit right, two misses on the lock and one on the order: 63.
+    expectScore(
+      run(
+        picks: {...hard, 'p_ch2': 'o_p_soft'},
+        report: onlyWho,
+        wrong: {'p_lock': 2, 'p_time': 1},
+      ),
+      'e_pend',
+      [15, 23, 25, 0],
+    );
+    // A wrong report and two misses on every puzzle: 27.
+    expectScore(
+      run(
+        picks: hard,
+        report: nothing,
+        wrong: {'p_lock': 2, 'p_time': 2, 'r_alibi': 2, 'r_compare': 2},
+      ),
+      'e_wend',
+      [10, 17, 0, 0],
+    );
   });
 }

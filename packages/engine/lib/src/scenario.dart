@@ -51,6 +51,25 @@ final class Visited extends Condition {
   final String node;
 }
 
+/// A condition only a score criterion may use. The loader refuses it anywhere
+/// else, and play never evaluates one.
+sealed class ScoreCondition extends Condition {
+  const ScoreCondition();
+}
+
+/// The puzzle is solved and got at most [count] wrong answers.
+final class WrongAnswersAtMost extends ScoreCondition {
+  const WrongAnswersAtMost(this.puzzle, this.count);
+  final String puzzle;
+  final int count;
+}
+
+/// The submitted accusation has these fields right.
+final class ReportCorrect extends ScoreCondition {
+  const ReportCorrect(this.fields);
+  final List<String> fields;
+}
+
 // --------------------------------------------------------------------- effects
 
 sealed class Effect {
@@ -301,6 +320,42 @@ class Outcome {
   final String next;
 }
 
+// --------------------------------------------------------------------- scoring
+
+/// The optional report card of a case. The points of all criteria add up to
+/// [scoreTotal].
+class Scoring {
+  const Scoring(this.version, this.sections);
+
+  /// Of the rubric itself, so that two scores can be told apart.
+  final int version;
+  final List<ScoreSection> sections;
+}
+
+const scoreTotal = 100;
+
+class ScoreSection {
+  const ScoreSection(this.id, this.titleKey, this.criteria);
+  final String id;
+  final String titleKey;
+  final List<ScoreCriterion> criteria;
+}
+
+class ScoreCriterion {
+  const ScoreCriterion(
+    this.id,
+    this.points,
+    this.when, {
+    this.metKey,
+    this.missedKey,
+  });
+  final String id;
+  final int points;
+  final Condition when;
+  final String? metKey;
+  final String? missedKey;
+}
+
 // ------------------------------------------------------------------- catalogue
 
 class CaseInfo {
@@ -423,6 +478,7 @@ class Scenario {
     required this.nodes,
     required this.puzzles,
     required this.endings,
+    this.scoring,
   });
   final CaseInfo info;
   final Map<String, Character> characters;
@@ -437,4 +493,7 @@ class Scenario {
   final Map<String, Node> nodes;
   final Map<String, Puzzle> puzzles;
   final Map<String, Ending> endings;
+
+  /// Null if the case gives no score.
+  final Scoring? scoring;
 }

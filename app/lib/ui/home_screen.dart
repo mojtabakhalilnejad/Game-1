@@ -176,6 +176,9 @@ class _CaseCard extends StatelessWidget {
                   FilledButton(
                     onPressed: state is SessionLoading
                         ? null
+                        // Nothing done yet: say first how the game goes.
+                        : state is SessionPlaying && !started
+                        ? () => openIntro(context, view, start: true)
                         : () => openCase(context, view),
                     child: Text(switch (state) {
                       SessionLoading() => Strings.loading,
@@ -185,6 +188,12 @@ class _CaseCard extends StatelessWidget {
                       SessionEnded() ||
                       SessionHistoryFull() => Strings.openCase,
                     }),
+                  ),
+                  // On the card, so that there is always a case to explain.
+                  TextButton.icon(
+                    onPressed: () => openIntro(context, view),
+                    icon: const Icon(Icons.help_outline),
+                    label: const Text(Strings.help),
                   ),
                 ],
               ),

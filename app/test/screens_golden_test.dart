@@ -90,13 +90,34 @@ void main() {
     await golden('call_transcript_320');
   });
 
-  testWidgets('an ending', (tester) async {
-    final game = await restored(
-      tester,
-      480,
-      (g) => interactionOf(g) is StoryOver,
-    );
-    await game.openCase(tester);
-    await golden('ending_480');
-  });
+  // Tall enough for the whole ending with its card.
+  for (final (width, height) in [(320.0, 1900.0), (480.0, 1500.0)]) {
+    testWidgets('an ending with its report card at $width', (tester) async {
+      setScreen(tester, width, height: height);
+      reduceMotion(tester);
+      final game = Game();
+      await game.save(partialGame(game.bundle));
+      await game.openCase(tester);
+      await golden('report_${width.round()}');
+    });
+  }
+
+  for (final (width, textScale) in [(320.0, 1.3), (480.0, 1.0)]) {
+    testWidgets('the introduction at $width', (tester) async {
+      setScreen(tester, width, textScale: textScale, height: 640);
+      final game = Game();
+      await game.start(tester);
+      await tester.ensureVisible(find.text(Strings.startCase));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(Strings.startCase));
+      await tester.pumpAndSettle();
+      for (var page = 1; page <= 3; page++) {
+        await golden('intro${page}_${width.round()}');
+        if (page < 3) {
+          await tester.tap(find.text(Strings.introNext));
+          await tester.pumpAndSettle();
+        }
+      }
+    });
+  }
 }

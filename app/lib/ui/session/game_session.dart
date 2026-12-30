@@ -60,6 +60,14 @@ final class SessionHistoryFull extends SessionState {
   final SaveProblem? unsaved;
 }
 
+/// The report card of a finished game, once it has been worked out.
+class Report {
+  const Report(this.score);
+
+  /// Null if it could not be worked out.
+  final ScoreResult? score;
+}
+
 /// Listen for changes of [state] and [threads].
 ///
 /// Each accepted action is written at once, without blocking the next frame on
@@ -113,6 +121,31 @@ class GameSession extends ChangeNotifier {
             seenThrough: _seenThrough,
           );
   }
+
+  /// The report card of the finished [game]. It is worked out once, on the
+  /// worker the saves use, because it replays the whole history. Null until it
+  /// is there.
+  ValueListenable<Report?> report(Playthrough game) {
+    if (_report case (final of, final report) when identical(of, game)) {
+      return report;
+    }
+    final report = ValueNotifier<Report?>(null);
+    _report = (game, report);
+    _scoreApart(saves.worker, game).then(
+      (score) => report.value = Report(score),
+      onError: (Object error, StackTrace stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack, silent: true),
+        );
+        // Ask again next time.
+        if (identical(_report?.$2, report)) _report = null;
+        report.value = const Report(null);
+      },
+    );
+    return report;
+  }
+
+  (Playthrough, ValueNotifier<Report?>)? _report;
 
   void markRead(String threadId) {
     final game = _state.game;
@@ -235,3 +268,7 @@ class GameSession extends ChangeNotifier {
     super.dispose();
   }
 }
+
+// Top level, so that what is sent to the worker holds the playthrough only.
+Future<ScoreResult> _scoreApart(SaveWorker worker, Playthrough game) =>
+    worker(() => scoreOf(game));

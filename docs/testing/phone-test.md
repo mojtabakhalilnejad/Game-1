@@ -24,8 +24,8 @@ About 20 to 30 minutes. You need an Android phone with Android 7.0 or newer.
 
 ## Play
 
-Open **Game One**, tap «شروع پرونده» and play to the end. Replies are at the
-bottom of a chat. «منتظر شما» marks the chat where the story goes on. Stuck on a
+Open **Game One**, tap «شروع پرونده», read the three short pages (or «رد کردن»)
+and play to the end. Replies are at the bottom of a chat. «منتظر شما» marks the chat where the story goes on. Stuck on a
 puzzle? Use the hint button under it.
 
 ## Look at these
@@ -39,6 +39,8 @@ puzzle? Use the hint button under it.
 | Back button | Press back in a chat, a puzzle, a picture, the evidence tab | You go one step back; only on the first screen does the app close |
 | Closing mid-game | Swipe the app away in the middle of a chat, open it again. Do it again with a puzzle open | The messages, the puzzle and the hints you took are still there. A code you had typed but not sent may be gone |
 | Pictures | Open «مدارک», a piece with a picture, «بزرگ‌نمایی تصویر» | Pinch to zoom is smooth and the picture is sharp enough to read |
+| Introduction | Tap «شروع پرونده» on a new game; go on and back with the phone's back button | Three pages, nothing cut off; «راهنمای بازی» shows them again later |
+| Report card | Finish the case, then close the app and open the ending again | A total out of ۱۰۰ with four parts, the same after reopening |
 | Calls | Answer a call | The text is readable to the end; «پایان تماس» works |
 
 **TalkBack (optional).** Turn it on in Settings, Accessibility, and try a chat

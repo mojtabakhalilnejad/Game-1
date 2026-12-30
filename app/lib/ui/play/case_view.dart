@@ -12,6 +12,7 @@ import '../session/projection.dart';
 import '../strings.dart';
 import 'call_screen.dart';
 import 'case_screen.dart';
+import 'intro_screen.dart';
 
 /// The screen of the puzzle the player is on. It plays through the session.
 typedef PuzzleScreenBuilder = Widget Function(
@@ -46,17 +47,20 @@ const _caseRoute = 'case';
 /// next frame: a second tap must not navigate again.
 bool isOnTop(BuildContext context) => ModalRoute.of(context)?.isCurrent ?? true;
 
+Route<void> caseRoute(CaseView view) => MaterialPageRoute<void>(
+  settings: const RouteSettings(name: _caseRoute),
+  builder: (_) => CaseScreen(view: view),
+);
+
 void openCase(BuildContext context, CaseView view) {
   if (!isOnTop(context)) return;
-  unawaited(
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        settings: const RouteSettings(name: _caseRoute),
-        builder: (_) => CaseScreen(view: view),
-      ),
-    ),
-  );
+  unawaited(Navigator.of(context).push(caseRoute(view)));
 }
+
+/// The short introduction. With [start] it leads into the case; without, it is
+/// the help, and closes.
+void openIntro(BuildContext context, CaseView view, {bool start = false}) =>
+    _push(context, (_) => IntroScreen(view: view, start: start));
 
 void backToCase(BuildContext context) => Navigator.of(context)
     .popUntil((route) => route.settings.name == _caseRoute || route.isFirst);

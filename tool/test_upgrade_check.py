@@ -308,7 +308,7 @@ class UpgradeTest(unittest.TestCase):
                 mock.call(stop, len(self.route.steps), restarts=False),
             ],
         )
-        self.player.ending.assert_called_once_with()
+        self.player.ending.assert_called_once_with(False)
         self.assertIn("0 added items checked for absence", said)
         self.assertEqual(
             upgrade.look_at_state.call_args.kwargs["added"], ([], [])
@@ -536,6 +536,19 @@ class LabelTest(unittest.TestCase):
         with upgrade.labels({**names, "startCase": "old"}):
             self.assertEqual(play.LABELS["startCase"], "old")
         self.assertEqual(play.LABELS, before)
+
+
+class ScoredAlikeTest(unittest.TestCase):
+    def test_a_total_is_expected_only_after_an_update_of_the_same_versions(self):
+        case, _ = play.load_case(play.DEFAULT_CASE)
+        older = copy.deepcopy(case)
+        older["case"]["version"] = "0.0.1"
+        self.assertTrue(upgrade.scored_alike(ROOT, case, case))
+        self.assertFalse(upgrade.scored_alike(ROOT, older, case))
+        # A sparse checkout without the engine: nothing is known.
+        with tempfile.TemporaryDirectory() as temporary:
+            empty = pathlib.Path(temporary)
+            self.assertFalse(upgrade.scored_alike(empty, case, case))
 
 
 class GuardTest(guard.FakeAdbCase):
