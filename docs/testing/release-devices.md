@@ -49,7 +49,7 @@ In a second terminal, after the phone has started (`adb` is in
     adb -s emulator-5554 install app-x86_64-bazaar-release.apk
 
 The two `setprop` lines turn off the compatibility mode that could hide a fault
-[1]. Open **بازدید آزمایشی** on the emulator and play. Afterwards:
+[1]. Open **آخرین بازدید** on the emulator and play. Afterwards:
 
     adb -s emulator-5554 logcat -d > page16-log.txt
 
