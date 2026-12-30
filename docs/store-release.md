@@ -1,0 +1,62 @@
+# First store release: proposal
+
+- Status: proposed, 2026-12-30. Nothing here is done: no release key, no upload, no publication. Each of those needs the Product Owner's approval.
+- Scope decided by the owner: Cafe Bazaar first, free, offline, no ads, no purchases. Myket later.
+- Bazaar rules below come from its developer pages [1-5], read on 30 December 2026 through a stored copy. Myket's publishing pages could not be read: confirm those points in its panel.
+
+## Decisions for the owner
+| # | Question | Proposal |
+|---|---|---|
+| 1 | Application id | `ir.<domain>.<game>`, on a domain the owner holds. The current `ir.gameone.game_app` is a placeholder. The id must name the game, not one case, because later cases go in the same app |
+| 2 | Store name and icon | Not chosen; the app is still labelled "Game One". Bazaar refuses a name similar to an existing one, so search it first |
+| 3 | Support email | Required by Bazaar and public. Not the account's own address |
+| 4 | Who makes and keeps the release key | The owner, on their own computer (see below) |
+
+The id cannot be changed after the first release: a new id is a new app, without its users, rating or saved games.
+
+## Signing
+- Android updates an app only if the new APK has the **same id, the same certificate** and a higher version code. Bazaar does not keep the developer's key, so **losing it means no update ever again**.
+- The release key is new and separate from the mock key: another file, another password, another place. The mock key has been in CI and signs test builds; it must never sign a store build.
+- The owner makes it offline and keeps two backups in different places, one outside the computer, and tests that one of them opens.
+- Proposal for the first release: CI builds the APK unsigned or with its throwaway key, and the owner signs it locally with a script that prints the checksum before and after. The key never reaches GitHub. Signing in CI can be decided later.
+- We upload APKs, not an App Bundle: a bundle for Bazaar needs its own signing tool, and gains little for an app split by ABI already.
+
+## Packages for one release
+| File | Version code |
+|---|---|
+| armeabi-v7a | build number + 1000 |
+| arm64-v8a | build number + 2000 |
+
+Bazaar's page lists only these two ABIs and requires the arm64 code to be the higher one, which it is. The x86_64 APK stays for emulators.
+
+## Bazaar and Myket on one phone
+| | Same id and key in both (proposed) | Different ids |
+|---|---|---|
+| Second store's app over the first | Updates it if its version code is higher; the saved game stays | Installs beside it: two icons, two saved games |
+| Lower or equal version code | Not a normal update. The player must not be told to uninstall: that deletes the saved game | Does not apply |
+| Different key | Android refuses the install | Does not apply |
+
+So both stores must get the **same version code for the same release**, from one build number counter. This has not been tested with store builds. The test: install Bazaar 1, play to the middle, install Myket 2 over it, finish, and the reverse. `upgrade_check.py` already does this for the mock builds.
+
+The mock app has another id (`.mock`), so it stays beside the store app and its saved game does not move to it.
+
+## Work before the first upload
+1. Take the billing SDKs out of the store flavors for this version. They are compiled in today. Bazaar may refuse extra permissions, and an app that sells nothing should ask for none.
+2. CI check on the finished APK: no `INTERNET`, no billing permission, not debuggable, the expected id.
+3. Final name, icon, label and at least one screenshot, without spoilers.
+4. The save test above on the store flavor, on API 24 and 27, and one real arm64 phone.
+5. ADR 0001 check 2 on a 2 GB phone, the 16 KB page check, and the debug symbols kept outside CI ([roadmap](roadmap.md)).
+6. About 5 people who do not know the story have played it.
+7. Dot reviews the exact commit; the owner approves the exact file by its SHA-256.
+
+## Panel
+Needed: APKs, category (cannot be changed later), specifications form, name, description, support email, icon, at least one screenshot. The page does not give picture sizes or an age rating question; read them in the panel. The price of a free app cannot be changed after release, so **ask Bazaar whether in-app purchases can still be added later** before publishing it as free.
+
+Review takes up to 3 working days, and Thursday, Friday and holidays do not count. 31 December 2026 is a Thursday, so a file sent then or on Friday is not looked at before Saturday 2 January and may be published as late as the middle of that week.
+
+## Sources
+1. [Package name](https://developers.cafebazaar.ir/en/guidelines/build-app/package-name)
+2. [Several packages in one release](https://developers.cafebazaar.ir/en/guidelines/features/device-specification)
+3. [App bundle and signing](https://developers.cafebazaar.ir/en/guidelines/app_bundle/)
+4. [Publishing rules](https://developers.cafebazaar.ir/en/app-publish-guidelines/app-publish-guidelines-print/)
+5. [Developer panel](https://developers.cafebazaar.ir/en/guidelines/developer-panel-guideline/guideline/)
