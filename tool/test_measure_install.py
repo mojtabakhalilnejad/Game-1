@@ -493,12 +493,19 @@ SILENT = done(code=255)
 class RetryTest(VerifiedCase):
     def setUp(self):
         super().setUp()
-        for name, value in (("retries", 0), ("preexisting", None)):
+        for name, value in (
+            ("retries", 0),
+            ("preexisting", None),
+            ("unanswered", []),
+        ):
             patch = mock.patch.object(measure, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         patch = mock.patch.object(measure.time, "sleep")
         self.sleep = patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.object(measure.smoke, "use_emulator")
+        self.verify = patch.start()
         self.addCleanup(patch.stop)
 
     def run_adb(self, answers, action):
@@ -530,6 +537,7 @@ class RetryTest(VerifiedCase):
         )
         self.assertEqual(measure.retries, 1)
         self.sleep.assert_called_once_with(0.5)
+        self.verify.assert_called_once_with("emulator-5554")
         self.assertIn("probes asked again: 1", measure.table("27", {}))
 
     def test_silent_every_time_fails(self):
@@ -542,6 +550,41 @@ class RetryTest(VerifiedCase):
         self.assertEqual(printed.count("MEASURE-RETRY"), 2)
         self.assertIn("(3 of 3)", printed)
         self.assertEqual(measure.retries, 2)
+
+    def test_the_same_serial_is_verified_before_every_repeat(self):
+        events = []
+
+        def adb(args, **kwargs):
+            events.append(("probe", args[2]))
+            return SILENT
+
+        self.sleep.side_effect = lambda seconds: events.append("pause")
+        self.verify.side_effect = lambda serial: events.append(("verify", serial))
+        with mock.patch.dict(measure.smoke.os.environ, ANDROID_SERIAL="emulator-1"):
+            self.run_adb(adb, lambda: measure.du("/a"))
+        probe = ("probe", "emulator-5554")
+        again = ["pause", ("verify", "emulator-5554"), probe]
+        self.assertEqual(events, [probe, *again, *again])
+
+    def test_a_failed_verification_sends_nothing_more(self):
+        def refuse(serial):
+            measure.smoke._serial = None  # As use_emulator() leaves it.
+            raise measure.smoke.NotVerified(f"{serial} is not ready")
+
+        self.verify.side_effect = refuse
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            value, ran, printed = self.run_adb(
+                [SILENT, done("4\t/a")], lambda: measure.du("/a")
+            )
+            later, more, _ = self.run_adb([done()], lambda: measure.du("/a"))
+        self.assertIs(type(value), measure.smoke.SmokeFailure)
+        for text in (str(value), errors.getvalue(), measure.unanswered[0]):
+            self.assertIn("exit 255, stdout '', stderr ''", text)
+            self.assertIn("emulator-5554 is not ready", text)
+        self.assertEqual((len(ran), printed, measure.retries), (1, "", 0))
+        self.assertIsInstance(later, measure.smoke.NotVerified)
+        self.assertEqual(more, [])
 
     def test_other_failures_are_not_asked_again(self):
         for answer in (
@@ -562,6 +605,7 @@ class RetryTest(VerifiedCase):
             self.assertIsInstance(value, measure.smoke.SmokeFailure, answer)
             self.assertEqual((len(ran), printed), (1, ""), answer)
         self.assertEqual(measure.retries, 0)
+        self.verify.assert_not_called()
 
     def test_ask_does_not_repeat(self):
         value, ran, _ = self.run_adb(
@@ -607,6 +651,73 @@ class RetryTest(VerifiedCase):
         self.assertIsInstance(value, measure.smoke.SmokeFailure)
         self.assertEqual(sum(a[4:6] == ["am", "start"] for a in ran), 1)
         self.assertNotIn("MEASURE-RETRY", printed)
+
+
+class JobFailsTest(VerifiedCase):
+    """main() with one probe that never gets an answer."""
+
+    def main(self, silent, verify, **replaced):
+        """(exit code, stderr, adb commands) of main()."""
+        ran = []
+
+        def adb(args, **kwargs):
+            command = " ".join(args[3:])
+            ran.append(command)
+            if silent in command:
+                return SILENT
+            answers = {"shell id -u": "0", "shell cat /proc/mounts": "d /data e rw"}
+            return done(answers.get(command, ""))
+
+        errors = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            for flavor in measure.FLAVORS:
+                pathlib.Path(folder, f"app-x86_64-{flavor}-release.apk").touch()
+            argv = ["x", "--compressed", folder, "--baseline", folder]
+            replaced.setdefault("run_variant", mock.Mock(return_value=({}, [])))
+            with (
+                mock.patch.object(measure.sys, "argv", [*argv, "--out", folder]),
+                mock.patch.object(measure.smoke, "use_emulator", side_effect=verify),
+                mock.patch.object(measure.smoke.Phone, "wait_for_boot"),
+                mock.patch.object(measure.subprocess, "run", side_effect=adb),
+                mock.patch.object(measure.time, "sleep"),
+                mock.patch.multiple(measure, **replaced),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(errors),
+            ):
+                return measure.main(), errors.getvalue(), ran
+
+    def test_attempts_exhausted_in_a_diagnostic_step(self):
+        """list_preexisting swallows its own errors; the run still fails."""
+        code, errors, _ = self.main("ls /data/app", None)
+        self.assertEqual(code, 1)
+        self.assertIn("asked 3 times", errors)
+
+    def test_attempts_exhausted(self):
+        code, errors, ran = self.main(
+            "getprop", None, list_preexisting=mock.Mock(return_value=None)
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED: API level:", errors)
+        self.assertIn("asked 3 times", errors)
+        self.assertEqual(sum("getprop" in x for x in ran), 3)
+
+    def test_a_failed_verification(self):
+        # In a diagnostic step, which alone never fails a run, and then with the
+        # real run_variant(), which must get through without a device.
+        def verify(serial):
+            if serial is None:  # main()'s own, first verification.
+                return
+            measure.smoke._serial = None
+            raise measure.smoke.NotVerified("gone")
+
+        code, errors, ran = self.main(
+            "ls /data/app", verify, run_variant=measure.run_variant
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(errors.count("could not be verified again: gone"), 2)
+        self.assertIn("FAILED: myket compressed: uninstall:", errors)
+        # The silent probe was the last thing sent to the device.
+        self.assertIn("ls /data/app", ran[-1])
 
 
 class ContinueTest(unittest.TestCase):

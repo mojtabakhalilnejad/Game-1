@@ -65,8 +65,10 @@ printed, and the steps that do not depend on it still run.
 
 One exception: an `adb shell` session can close without an answer. A read-only
 probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is asked
-again, up to READ_ATTEMPTS times. Each repeat prints a MEASURE-RETRY line and the
-summary counts them. Commands that change the device are never repeated.
+again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
+the same serial once more. If that fails, nothing more is sent to the device and
+the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
+them. Commands that change the device are never repeated.
 The results are printed at the end and written to DIR/results.json.
 """
 
@@ -150,6 +152,10 @@ DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
 preexisting = None
 # How many probes ask_read() has asked again. main() resets it.
 retries = 0
+# Why ask_read() gave up on probes: silent to the last attempt, or the emulator
+# not verified again. main() resets it and fails the run with it, also where a
+# diagnostic step swallowed the error.
+unanswered = []
 
 
 class Silent(smoke.SmokeFailure):
@@ -257,7 +263,18 @@ def ask(parse, *command, timeout=60):
 def ask_read(parse, *command, timeout=60):
     """ask() for a command that only reads: one with no answer is asked again.
 
-    Only for Silent; every other failure raises at once, as from ask().
+    Only for Silent; every other failure raises at once, as from ask(). Before
+    each repeat smoke.use_emulator() verifies the serial in use again. If it
+    refuses, the probe fails and smoke stays without a device, so no later
+    command is sent either.
+
+    The time is bounded: READ_ATTEMPTS probes of up to timeout seconds,
+    READ_ATTEMPTS - 1 pauses of READ_PAUSE and as many verifications. One
+    verification asks a silent emulator again for up to smoke.VERIFY_BOUND
+    (300 s; less if EMULATOR_VERIFY_SECONDS says so), and its last pause and
+    round can add about 45 s. With timeout=60 that is under 15 minutes at
+    worst. The bound is smoke's own on purpose: a shorter one would also cut the
+    waits of later CI steps (smoke writes that to GITHUB_ENV when it gives up).
     """
     global retries
     name = " ".join(" ".join(command).split())  # On one line.
@@ -266,14 +283,29 @@ def ask_read(parse, *command, timeout=60):
             return ask(parse, *command, timeout=timeout)
         except Silent as silent:
             if tried == READ_ATTEMPTS:
-                raise smoke.SmokeFailure(f"{silent}, asked {tried} times")
+                # Fails the run even where a diagnostic would swallow it.
+                gave_up = f"{silent}, asked {tried} times"
+                unanswered.append(gave_up)
+                raise smoke.SmokeFailure(gave_up)
+            time.sleep(READ_PAUSE)
+            # Never None here (ask() needs it), so no other device can be chosen.
+            serial = smoke._serial
+            try:
+                smoke.use_emulator(serial)
+            except smoke.NotVerified as refused:
+                gave_up = (
+                    f"{silent}; not asked again, {serial} could not be verified "
+                    f"again: {refused.reason}"
+                )
+                unanswered.append(gave_up)
+                print(f"FAILED: {gave_up}", file=sys.stderr, flush=True)
+                raise smoke.SmokeFailure(gave_up)
             retries += 1
             print(
                 f"MEASURE-RETRY {name}: exit 255 and no output, asking again "
                 f"({tried + 1} of {READ_ATTEMPTS})",
                 flush=True,
             )
-            time.sleep(READ_PAUSE)
 
 
 def attempt(problems, what, action, *args, **kwargs):
@@ -806,8 +838,11 @@ def run_variant(flavor, variant, apk, out, device):
     except (smoke.SmokeFailure, subprocess.TimeoutExpired, OSError) as failure:
         problems.append(str(failure))
     finally:
+        # attempt(): without a verified emulator these raise, and the problems
+        # collected so far and the logcat process must not be lost to that.
         if problems:
-            print(smoke.diagnostics(phone), file=sys.stderr)
+            found = attempt(problems, "diagnostics", smoke.diagnostics, phone)
+            print(found or "", file=sys.stderr)
         if logcat:
             time.sleep(2)
             logcat.terminate()
@@ -815,7 +850,9 @@ def run_variant(flavor, variant, apk, out, device):
         crashes = smoke.crash_lines(phone.read_log(), phone.pids, package)
         if crashes:
             problems.append("crash in the log:\n" + "\n".join(crashes[:40]))
-        smoke.shell("pm", "uninstall", package, check=False)
+        attempt(
+            problems, "uninstall", smoke.shell, "pm", "uninstall", package, check=False
+        )
     return result, problems + problems_of(variant, result)
 
 
@@ -938,7 +975,7 @@ def prepare(problems):
 
 
 def main():
-    global preexisting, retries
+    global preexisting, retries, unanswered
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--compressed", required=True, type=pathlib.Path)
     parser.add_argument("--baseline", required=True, type=pathlib.Path)
@@ -950,7 +987,7 @@ def main():
     except smoke.NotVerified as stopped:
         print(f"FAILED: {stopped}", file=sys.stderr)
         return 1
-    preexisting, retries = None, 0
+    preexisting, retries, unanswered = None, 0, []
     args.out.mkdir(parents=True, exist_ok=True)
     folders = {"baseline": args.baseline, "compressed": args.compressed}
     results, problems, api = {}, [], "?"
@@ -973,6 +1010,7 @@ def main():
                 problems += [f"{flavor} {variant}: {p}" for p in found]
     except smoke.SmokeFailure as failure:
         problems.append(str(failure))
+    problems[:0] = unanswered
     (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     print(table(api, results))
     print(
