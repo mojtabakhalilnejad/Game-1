@@ -385,7 +385,6 @@ class ReadAgainTest(unittest.TestCase):
         for send in (
             lambda: smoke.adb("install", "-r", "a.apk"),
             lambda: phone.tap((1, 2)),
-            phone.force_stop,
         ):
             value, ran, printed = self.run_adb([lost(), answer("")], send)
             self.assertIn("exit 255", str(value))

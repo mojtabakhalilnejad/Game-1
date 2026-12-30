@@ -271,6 +271,56 @@ class FailedStartTest(Case):
                 collect.assert_called_once_with(self.phone)
 
 
+class SilentStop(Device):
+    """gives: what adb returns for each force stop in turn, then it works."""
+
+    def __init__(self, *gives, **changes):
+        super().__init__(**changes)
+        self.gives = list(gives)
+
+    def __call__(self, line, **kwargs):
+        if "force-stop" in line and self.gives:
+            self.calls.append(" ".join(line[3:]))
+            return self.gives.pop(0)
+        return super().__call__(line, **kwargs)
+
+
+class LostForceStopTest(Case):
+    """The one change of the smoke script that is sent again."""
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("retries", 0), ("unanswered", [])):
+            patch = mock.patch.object(smoke, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def launch(self, *gives, verify=None):
+        device = SilentStop(*gives)
+        with mock.patch.object(smoke, "use_emulator", side_effect=verify) as asked:
+            found, _ = self.run_with(device, lambda: measure.launch(self.phone))
+        return found, asked.call_count, [
+            sum(word in c for c in device.calls) for word in ("force-stop", "am start")
+        ]
+
+    def test_a_silent_loss_is_sent_again_after_verifying(self):
+        self.assertEqual(self.launch(reply()), (400, 1, [2, 1]))
+
+    def test_anything_else_fails_at_once(self):
+        for given in (reply(1), reply(stdout=b"x"), reply(stderr=b"closed")):
+            found, verified, sent = self.launch(given)
+            self.assertIsInstance(found, smoke.SmokeFailure)
+            self.assertEqual((verified, sent), (0, [1, 0]))
+
+    def test_three_losses_or_another_device_fail_before_the_start(self):
+        found, verified, sent = self.launch(reply(), reply(), reply())
+        self.assertIn("asked 3 times", str(found))
+        self.assertEqual((verified, sent), (2, [3, 0]))
+        found, _, sent = self.launch(reply(), verify=smoke.NotVerified("other"))
+        self.assertIsInstance(found, smoke.SmokeFailure)
+        self.assertEqual(sent, [1, 0])
+
+
 class MarkerDevice(Device):
     """answers: one for each marker command in turn, (the line reaches the log,
     what adb gives back or raises). Further ones are answered well. What is

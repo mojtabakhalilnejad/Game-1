@@ -33,7 +33,8 @@ connection closed before the exit code came. There may be output, even all of
 it. A command that only reads the device and would otherwise end the run is then
 asked again, and the output is thrown away: see ask_again(). The log line written
 before a start is written again in the same case, with a new token: see
-write_marker(). Nothing that changes the app or judges the game is repeated.
+write_marker(). So is the force stop before a start, only when nothing at all
+came back. No install, start, touch or setting is repeated.
 
 While the emulator does not answer, use_emulator() asks again for up to
 VERIFY_BOUND seconds, with read-only questions only. become_root() asks the same
@@ -697,8 +698,16 @@ class Phone:
         self.attempt = None
 
     def force_stop(self):
-        """Stops the app and waits until it has no process any more."""
-        shell("am", "force-stop", self.package)
+        """Stops the app and waits until it has no process any more.
+
+        Stopping a stopped app changes nothing, so this one change is sent again
+        after a silent loss (exit 255, no output at all): see ask_again().
+        """
+        ask_again(
+            lambda _, *words: shell(*words),
+            ("shell", "am", "force-stop", self.package),
+            allowed=(("shell", "am", "force-stop", re.escape(self.package)),),
+        )
         deadline = time.monotonic() + GONE_SECONDS
         while True:
             pids = self.app_pids()
