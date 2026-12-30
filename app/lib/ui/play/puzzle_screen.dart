@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 
 import 'package:detective_engine/detective_engine.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:material_ui/material_ui.dart';
 
 import '../components/app_bars.dart';
@@ -42,6 +43,10 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
   /// was then.
   int? _wrongAt;
 
+  /// Runs just after a hint is shown. A double tap has frames between its two
+  /// taps, so the step alone would let the second one take another hint.
+  Timer? _hintShown;
+
   GameSession get _session => widget.view.session;
 
   @override
@@ -68,6 +73,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
   @override
   void dispose() {
     _code?.dispose();
+    _hintShown?.cancel();
     super.dispose();
   }
 
@@ -113,8 +119,18 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     ].join('\n\n');
   }
 
+  /// What the next hint would take off this run's score, in words. Null where
+  /// hints cost nothing or the run gets no score.
+  String? _hintCostNote() {
+    final game = _session.state.game!;
+    final scenario = _session.bundle.scenario;
+    if (scenario.scoring?.hintCost == null || game.hasReplayBase) return null;
+    final cost = nextHintCost(scenario, game.state);
+    return cost == 0 ? Strings.nextHintFree : Strings.nextHintCosts(cost);
+  }
+
   Future<void> _hint(int step) async {
-    if (!isOnTop(context)) return;
+    if (!isOnTop(context) || (_hintShown?.isActive ?? false)) return;
     final puzzle = _puzzle!;
     final shown = _session.state.game!.state.hintsUsed[puzzle.id] ?? 0;
     if (puzzle.hints.length > 1 && shown == puzzle.hints.length - 1) {
@@ -122,7 +138,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
         context: context,
         builder: (context) => NoticeDialog(
           title: Strings.lastHintQuestion,
-          message: Strings.lastHintExplain,
+          message: [Strings.lastHintExplain, ?_hintCostNote()].join('\n'),
           actions: [
             NoticeAction(
               Strings.cancel,
@@ -138,6 +154,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
       );
       if (yes != true || !mounted) return;
     }
+    _hintShown = Timer(kDoubleTapTimeout, () {});
     _apply(const RequestHint(), step);
   }
 
@@ -220,6 +237,7 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
     final answer = puzzleAnswer(puzzle, _session.drafts[puzzle.id], game);
     final revealed = game.engine.revealedHints(game.state, puzzle.id);
     final full = state is SessionHistoryFull;
+    final costNote = _hintCostNote();
     return PuzzleFrame(
       prompt: _session.bundle.text(puzzle.promptKey),
       lead: Column(
@@ -253,6 +271,8 @@ class _PuzzleScreenState extends State<PuzzleScreen> {
       hints: HintPanel(
         revealed: [for (final key in revealed) _session.bundle.text(key)],
         total: puzzle.hints.length,
+        costNote: step == null ? null : costNote,
+        rereadNote: costNote == null ? null : Strings.rereadFree,
         onRequest: step == null ? null : () => unawaited(_hint(step)),
       ),
       child: PuzzleBody(

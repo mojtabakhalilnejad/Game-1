@@ -119,6 +119,7 @@ void main() {
           {'id': s.id, 'points': s.points, 'max': s.max},
       ],
       'total': score.total,
+      'hint_points': score.hintPoints,
       'status': 'counted',
       'reason': null,
       'finished_at': clock,
@@ -179,7 +180,11 @@ void main() {
           .readAsBytesSync();
       final loaded = codec.restore(old, scenario) as Restored;
       expect(loaded.playthrough.runId, isNull);
-      expect(loaded.state.toJson(), bodyOf(old)['state']);
+      // Carried over to the case of now, with nothing else changed.
+      expect(loaded.state.toJson(), {
+        ...bodyOf(old)['state']! as Map<String, Object?>,
+        'case_version': scenario.info.version,
+      });
       expect(
         const ProfileView().whyNotCounted(loaded.playthrough),
         NotCounted.noRunId,
@@ -215,6 +220,92 @@ void main() {
       expect(scenario.nodes[loaded.state.nodeId], isA<EndingNode>());
       await profile().record(loaded.playthrough);
       expect(temp.listSync(), isEmpty);
+    });
+  });
+
+  group('results of format 1, written by engine 0.1.1', () {
+    const old = 'test/fixtures/records/case1_0.5.0';
+    List<int> fixture(String name) => File('$old/$name').readAsBytesSync();
+    List<Map<String, Object?>> rows(List<int> bytes) =>
+        (bodyOf(bytes)['results']! as List).cast<Map<String, Object?>>();
+
+    void put() {
+      file('profile.json').writeAsBytesSync(fixture('profile.json'));
+      file('results.json').writeAsBytesSync(fixture('results.json'));
+    }
+
+    test('are read with the same totals, and nothing is written', () async {
+      expect(bodyOf(fixture('results.json'))['format'], 1);
+      put();
+      final before = snapshot();
+      final view = await profile().read();
+      expect(view.resultsLost, isFalse);
+      expect(
+        [for (final r in view.results) (r.total, r.hintPoints, r.caseVersion)],
+        [(null, 0, '0.5.0'), (75, 0, '0.5.0')],
+      );
+      expect(
+        [for (final r in view.results) r.toJson()],
+        [
+          for (final r in rows(fixture('results.json')))
+            {...r, 'hint_points': 0},
+        ],
+      );
+      expect(snapshot(), before);
+    });
+
+    test('become format 2 with the next result, the old file kept', () async {
+      put();
+      await profile().record(two);
+      final written = bodyOf(file('results.json').readAsBytesSync());
+      expect(written['format'], 2);
+      expect(rows(file('results.json').readAsBytesSync()).take(2), [
+        for (final r in rows(fixture('results.json'))) {...r, 'hint_points': 0},
+      ]);
+      expect(
+        file('results.backup.json').readAsBytesSync(),
+        fixture('results.json'),
+      );
+      // The profile has its own format, which has not changed.
+      expect(bodyOf(file('profile.json').readAsBytesSync())['format'], 1);
+      expect(runIds(await profile().read()), [
+        'fixture-run-2',
+        'fixture-run-1',
+        'run-2',
+      ]);
+    });
+
+    test('a row that already has the new field is damage', () async {
+      final body = bodyOf(fixture('results.json'));
+      (body['results']! as List)
+              .cast<Map<String, Object?>>()
+              .first['hint_points'] =
+          0;
+      file('results.json').writeAsBytesSync(sign(body));
+      expect((await profile().read()).resultsLost, isTrue);
+    });
+
+    test('a finished 0.5.0 run is not scored by the rubric of now, and its '
+        'record stays', () async {
+      put();
+      final restored = codec.restore(fixture('end_save.json'), scenario);
+      final game = (restored as Restored).playthrough;
+      expect(game.runId, 'fixture-run-1');
+      expect(scenario.info.version, isNot('0.5.0'));
+      expect((scoreOf(game) as NotScored).reason, NoScore.versionsChanged);
+      final before = snapshot();
+      expect(await profile().record(game), isTrue);
+      expect(snapshot(), before);
+      final record = PersonalRecord((await profile().read()).results, {
+        caseId: scenario.scoring!.sha256,
+      });
+      final kept = record.history.last;
+      expect(
+        (kept.total, kept.caseVersion, kept.rubricVersion),
+        (75, '0.5.0', 1),
+      );
+      expect(record.isCurrent(kept), isFalse);
+      expect(record.best, isEmpty);
     });
   });
 
@@ -497,9 +588,9 @@ void main() {
     });
 
     test('a newer file is neither read over nor written', () async {
-      for (final name in ['profile.json', 'results.json']) {
+      for (final (name, format) in [('profile.json', 2), ('results.json', 3)]) {
         await twoOfEach();
-        file(name).writeAsBytesSync(sign({'format': 2, 'more': true}));
+        file(name).writeAsBytesSync(sign({'format': format, 'more': true}));
         final before = snapshot();
         final store = profile();
         expect((await store.read()).problem, SaveProblem.newerSaveFormat);

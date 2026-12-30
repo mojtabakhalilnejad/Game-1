@@ -25,6 +25,7 @@ One result per finished run, append only:
 | `rubric_version`, `rubric_sha256` | The hash covers the canonical `scoring` block, so an unannounced change is visible |
 | `engine_version` | Replay is only promised for the same version |
 | `ending_id`, `sections`, `total` | Whole numbers; the total is 0 to 100 |
+| `hint_points` | What hints took off the sections: the total is their sum less this, at least 0 |
 | `status` | `counted` or `not_counted`, with a reason. It only says whether the run counts in the player's own record. It is not a public rank |
 | `finished_at` | Phone clock: for display, never for ranking |
 
@@ -36,6 +37,7 @@ A run is `counted` only if it was played from start to ending on one case versio
 - A run started on 0.3.1 is `not_counted`, finished or not: later clues could not be found in it. The screen says «این دور در کارنامهٔ شخصی شما حساب نمی‌شود» and the save is kept.
 - The same holds for a run that crosses any later update, a patch included.
 - The score uses only what happened before the accusation, the accusation, and reaching the ending. Anything learned afterwards, such as a confession, adds nothing.
+- Hints revealed up to the accusation cost points if the rubric has `hint_cost` ([authoring](../scenario-authoring.md#scoring)). The count is taken from the replayed history.
 
 ## Personal record
 | Figure | Rule |
@@ -54,7 +56,8 @@ With one case today, only the best and the history have content.
 - Order of deletion: first write the new profile with `closed_runs`, then remove the results. Results carry the `player_id` they belong to, and those of another id are ignored and removed at the next start. So a kill in between cannot bring them back. The backups of the old profile and results are replaced or removed in the same steps, so that recovery cannot restore a deleted identity.
 - **An unreadable profile file** is not a deletion: the backup is used. Without one, the app says so, keeps the bad file, and recovers what it can from the results file. It never treats this as a new player silently. `closed_runs` is lost with the profile, so recovery fails closed: it closes the `run_id` of every save present, and of runs still in memory that it knows of, except those already in the readable results, and writes the profile at once. A run started afterwards counts; an unrecorded run from before does not, even if no deletion ever happened. If the saves cannot be read, nothing is written and the problem is shown.
 - If results are unreadable without a backup, only the last finished save of each case can be recorded again (none, if the profile is lost too). The screen says that earlier results are lost.
-- A result whose fields contradict each other (sections against total, status or rubric), or with a rubric version below 1 or a hash that is not 64 lowercase hex digits, makes its file damaged, like a bad checksum: the backup is used, and the bad file is kept.
+- A result whose fields contradict each other (sections and hint points against total, status or rubric), or with a rubric version below 1 or a hash that is not 64 lowercase hex digits, makes its file damaged, like a bad checksum: the backup is used, and the bad file is kept.
+- The results file has format 2, which added `hint_points`; the profile file is still format 1. A format 1 results file is read with `hint_points` 0, so its totals stand, and is written as format 2 with the next result. An app from before reports a newer file and writes nothing.
 - Deletion changes nothing and fails if the new profile would be too large to read again. That takes about 200,000 closed runs. A recovered profile that large is not written either, and the problem is shown.
 - Both files go in Android's no-backup directory, next to the saves: not in cloud backup or device transfer, and gone when the app is removed.
 

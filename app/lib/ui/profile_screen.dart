@@ -388,6 +388,11 @@ class _Best extends StatelessWidget {
                 ],
               ),
             ),
+          if (best.hintPoints > 0)
+            Text(
+              Strings.recordedHintDeduction(best.hintPoints),
+              style: TextStyles.small,
+            ),
         ],
       ],
     );
@@ -429,6 +434,11 @@ class _Run extends StatelessWidget {
               Strings.score(result.total!, scoreTotal),
               style: TextStyles.label.copyWith(color: AppColors.amber),
             ),
+            if (result.hintPoints > 0)
+              Text(
+                Strings.recordedHintDeduction(result.hintPoints),
+                style: TextStyles.small,
+              ),
             if (!record.isCurrent(result))
               const Text(Strings.olderRubric, style: TextStyles.small),
           ],

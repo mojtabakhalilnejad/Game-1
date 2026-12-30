@@ -520,13 +520,19 @@ def enrich(base):
             criterion("cr_world", 30, {"any": [
                 {"not": {"has_evidence": "ev_three"}},
                 {"flag": "fx_count", "op": "gte", "value": 1},
-                {"visited": "n_image"}]})]}]}
+                {"visited": "n_image"}]})]}],
+        "hint_cost": {"points": 2, "max": 10}}
+    case["case"]["engine"]["min"] = validate.HINT_COST_ENGINE_MIN
     return case
 
 
 def score_rules(case):
     """(name, ops) for the rules of a rubric that no single damaged field reaches."""
     yield "engine before scores", [["set", ["case", "engine", "min"], "0.1.0"]]
+    yield "engine before hint costs", [["set", ["case", "engine", "min"], "0.1.1"]]
+    for points, most in ((1, 1), (100, 100), (101, 101), (3, 2), (2, 101), (10, 10)):
+        yield (f"hint cost {points} of {most}",
+               [["set", ["scoring", "hint_cost"], {"points": points, "max": most}]])
     when = ["scoring", "sections", 1, "criteria", 0, "when"]
     report = {"report_correct": ["f_one"]}
     wrong = {"wrong_answers_at_most": {"puzzle": "pz_code", "count": 0}}

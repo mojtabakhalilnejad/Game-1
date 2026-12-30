@@ -2,9 +2,9 @@
  "schema_version": "0.1.0",
  "case": {
   "id": "nilan_folio",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "engine": {
-   "min": "0.1.1",
+   "min": "0.1.2",
    "max_exclusive": "0.2.0"
   },
   "title_key": "case.title",
@@ -2250,7 +2250,11 @@
   }
  ],
  "scoring": {
-  "version": 1,
+  "version": 2,
+  "hint_cost": {
+   "points": 2,
+   "max": 10
+  },
   "sections": [
    {
     "id": "sc_clues",

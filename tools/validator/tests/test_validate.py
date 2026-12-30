@@ -883,6 +883,34 @@ class ScoringTest(unittest.TestCase):
                 self.assertEqual(["SCORE_ENGINE_MIN"] if refused else [],
                                  [f["code"] for f in report.findings])
 
+    def test_valid_hint_cost(self):
+        self.case["case"]["engine"]["min"] = "0.1.2"
+        for cost in ({"points": 1, "max": 1}, {"points": 2, "max": 10},
+                     {"points": 100, "max": 100}):
+            with self.subTest(cost=cost):
+                self.case["scoring"]["hint_cost"] = cost
+                self.assertEqual(self.codes(), [])
+
+    def test_invalid_hint_cost(self):
+        self.case["case"]["engine"]["min"] = "0.1.2"
+        for cost, code in (({"points": 0, "max": 10}, "SCHEMA"),
+                           ({"points": 2, "max": 101}, "SCHEMA"),
+                           ({"points": 2}, "SCHEMA"),
+                           ({"points": 2, "max": 10, "free": 1}, "SCHEMA"),
+                           ({"points": 3, "max": 2}, "HINT_COST_MAX")):
+            with self.subTest(cost=cost):
+                self.case["scoring"]["hint_cost"] = cost
+                self.assertCode(code)
+
+    def test_hint_cost_needs_a_new_enough_engine(self):
+        self.case["scoring"]["hint_cost"] = {"points": 2, "max": 10}
+        for low, refused in (("0.1.1", True), ("0.1.2", False), ("0.1.10", False)):
+            with self.subTest(low):
+                self.case["case"]["engine"]["min"] = low
+                report, _ = self.run_it(engine="0.1.10")
+                self.assertEqual(["HINT_COST_ENGINE_MIN"] if refused else [],
+                                 [f["code"] for f in report.findings])
+
 
 if __name__ == "__main__":
     unittest.main()

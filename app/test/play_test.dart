@@ -65,6 +65,12 @@ Set<String> allowedTexts(Game game) {
     for (var i = 1; i < 99; i++) toPersianDigits('$i'),
     for (var i = 0; i <= 3; i++) Strings.hintCount(i, 3),
     for (var i = 1; i <= 3; i++) ...[Strings.hint(i), Strings.showHint(i, 3)],
+    for (var i = 1; i <= 2; i++) Strings.nextHintCosts(i),
+    Strings.nextHintFree,
+    Strings.rereadFree,
+    for (var i = 0; i <= 3 * scenario.puzzles.length; i++)
+      Strings.hintsTaken(i),
+    for (var i = 0; i <= 10; i++) Strings.hintDeduction(i),
     Strings.minutes(scenario.info.estimatedMinutes),
     Strings.appTitle,
     Strings.startCase,

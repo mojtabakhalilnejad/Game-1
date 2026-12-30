@@ -10,6 +10,7 @@ SCENARIOS = Path(__file__).resolve().parents[3] / "scenarios"
 # Add an entry for a new version; never edit or remove one.
 RUBRICS = {
     ("nilan_folio", "0.5.0"): (1, "851285573b887601505ff4128e18f1b2c91af55897763466665d51856f35ce17"),
+    ("nilan_folio", "0.6.0"): (2, "f29e1547e72f9004f3258777f34a6062b1358c66a251443074e103b607586e4f"),
 }
 
 
