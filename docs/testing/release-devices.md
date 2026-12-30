@@ -35,7 +35,8 @@ commit and runs it on Google's `google_apis_ps16k` `x86_64` images [2][3], API 3
 
 **Start it by hand:** Actions > page-16k > Run workflow, and choose the branch
 (GitHub offers the button once the file is on `main`). It also runs on a pull
-request that changes the workflow file, and on no other.
+request that changes the workflow file, `tool/check_page_16k.sh` or
+`tool/start_emulator.sh`, and on no other.
 
 **State:** on 30 December 2026 the `bazaar` app of commit `a93cb77b` played case 1
 on both images (14/14 checks) with 16 KB pages and both properties off; API 36

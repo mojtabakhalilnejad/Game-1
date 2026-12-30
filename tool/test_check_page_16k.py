@@ -1,5 +1,6 @@
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -65,6 +66,22 @@ class CheckPage16kTest(unittest.TestCase):
         code, out, _ = self.check(fails=True)
         self.assertNotEqual(code, 0)
         self.assertEqual(out, "")
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_every_guard_of_the_android_workflow_runs_before_the_upload(self):
+        folder = SCRIPT.parent.parent / ".github/workflows"
+        guard = r"^ +python3 (tool/check_apk_\w+\.py)"
+        android = (folder / "android.yml").read_text(encoding="utf-8")
+        job = android[android.index("\n  apk:\n") :]
+        step = job[job.index("- name: Check sizes") :]
+        wanted = re.findall(guard, step[: step.index("sha256sum")], re.M)
+        self.assertIn("tool/check_apk_cases.py", wanted)
+
+        text = (folder / "page-16k.yml").read_text(encoding="utf-8")
+        before = text[: text.index("uses: actions/upload-artifact")]
+        self.assertEqual(sorted(re.findall(guard, before, re.M)), sorted(wanted))
+        self.assertIn("-gt 20000000", before)
 
 
 if __name__ == "__main__":
