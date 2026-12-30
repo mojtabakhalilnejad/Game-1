@@ -38,6 +38,8 @@ MAX_SAFE_INTEGER = 2**53 - 1
 MAX_JSON_DEPTH = 64
 # What the criteria of a score add up to, scoreTotal in the engine.
 SCORE_TOTAL = 100
+# The first engine that gives a score, so the least a scored case may ask for.
+SCORE_ENGINE_MIN = "0.1.1"
 # Nodes one action may pass through, maxAutomaticSteps in the engine.
 MAX_AUTOMATIC_STEPS = 1000
 BOUND_CODES = {"NUMBER_NOT_SAFE_INTEGER", "JSON_TOO_DEEP"}
@@ -702,6 +704,9 @@ def check_scoring(case, report):
     """What the loader requires of a rubric beyond the schema and references."""
     if "scoring" not in case:
         return
+    if parse_version(case["case"]["engine"]["min"]) < parse_version(SCORE_ENGINE_MIN):
+        report.add("SCORE_ENGINE_MIN", "case.engine.min",
+                   f"a scored case needs engine.min {SCORE_ENGINE_MIN} or higher")
     total = sum(c["points"] for c in criteria(case))
     if total != SCORE_TOTAL:
         report.add("SCORE_TOTAL", "scoring",
@@ -882,26 +887,29 @@ def explore(case, cap, report, trace=None, full=False):
     selected = set()  # (branch node id, case index) that ever won
 
     def best(state):
-        """holds(), for a score with no wrong answers and an all-correct report."""
+        """holds(), for a score with no wrong answers and, if the report is
+        still to be submitted, an all-correct one; a state judged at an ending
+        submitted none."""
         def met(c):
             if "all" in c:
                 return all(met(x) for x in c["all"])
             if "any" in c:
                 return any(met(x) for x in c["any"])
-            if "not" in c:
-                return not met(c["not"])
             if "wrong_answers_at_most" in c:
                 return c["wrong_answers_at_most"]["puzzle"] in state[4]
             if "report_correct" in c:
-                return True
+                return nodes[state[0]]["type"] == "puzzle"
+            # 'not' too: it holds no score conditions.
             return holds(c, state)
         return {c["id"] for c in criteria(case) if met(c["when"])}
 
     def judged(state):
-        """Whether a score can be decided on this state."""
+        """Whether a score can be decided on this state: a report about to be
+        submitted, or an ending of a run that submitted none. A submitted one,
+        right or wrong, is in the solved puzzles."""
         node = nodes[state[0]]
-        if not accusation_routes:
-            return node["type"] == "ending"
+        if node["type"] == "ending":
+            return not state[4] & accusation_routes.keys()
         return (node["type"] == "puzzle" and node["puzzle"] in accusation_routes
                 and node["puzzle"] not in state[4])
 
@@ -1077,7 +1085,7 @@ def explore(case, cap, report, trace=None, full=False):
 def check_score_reachable(case, met, report):
     """Full marks must be possible in one playthrough, not only one by one.
 
-    `met` holds, for each state a report can be made from, the criteria a
+    `met` holds, for each state a score can be decided on, the criteria a
     faultless player would meet there.
     """
     points = {c["id"]: c["points"] for c in criteria(case)}

@@ -232,12 +232,21 @@ class Compared {
   int deadEnds = 0;
   int softlocks = 0;
 
-  /// Whether some state a report can be made from meets every score criterion
-  /// for a player with no wrong answers and an all-correct report.
+  /// Whether some state a score can be decided on meets every criterion for a
+  /// player with no wrong answers who, if a report is still to be submitted,
+  /// gets all of it right.
   bool fullMarks = false;
+
+  /// Whether endings were reached with and without a report.
+  bool reportedEnding = false;
+  bool unreportedEnding = false;
 }
 
-bool _meetsAll(Scenario scenario, GameState state) => scenario.scoring!.sections
+bool _meetsAll(
+  Scenario scenario,
+  GameState state, {
+  required bool reportAhead,
+}) => scenario.scoring!.sections
     .expand((s) => s.criteria)
     .every(
       (c) => conditionHolds(
@@ -250,7 +259,7 @@ bool _meetsAll(Scenario scenario, GameState state) => scenario.scoring!.sections
           WrongAnswersAtMost(:final puzzle) => state.solvedPuzzles.contains(
             puzzle,
           ),
-          ReportCorrect() => true,
+          ReportCorrect() => reportAhead,
         },
       ),
     );
@@ -312,13 +321,21 @@ Compared compareWith(
     final from = key(state);
     String at() => 'at $from $context';
     final node = scenario.nodes[state.nodeId]!;
+    final reported = state.solvedPuzzles.any(
+      (id) => scenario.puzzles[id] is AccusationPuzzle,
+    );
+    if (node is EndingNode) {
+      reported ? result.reportedEnding = true : result.unreportedEnding = true;
+    }
     if (scenario.scoring != null) {
-      final reports = scenario.puzzles.values.any((p) => p is AccusationPuzzle);
-      final judged = reports
-          ? node is PuzzleNode &&
-                scenario.puzzles[node.puzzle] is AccusationPuzzle
-          : node is EndingNode;
-      if (judged && _meetsAll(scenario, state)) result.fullMarks = true;
+      final reportAhead =
+          !reported &&
+          node is PuzzleNode &&
+          scenario.puzzles[node.puzzle] is AccusationPuzzle;
+      if ((reportAhead || (node is EndingNode && !reported)) &&
+          _meetsAll(scenario, state, reportAhead: reportAhead)) {
+        result.fullMarks = true;
+      }
     }
     if (node is EndingNode) {
       endings[from] = node.ending;

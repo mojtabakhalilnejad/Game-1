@@ -47,14 +47,15 @@ A case may give a report card from 0 to 100, in the optional `scoring` of `case.
 ```
 
 - Points are whole numbers of at least 1 and add up to 100 over all sections. Section ids are unique, criterion ids are unique over the whole rubric. `met_key` and `missed_key` are optional. Raise `version` when the rubric changes.
-- `when` takes any condition, and two that only a score may use, also inside `all`, `any` and `not`:
+- Any change to `scoring` needs both a higher `scoring.version` and a new `case.version`. A score is worked out again from the save, so under an unchanged case version an old run would silently be scored with the new weights. `tools/validator/tests/test_rubric_versions.py` checks this for the bundled cases.
+- `when` takes any condition, and two that only a score may use, also inside `all` and `any` but never inside `not`, at any depth: full marks are checked for a faultless run, so doing better may not lose points.
   - `{"wrong_answers_at_most": {"puzzle": id, "count": 1}}`: the puzzle is solved and got at most that many wrong answers. Refused input and hints never count. Not for an accusation.
   - `{"report_correct": ["field_id"]}`: the submitted report has these fields right.
 - A scored case has at most one accusation puzzle.
-- Every other condition is judged on the state just before the report was submitted, so what an ending reveals never scores. A run that submitted none is judged at its ending.
-- 100 must be possible in one playthrough (`SCORE_UNREACHABLE`): two criteria that exclude each other are an error.
+- Every other condition is judged on the state just before the report was submitted, so what an ending reveals never scores. A run that submitted none is judged at its ending, where `report_correct` is never met.
+- 100 must be possible in one playthrough (`SCORE_UNREACHABLE`): two criteria that exclude each other are an error. That playthrough may end with or without a report.
 - No score is given before an ending, or when part of the run was played on another case or engine version.
-- A case with `scoring` sets `engine.min` to 0.1.1 or higher.
+- A case with `scoring` sets `engine.min` to 0.1.1 or higher (`SCORE_ENGINE_MIN`); the loader refuses it otherwise.
 
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:

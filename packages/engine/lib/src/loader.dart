@@ -186,6 +186,9 @@ Map<String, T> _byId<T>(List<T> items, String Function(T) id, String path) {
 
 const _imageSuffixes = ['.webp', '.png', '.jpg', '.jpeg'];
 
+/// The first engine that gives a score.
+const _scoreEngineMin = '0.1.1';
+
 class _Loader {
   _Loader(this.engine);
 
@@ -452,7 +455,8 @@ class _Loader {
     o.has('asset') ? o.ref('asset', 'assets') : null,
   );
 
-  /// With [score], the conditions of a score criterion are allowed too.
+  /// With [score], the conditions of a score criterion are allowed too, but
+  /// not inside `not`: a score assumes that doing better never loses points.
   Condition _condition(Object? json, String path, {bool score = false}) {
     final o = _Obj(json, path, refs);
     final Condition result;
@@ -463,7 +467,7 @@ class _Loader {
     } else if (o.has('any')) {
       result = AnyOf(o.list('any', inner, min: 1));
     } else if (o.has('not')) {
-      result = Not(inner(o.take('not'), o.at('not')));
+      result = Not(_condition(o.take('not'), o.at('not')));
     } else if (score && o.has('wrong_answers_at_most')) {
       final wrong = o.object('wrong_answers_at_most');
       final count = wrong.value<int>('count');
@@ -554,6 +558,13 @@ class _Loader {
   void _checkScoring(Scenario s) {
     final scoring = s.scoring;
     if (scoring == null) return;
+    if (compareVersions(s.info.engineMin, _scoreEngineMin) < 0) {
+      _fail(
+        ScenarioError.invalidValue,
+        'case.engine.min',
+        'a scored case needs engine.min $_scoreEngineMin or higher',
+      );
+    }
     final accusations = s.puzzles.values.whereType<AccusationPuzzle>().toList();
     if (accusations.length > 1) {
       _fail(

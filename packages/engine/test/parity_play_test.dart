@@ -48,7 +48,7 @@ void main() {
             .cast<Map<String, Object?>>();
     var states = 0, transitions = 0, compared = 0;
     var stuck = 0, trapped = 0, finished = 0;
-    var fullMarks = 0, noFullMarks = 0;
+    var fullMarks = 0, noFullMarks = 0, bothRoutes = 0;
     final reasons = <String, int>{};
     for (final item in generated) {
       if (item['skipped'] == true) continue;
@@ -120,6 +120,7 @@ void main() {
         );
         if (scenario.scoring != null) {
           result.fullMarks ? fullMarks++ : noFullMarks++;
+          if (result.reportedEnding && result.unreportedEnding) bothRoutes++;
           expect(
             codes.contains('SCORE_UNREACHABLE'),
             !result.fullMarks,
@@ -132,7 +133,8 @@ void main() {
       'parity random: $compared of $seeds packages, $states states, '
       '$transitions transitions; with endings $finished, dead ends $stuck, '
       'softlocks $trapped; refusals $reasons; '
-      'full marks possible $fullMarks, not $noFullMarks',
+      'full marks possible $fullMarks, not $noFullMarks; '
+      'scored with and without a report $bothRoutes',
     );
     // The generator must keep producing every kind of case.
     expect(compared, greaterThan(seeds * 0.95));
@@ -148,5 +150,6 @@ void main() {
     expect(finished, greaterThan(100));
     expect(fullMarks, greaterThan(10));
     expect(noFullMarks, greaterThan(10));
+    expect(bothRoutes, greaterThan(10));
   }, timeout: const Timeout.factor(4));
 }
