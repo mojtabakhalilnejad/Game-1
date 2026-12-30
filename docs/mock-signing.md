@@ -36,7 +36,10 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
   in this rehearsal only. It shows that the tools work and that saves survive an
   update of the same code, not that your key or setup does, and nothing about a
   store's signing or an update from an older version. `sign-mock` waits for all
-  three.
+  three. The rehearsal reads only `REHEARSAL_KEYSTORE_BASE64`, `REHEARSAL_KEYSTORE_PASSWORD`
+  and `REHEARSAL_CERT_SHA256`, and refuses the `MOCK_*` variables and the fixed
+  mock certificate. Every APK's manifest names its flavor, so a renamed bazaar
+  or myket APK is refused.
 
 Anyone who can see the repository's runs can download a signed APK. That gives
 them no way to sign their own.

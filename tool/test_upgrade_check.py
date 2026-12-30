@@ -207,6 +207,20 @@ class CompareTest(unittest.TestCase):
     def test_same_key_and_higher_code(self):
         self.assertTrue(self.compare())
 
+    def test_the_old_build_needs_no_flavor_marker(self):
+        # An older mock APK has none: no APK's manifest is judged here.
+        judged = AssertionError("the manifest was checked")
+        with (
+            mock.patch.object(
+                upgrade.sign_mock.check_apk_manifest, "problems_in",
+                side_effect=judged,
+            ),
+            mock.patch.object(
+                upgrade.sign_mock, "check_identity", side_effect=judged
+            ),
+        ):  # fmt: skip
+            self.assertTrue(self.compare())
+
     def test_rotated_key_cannot_be_checked(self):
         self.assertFalse(self.compare(old="cd" * 32))
 
@@ -239,6 +253,34 @@ class RehearsalRunTest(unittest.TestCase):
                 self.assertEqual(upgrade.main(argv), code)
             self.assertIn(words, out.getvalue())
             self.assertNotIn("PASS", out.getvalue())
+
+
+class RehearsalCertificateTest(unittest.TestCase):
+    def test_each_mode_reads_its_own_certificate_and_refuses_the_others(self):
+        own = {"MOCK_CERT_SHA256": CERT}
+        rehearsal = {"REHEARSAL_CERT_SHA256": CERT}
+        fixed = {"REHEARSAL_CERT_SHA256": upgrade.sign_mock.MOCK_CERT}
+        for env, options, words in (
+            (own, ["--rehearsal"], "refuses to run with MOCK_CERT_SHA256"),
+            (own | rehearsal, ["--rehearsal"], "refuses to run"),
+            (rehearsal, [], "refuses to run with REHEARSAL_CERT_SHA256"),
+            (own | rehearsal, [], "refuses to run"),
+            (fixed, ["--rehearsal"], "fixed mock certificate"),
+            ({}, ["--rehearsal"], "REHEARSAL_CERT_SHA256 is unset"),
+        ):
+            out = io.StringIO()
+            with (
+                tempfile.TemporaryDirectory() as temporary,
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(upgrade.smoke, "use_emulator"),
+                mock.patch.object(upgrade, "compare_builds") as compare,
+                contextlib.redirect_stderr(out),
+            ):
+                argv = ["run", "--old", "a", "--new", "b", "--old-source", str(ROOT),
+                        "--out", temporary, *options]  # fmt: skip
+                self.assertEqual(upgrade.main(argv), 1, env)
+            self.assertIn(words, out.getvalue())
+            compare.assert_not_called()
 
 
 class FlavorTest(unittest.TestCase):

@@ -41,8 +41,8 @@ if args[0] == "sign":
     with (here / "signed.jsonl").open("a") as file:
         file.write(json.dumps({
             "args": args,
-            "secret": "MOCK_KEYSTORE_BASE64" in os.environ,
-            "password": os.environ.get("MOCK_KEYSTORE_PASSWORD"),
+            "secret": any(k.endswith("KEYSTORE_BASE64") for k in os.environ),
+            "password": os.environ.get(args[args.index("--ks-pass") + 1][4:]),
             "mode": stat.S_IMODE(keystore.stat().st_mode),
             "key": keystore.read_bytes().decode("latin-1"),
         }) + "\n")
@@ -80,6 +80,7 @@ config = json.loads((pathlib.Path(__file__).parent / "config.json").read_text())
 with zipfile.ZipFile(sys.argv[-1]) as apk:
     if "number" in apk.namelist():
         config.setdefault("number", int(apk.read("number")))
+    marked = apk.read("flavor").decode() if "flavor" in apk.namelist() else None
 abi, flavor = pathlib.Path(sys.argv[-1]).name[len("app-"):-len("-release.apk")].rsplit("-", 1)
 ids = {"mock": "ir.gameone.game_app.mock"}
 package = config.get("package", ids.get(flavor, "ir.gameone.game_app"))
@@ -92,6 +93,11 @@ if "xmltree" in sys.argv:
     print('        E: meta-data (line=4)')
     for name, number, value in (("name", "0x01010003", "ir.gameone.game_app.BUILD_COMMIT"),
                                 ("value", "0x01010024", sha)):
+        print('          A: %s%s(%s)="%s" (Raw: "%s")' % (android, name, number, value, value))
+    built = marked or flavor
+    print('        E: meta-data (line=5)')
+    for name, number, value in (("name", "0x01010003", "ir.gameone.game_app.STORE_FLAVOR"),
+                                ("value", "0x01010024", built)):
         print('          A: %s%s(%s)="%s" (Raw: "%s")' % (android, name, number, value, value))
     sys.exit()
 offset = {"armeabi-v7a": 1000, "arm64-v8a": 2000, "x86_64": 4000}[abi]
@@ -110,10 +116,13 @@ def library(abi, sha=SHA):
 
 
 def make_apk(path, certificate=DEBUG, dn="C=US, O=Android, CN=Android Debug",
-             files=None):  # fmt: skip
-    """files replaces the native libraries: [(name, bytes), ...]."""
+             files=None, flavor=None):  # fmt: skip
+    """files replaces the native libraries: [(name, bytes), ...]. flavor is the
+    one in the manifest, else the file name's."""
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as apk:
         apk.writestr("classes.dex", "plumless")
+        if flavor:
+            apk.writestr("flavor", flavor)
         for name, data in [library(abi_of(path))] if files is None else files:
             apk.writestr(name, data)
         apk.writestr("META-INF/FAKE.SF", f"{certificate}\n{dn}")
@@ -171,6 +180,15 @@ class Fakes(unittest.TestCase):
         with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
             code = sign_mock.main(argv)
         return code, text.getvalue()
+
+    @contextlib.contextmanager
+    def rehearsal(self, **changes):
+        """The environment of a rehearsal: REHEARSAL_* and no MOCK_* key."""
+        with mock.patch.dict(os.environ):
+            for name in [n for n in os.environ if n.startswith("MOCK_")]:
+                os.environ["REHEARSAL_" + name[len("MOCK_") :]] = os.environ.pop(name)
+            os.environ.update(changes)
+            yield
 
     def calls(self):
         path = self.tools / "signed.jsonl"
@@ -327,7 +345,10 @@ class RehearsalStepTest(Fakes):
                     apk.writestr(*library(abi, SHA if flavor == "mock" else ""))
                     apk.writestr("number", str(number))
                     apk.writestr("META-INF/FAKE.SF", f"{DEBUG}\nCN=Android Debug")
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
+        env = {
+            k: v for k, v in os.environ.items()
+            if not k.startswith(("MOCK_", "REHEARSAL_"))
+        }  # fmt: skip
         env.update(RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "output"))
         env["FLAVOR"] = flavor
         done = subprocess.run(
@@ -372,10 +393,32 @@ class StoreFlavorTest(Fakes):
             self.store(flavor)
             shutil.rmtree(self.out, ignore_errors=True)
             for action in ("sign", "verify"):
-                code, said = self.main(action, "--rehearsal", "--flavor", flavor)
+                with self.rehearsal():
+                    code, said = self.main(action, "--rehearsal", "--flavor", flavor)
                 self.assertEqual(code, 0, said)
             self.assertIn("REHEARSAL", said)
             self.assertNotIn("Owner test APK", said)
+
+    def test_an_apk_of_another_flavor_under_this_name_is_refused(self):
+        for flavor, built in (
+            ("bazaar", "myket"),
+            ("myket", "bazaar"),
+            ("mock", "bazaar"),
+        ):
+            shutil.rmtree(self.source)
+            self.source.mkdir()
+            for abi in sign_mock.ABIS:
+                make_apk(self.source / sign_mock.apk_name(abi, flavor), flavor=built)
+            self.configure(package=sign_mock.check_apk_manifest.PACKAGES[flavor])
+            with self.rehearsal():
+                code, said = self.main("sign", "--rehearsal", "--flavor", flavor)
+            self.assertEqual(code, 1, said)
+            self.assertIn(f"built as flavor '{built}'", said)
+            self.assertFalse((self.tools / "signed.jsonl").exists())
+            if flavor == "mock":
+                code, said = self.main("sign")
+                self.assertEqual(code, 1, said)
+                self.assertIn("built as flavor", said)
 
     def test_without_rehearsal_no_store_apk_is_signed_or_verified(self):
         for flavor in ("bazaar", "myket"):
@@ -403,16 +446,78 @@ class StoreFlavorTest(Fakes):
             ("built from commit", {"commit": "f" * 40}),
         ):
             self.configure(**config)
-            code, said = self.main("sign", "--rehearsal", "--flavor", "bazaar")
+            with self.rehearsal():
+                code, said = self.main("sign", "--rehearsal", "--flavor", "bazaar")
             self.assertEqual(code, 1, said)
             self.assertIn(reason, said)
             self.assertFalse((self.tools / "signed.jsonl").exists())
 
     def test_one_flavor_is_not_taken_for_another(self):
         self.store("bazaar")
-        code, said = self.main("sign", "--rehearsal", "--flavor", "myket")
+        with self.rehearsal():
+            code, said = self.main("sign", "--rehearsal", "--flavor", "myket")
         self.assertEqual(code, 1)
         self.assertIn("must hold exactly", said)
+
+
+class RehearsalEnvironmentTest(Fakes):
+    """A rehearsal and the fixed mock key never meet."""
+
+    def nothing_signed(self):
+        self.assertFalse((self.tools / "signed.jsonl").exists())
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_a_rehearsal_refuses_the_mock_variables(self):
+        for name in (
+            "MOCK_KEYSTORE_BASE64",
+            "MOCK_KEYSTORE_PASSWORD",
+            "MOCK_KEYSTORE_OTHER",
+            "MOCK_CERT_SHA256",
+        ):
+            for value in ("x", ""):
+                for action in ("sign", "verify"):
+                    with self.rehearsal(**{name: value}):
+                        code, said = self.main(action, "--rehearsal")
+                    self.assertEqual(code, 1, said)
+                    self.assertIn(f"refuses to run with {name} set", said)
+                self.nothing_signed()
+
+    def test_a_rehearsal_does_not_take_the_mock_variables_instead(self):
+        code, said = self.main("sign", "--rehearsal")
+        self.assertEqual(code, 1, said)
+        self.assertIn("refuses to run", said)
+        self.nothing_signed()
+
+    def test_without_rehearsal_the_rehearsal_variables_are_refused(self):
+        for name in (
+            "REHEARSAL_KEYSTORE_BASE64",
+            "REHEARSAL_KEYSTORE_PASSWORD",
+            "REHEARSAL_CERT_SHA256",
+        ):
+            for action in ("sign", "verify"):
+                with mock.patch.dict(os.environ, {name: "x"}):
+                    code, said = self.main(action)
+                self.assertEqual(code, 1, said)
+                self.assertIn(f"refuses to run with {name} set", said)
+            self.nothing_signed()
+
+    def test_the_fixed_mock_certificate_is_no_rehearsals(self):
+        with self.rehearsal(REHEARSAL_CERT_SHA256=sign_mock.MOCK_CERT):
+            code, said = self.main("verify", "--rehearsal")
+            self.assertEqual(code, 1, said)
+            self.assertIn("must not use the fixed mock certificate", said)
+            with self.assertRaisesRegex(sign_mock.Failed, "fixed mock"):
+                sign_mock.expected_certificate(True)
+        # Signing needs no expected certificate, so it looks at what it made.
+        self.configure(cert=sign_mock.MOCK_CERT)
+        with self.rehearsal():
+            code, said = self.main("sign", "--rehearsal")
+        self.assertEqual(code, 1, said)
+        self.assertIn("given the fixed mock key", said)
+        self.assertEqual(list(self.out.iterdir()), [])
+        self.assertEqual(list(self.work.iterdir()), [])
+        # The real signing is as before.
+        self.assertEqual(self.main("sign")[0], 0)
 
 
 class VerifyTest(Fakes):
@@ -501,8 +606,9 @@ class VerifyTest(Fakes):
         self.assertEqual(sign_mock.MAX_BYTES, 20_000_000)
 
     def test_a_rehearsal_is_never_called_an_owner_apk(self):
-        self.assertEqual(self.main("sign", "--rehearsal")[0], 0)
-        code, said = self.main("verify", "--rehearsal")
+        with self.rehearsal():
+            self.assertEqual(self.main("sign", "--rehearsal")[0], 0)
+            code, said = self.main("verify", "--rehearsal")
         self.assertEqual(code, 0, said)
         for text in (said, (self.dir / "summary").read_text()):
             self.assertIn("REHEARSAL", text)
@@ -655,7 +761,11 @@ MANIFEST = (
     '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
     'package="ir.gameone.game_app.mock" android:versionCode="{}" '
     'android:versionName="0.1.0"><uses-sdk android:minSdkVersion="24" '
-    'android:targetSdkVersion="36"/><application android:hasCode="false"/></manifest>'
+    'android:targetSdkVersion="36"/><application android:hasCode="false">'
+    '<meta-data android:name="ir.gameone.game_app.BUILD_COMMIT" '
+    f'android:value="{SHA}"/>'
+    '<meta-data android:name="ir.gameone.game_app.STORE_FLAVOR" '
+    'android:value="mock"/></application></manifest>'
 )
 
 

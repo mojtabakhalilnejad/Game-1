@@ -407,20 +407,20 @@ jobs:
           encoded=$(cat "$work/key/keystore.base64")
           echo "::add-mask::$password"
           echo "::add-mask::$encoded"
-          MOCK_CERT_SHA256=$(cat "$work/key/certificate.sha256")
-          export MOCK_CERT_SHA256
+          REHEARSAL_CERT_SHA256=$(cat "$work/key/certificate.sha256")
+          export REHEARSAL_CERT_SHA256
           for which in old new; do
             number=$BUILD_NUMBER
             if [ "$which" = new ]; then number=$((BUILD_NUMBER + 1)); fi
-            BUILD_NUMBER=$number MOCK_KEYSTORE_BASE64=$encoded \
-              MOCK_KEYSTORE_PASSWORD=$password \
+            BUILD_NUMBER=$number REHEARSAL_KEYSTORE_BASE64=$encoded \
+              REHEARSAL_KEYSTORE_PASSWORD=$password \
               python3 tool/sign_mock.py sign --rehearsal --flavor "$FLAVOR" \
               --in "$RUNNER_TEMP/$which" --out "$RUNNER_TEMP/signed-$which" \
               --work "$work"
             BUILD_NUMBER=$number python3 tool/sign_mock.py verify --rehearsal --flavor "$FLAVOR" \
               --in "$RUNNER_TEMP/$which" --out "$RUNNER_TEMP/signed-$which"
           done
-          echo "certificate=$MOCK_CERT_SHA256" >>"$GITHUB_OUTPUT"
+          echo "certificate=$REHEARSAL_CERT_SHA256" >>"$GITHUB_OUTPUT"
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -433,7 +433,7 @@ jobs:
       - name: Rehearse the update over a saved game
         timeout-minutes: 32
         env:
-          MOCK_CERT_SHA256: ${{ steps.sign.outputs.certificate }}
+          REHEARSAL_CERT_SHA256: ${{ steps.sign.outputs.certificate }}
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/upgrade_check.py run --rehearsal --flavor "$FLAVOR" \

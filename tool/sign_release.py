@@ -41,7 +41,7 @@ import sign_mock
 from sign_mock import Failed
 
 # The certificate of the mock key, which CI holds. It never signs a store build.
-MOCK_CERT = "e6a749389b06468d9df4579c1af04c92dbf1a4c66028c22b02420b77aea12f96"
+MOCK_CERT = sign_mock.MOCK_CERT
 # Version code order: armeabi-v7a is build + 1000, arm64-v8a is build + 2000.
 ABIS = ("armeabi-v7a", "arm64-v8a")
 FLAVORS = ("bazaar", "myket")

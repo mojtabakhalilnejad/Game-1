@@ -19,7 +19,9 @@ emulator named by --serial or ANDROID_SERIAL and verified. With the default
 APK, plays case 1 to the middle, installs the new one over it with
 `adb install -r`, checks that the game is still there and plays it to the end.
 --old-source is a checkout of the old build's commit (scenarios and
-app/lib/ui/strings.dart). MOCK_CERT_SHA256 is the expected certificate.
+app/lib/ui/strings.dart). MOCK_CERT_SHA256 is the expected certificate, with
+--rehearsal REHEARSAL_CERT_SHA256 (the variables of sign_mock.py, refused the
+same way).
 
 After the ending it checks the personal record (ADR 0003) through the app and,
 as root, on the disk: the save has the new build's format, the report and the
@@ -1282,7 +1284,7 @@ def run(args):
 
     smoke.use_emulator(args.serial)
     args.out.mkdir(parents=True, exist_ok=True)
-    expected = sign_mock.expected_certificate()
+    expected = sign_mock.expected_certificate(args.rehearsal)
     if not compare_builds(args.old, args.new, expected):
         if args.rehearsal:
             raise Failed("the two rehearsal APKs have different signers")
