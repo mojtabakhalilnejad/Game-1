@@ -36,8 +36,9 @@ class _IntroScreenState extends State<IntroScreen> {
 
   /// Each page starts at its top. A tap or a back press counts for the page
   /// it was made on: a second one before the next frame does nothing.
-  void _turn({required int from, required int to}) {
-    if (_page != from) return;
+  void _turn({required int from, required int to, required int count}) {
+    // Back can be reported as not popped on the first page too.
+    if (_page != from || to < 0 || to >= count) return;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() => _page = to);
   }
@@ -112,7 +113,7 @@ class _IntroScreenState extends State<IntroScreen> {
     return PopScope(
       canPop: page == 0,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) _turn(from: page, to: page - 1);
+        if (!popped) _turn(from: page, to: page - 1, count: pages.length);
       },
       child: Scaffold(
         appBar: const GameAppBar(title: Strings.help),
@@ -162,7 +163,11 @@ class _IntroScreenState extends State<IntroScreen> {
                     FilledButton(
                       onPressed: last
                           ? _leave
-                          : () => _turn(from: page, to: page + 1),
+                          : () => _turn(
+                              from: page,
+                              to: page + 1,
+                              count: pages.length,
+                            ),
                       child: Text(
                         !last
                             ? Strings.introNext

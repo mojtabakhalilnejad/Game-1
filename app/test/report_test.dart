@@ -462,6 +462,20 @@ void main() {
       expect(find.text(Strings.startCase), findsOneWidget);
     });
 
+    testWidgets('a back refused on the first page stays there', (tester) async {
+      await intro1(tester);
+      // As when something else on the route blocks the pop.
+      final scope = tester.widget(
+        find.descendant(
+          of: intro,
+          matching: find.byWidgetPredicate((w) => w is PopScope),
+        ),
+      );
+      (scope as PopScope).onPopInvokedWithResult!(false, null);
+      await tester.pumpAndSettle();
+      onPage(tester, 1);
+    });
+
     for (final (name, first, second) in [
       ('skip twice', Strings.introSkip, Strings.introSkip),
       ('next, then skip', Strings.introNext, Strings.introSkip),
