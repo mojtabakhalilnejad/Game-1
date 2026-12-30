@@ -73,9 +73,18 @@ probe (ask_read) that ends with exit 255 and nothing on stdout or stderr is aske
 again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verified
 the same serial once more. If that fails, nothing more is sent to the device and
 the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
-them. The same holds for this file's commands that change the device but are
-safe to repeat and are not measured (repeat(): rm -f, touch, sync, am
-force-stop). No other command that changes the device is repeated (nor pm
+them. The same holds for these commands of this file, which change the device
+but are safe to repeat and are not measured (repeat(): touch, sync, am
+force-stop).
+
+The two `rm -f` calls are stricter (remove_files(), which takes only REMOTE_APK
+and STOP). After a silent one the serial is verified again and a read-only probe
+asks of each file whether it is "present" or "absent"; any other answer is not
+absent. All absent is success, with a MEASURE-RETRY line. A file still there is
+removed once more, then probed again. If it stays, a probe gives no valid answer
+or the emulator cannot be verified, the failure names the first one.
+
+No other command that changes the device is repeated (nor pm
 install or an app start), except `adb root` before anything is installed
 (smoke.become_root(), which prints ROOT-RETRY).
 The results are printed at the end and written to DIR/results.json.
@@ -274,6 +283,25 @@ def ask(parse, *command, timeout=60):
     )
 
 
+def verify_again(silent):
+    """Verifies the serial in use again after silent, or fails the run.
+
+    A refusal leaves smoke without a device, so nothing more is sent.
+    """
+    # Never None here (ask() needs it), so no other device can be chosen.
+    serial = smoke._serial
+    try:
+        smoke.use_emulator(serial)
+    except smoke.NotVerified as refused:
+        gave_up = (
+            f"{silent}; not asked again, {serial} could not be verified "
+            f"again: {refused.reason}"
+        )
+        unanswered.append(gave_up)
+        print(f"FAILED: {gave_up}", file=sys.stderr, flush=True)
+        raise smoke.SmokeFailure(gave_up)
+
+
 def ask_read(parse, *command, timeout=60):
     """ask() for a command safe to repeat: one with no answer is asked again.
 
@@ -302,18 +330,7 @@ def ask_read(parse, *command, timeout=60):
                 unanswered.append(gave_up)
                 raise smoke.SmokeFailure(gave_up)
             time.sleep(READ_PAUSE)
-            # Never None here (ask() needs it), so no other device can be chosen.
-            serial = smoke._serial
-            try:
-                smoke.use_emulator(serial)
-            except smoke.NotVerified as refused:
-                gave_up = (
-                    f"{silent}; not asked again, {serial} could not be verified "
-                    f"again: {refused.reason}"
-                )
-                unanswered.append(gave_up)
-                print(f"FAILED: {gave_up}", file=sys.stderr, flush=True)
-                raise smoke.SmokeFailure(gave_up)
+            verify_again(silent)
             retries += 1
             print(
                 f"MEASURE-RETRY {name}: exit 255 and no output, asking again "
@@ -325,6 +342,55 @@ def ask_read(parse, *command, timeout=60):
 def repeat(*command):
     """Runs a command that may run twice and whose output does not matter."""
     return ask_read(lambda output: True, *command)
+
+
+def is_there(path):
+    """Whether path exists on the device; only a definite answer counts."""
+    answers = {"present": True, "absent": False}
+    return ask_read(
+        lambda output: answers.get(output.strip()),
+        f"if [ -e {path} ]; then echo present; else echo absent; fi",
+    )
+
+
+def remove_files(*paths):
+    """`rm -f` of REMOTE_APK and STOP only; see above for a silent one."""
+    if not paths or any(path not in (REMOTE_APK, STOP) for path in paths):
+        raise ValueError(f"not a fixed path of this script: {paths!r}")
+
+    def remove(targets):
+        ask(lambda output: True, "rm", "-f", *targets)
+
+    try:
+        remove(paths)
+        return
+    except Silent as silent:
+        first = silent
+    verify_again(first)
+    try:
+        left = [path for path in paths if is_there(path)]
+        if left:
+            print(
+                f"MEASURE-RETRY rm -f {' '.join(left)}: exit 255 and no output, "
+                "still present, removing once more",
+                flush=True,
+            )
+            try:
+                remove(left)
+            except Silent as silent:
+                verify_again(silent)
+            left = [path for path in left if is_there(path)]
+    except smoke.SmokeFailure as failure:
+        raise smoke.SmokeFailure(f"{first}; then: {failure}")
+    if left:
+        raise smoke.SmokeFailure(
+            f"{first}; still present after a second rm -f: {' '.join(left)}"
+        )
+    print(
+        f"MEASURE-RETRY rm -f {' '.join(paths)}: exit 255 and no output, "
+        "checked: absent",
+        flush=True,
+    )
 
 
 def attempt(problems, what, action, *args, **kwargs):
@@ -612,7 +678,7 @@ def install(apk, out, device, package, problems, update=False):
     """
     name = "update" if update else "install"
     smoke.adb("push", str(apk), REMOTE_APK, timeout=120)
-    repeat("rm", "-f", STOP)
+    remove_files(STOP)
     # What earlier installs left held: its release would distort "kept".
     held_before = look(package, f"{out.name} {name}, before", quiet=True).get("held")
     before = attempt(problems, f"{name}, free space before", read_free, device)
@@ -666,7 +732,7 @@ def install(apk, out, device, package, problems, update=False):
             print(f"MEASURE-DIAG {out.name} {name}: settled unknown: {failure}")
     later = look(package, f"{out.name} {name}, settled")
     # Only now: the copy is in every free space reading above, so it cancels out.
-    attempt(problems, f"{name}, cleanup", repeat, "rm", "-f", REMOTE_APK, STOP)
+    attempt(problems, f"{name}, cleanup", remove_files, REMOTE_APK, STOP)
     seen = attempt(problems, f"{name}, samples", read_samples, samples_file, device)
     complete = None not in (before, after, seen)
     kept = None if None in (before, after) else before - after
