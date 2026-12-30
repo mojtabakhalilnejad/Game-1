@@ -1,0 +1,510 @@
+"""Fake build tools, so that signing runs without an Android SDK; the last class
+uses the real ones and throwaway keys, where they are (CI)."""
+
+import base64
+import contextlib
+import fnmatch
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from unittest import mock
+
+import sign_mock
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CERT = "ab" * 32
+DEBUG = "cd" * 32
+PASSWORD = "throwaway-password-0123"
+KEYSTORE = b"not a real keystore"
+
+# Signs by adding META-INF/FAKE.SF naming the certificate; verifies by reading it.
+FAKE_APKSIGNER = r'''
+import json, os, pathlib, stat, sys, zipfile
+
+here = pathlib.Path(__file__).parent
+config = json.loads((here / "config.json").read_text())
+args = sys.argv[1:]
+if args[0] == "sign":
+    keystore = pathlib.Path(args[args.index("--ks") + 1])
+    with (here / "signed.jsonl").open("a") as file:
+        file.write(json.dumps({
+            "args": args,
+            "secret": "MOCK_KEYSTORE_BASE64" in os.environ,
+            "password": os.environ.get("MOCK_KEYSTORE_PASSWORD"),
+            "mode": stat.S_IMODE(keystore.stat().st_mode),
+            "key": keystore.read_bytes().decode("latin-1"),
+        }) + "\n")
+    if config.get("sign_fails"):
+        sys.exit("bad password " + os.environ["MOCK_KEYSTORE_PASSWORD"])
+    out = args[args.index("--out") + 1]
+    with zipfile.ZipFile(args[-1]) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            if info.filename != "META-INF/FAKE.SF":
+                data = source.read(info)
+                if info.filename == config.get("alter"):
+                    data += b"!"
+                target.writestr(info, data)
+        target.writestr("META-INF/FAKE.SF", config["cert"] + "\n" + config["dn"])
+else:
+    with zipfile.ZipFile(args[-1]) as apk:
+        cert, dn = apk.read("META-INF/FAKE.SF").decode().split("\n")
+    print("Verifies")
+    print("Verified using v1 scheme (JAR signing): false")
+    print("Verified using v2 scheme (APK Signature Scheme v2): " + config.get("v2", "true"))
+    print("Number of signers: " + config.get("signers", "1"))
+    print("Signer #1 certificate DN: " + dn)
+    print("Signer #1 certificate SHA-256 digest: " + cert)
+    print("Signer #1 public key SHA-256 digest: " + "ef" * 32)
+    print("Source Stamp Signer certificate SHA-256 digest: " + "12" * 32)
+'''
+FAKE_AAPT2 = r'''
+import json, pathlib, sys, zipfile
+
+config = json.loads((pathlib.Path(__file__).parent / "config.json").read_text())
+with zipfile.ZipFile(sys.argv[-1]) as apk:
+    if "number" in apk.namelist():
+        config.setdefault("number", int(apk.read("number")))
+abi = pathlib.Path(sys.argv[-1]).name[len("app-"):-len("-mock-release.apk")]
+offset = {"armeabi-v7a": 1000, "arm64-v8a": 2000, "x86_64": 4000}[abi]
+print("package: name='%s' versionCode='%d' versionName='0.1.0' x='y'"
+      % (config.get("package", "ir.gameone.game_app.mock"), offset + config.get("number", 7)))
+'''
+
+
+def make_apk(path, certificate=DEBUG, dn="C=US, O=Android, CN=Android Debug"):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as apk:
+        apk.writestr("classes.dex", path.name)
+        apk.writestr("META-INF/FAKE.SF", f"{certificate}\n{dn}")
+
+
+class Fakes(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = pathlib.Path(folder.name)
+        self.tools = self.dir / "sdk/build-tools" / sign_mock.BUILD_TOOLS
+        self.tools.mkdir(parents=True)
+        for name, text in (
+            ("apksigner", FAKE_APKSIGNER),
+            ("aapt2", FAKE_AAPT2),
+            ("zipalign", ""),
+        ):
+            path = self.tools / name
+            path.write_text(f"#!{sys.executable} -IS\n{text}")
+            path.chmod(0o755)
+        self.configure()
+        self.source, self.out, self.work = (self.dir / n for n in ("in", "out", "work"))
+        self.source.mkdir()
+        self.work.mkdir()
+        for abi in sign_mock.ABIS:
+            make_apk(self.source / sign_mock.apk_name(abi))
+        for patch in (
+            mock.patch.dict(
+                os.environ,
+                {
+                    "ANDROID_HOME": str(self.dir / "sdk"),
+                    "MOCK_KEYSTORE_BASE64": base64.b64encode(KEYSTORE).decode() + "\n",
+                    "MOCK_KEYSTORE_PASSWORD": PASSWORD + "\n",
+                    "MOCK_CERT_SHA256": CERT,
+                    "BUILD_NUMBER": "7",
+                    "GITHUB_STEP_SUMMARY": str(self.dir / "summary"),
+                },
+            ),
+            mock.patch.object(sign_mock.check_apk_billing, "check", return_value=[]),
+            mock.patch.object(sign_mock.check_apk_native, "check", return_value=[]),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def configure(self, **changes):
+        config = {"cert": CERT, "dn": "CN=mock test only - not for release"}
+        (self.tools / "config.json").write_text(json.dumps({**config, **changes}))
+
+    def main(self, action, *options):
+        text = io.StringIO()
+        argv = [action, "--in", str(self.source), "--out", str(self.out), *options]
+        if action == "sign":
+            argv += ["--work", str(self.work)]
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            code = sign_mock.main(argv)
+        return code, text.getvalue()
+
+    def calls(self):
+        path = self.tools / "signed.jsonl"
+        return [json.loads(x) for x in path.read_text().splitlines()]
+
+
+class SignTest(Fakes):
+    def test_signs_all_three_and_leaves_no_secret_behind(self):
+        code, said = self.main("sign")
+        self.assertEqual(code, 0, said)
+        calls = self.calls()
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            self.assertEqual(call["mode"], 0o600)
+            self.assertEqual(call["key"], KEYSTORE.decode())
+            self.assertEqual(call["password"], PASSWORD)
+            self.assertFalse(call["secret"])
+            self.assertNotIn(PASSWORD, " ".join(call["args"]))
+            self.assertIn("env:MOCK_KEYSTORE_PASSWORD", call["args"])
+        self.assertEqual(list(self.work.iterdir()), [])
+        self.assertNotIn(PASSWORD, said)
+
+    def test_a_failure_removes_the_keystore_and_hides_the_password(self):
+        self.configure(sign_fails=True)
+        code, said = self.main("sign")
+        self.assertEqual(code, 1)
+        self.assertIn("bad password ***", said)
+        self.assertNotIn(PASSWORD, said)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_missing_or_broken_secrets(self):
+        for name, value in (
+            ("MOCK_KEYSTORE_BASE64", ""),
+            ("MOCK_KEYSTORE_PASSWORD", " "),
+            ("MOCK_KEYSTORE_BASE64", "%%%"),
+        ):
+            with mock.patch.dict(os.environ, {name: value}):
+                code, said = self.main("sign")
+                self.assertEqual(code, 1)
+                self.assertIn(name, said)
+
+    def test_only_mock_apks_without_billing_are_signed(self):
+        with mock.patch.object(
+            sign_mock.check_apk_billing, "check", return_value=["contains bazaar SDK"]
+        ):
+            self.assertEqual(self.main("sign")[0], 1)
+        (self.source / "app-x86_64-bazaar-release.apk").write_bytes(b"x")
+        code, said = self.main("sign")
+        self.assertEqual(code, 1)
+        self.assertIn("must hold exactly", said)
+
+
+    def test_identity_is_checked_before_the_key_is_touched(self):
+        for reason, config, env in (
+            ("package", {"package": "ir.gameone.game_app"}, {}),
+            ("versionCode", {"number": 6}, {}),
+            ("BUILD_NUMBER", {}, {"BUILD_NUMBER": ""}),
+        ):
+            self.configure(**config)
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch.object(sign_mock.base64, "b64decode") as decode,
+            ):
+                code, said = self.main("sign")
+            self.assertEqual(code, 1)
+            self.assertIn(reason, said)
+            decode.assert_not_called()
+            self.assertFalse((self.tools / "signed.jsonl").exists())
+            self.assertEqual(list(self.work.iterdir()), [])
+
+
+# A dex header with no strings and no classes: passes the mock billing check.
+EMPTY_DEX = b"dex\n035\0".ljust(0x70, b"\0")
+
+
+class RehearsalStepTest(Fakes):
+    """Runs the signing script of upgrade-rehearsal as it is in the workflow,
+    with fake build tools and a stand-in for tool/make_mock_key.sh."""
+
+    def test_both_sets_are_signed_and_the_key_is_gone(self):
+        text = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        block = re.search(
+            r"- name: Sign both builds with a throwaway key \(rehearsal\)\n"
+            r".*?run: \|\n((?: {10}[^\n]*\n)+)",
+            text,
+            re.S,
+        )[1]
+        script = "".join(line[10:] for line in block.splitlines(True))
+        repository, temp = self.dir / "repository", self.dir / "temp"
+        (repository / "tool").mkdir(parents=True)
+        temp.mkdir()
+        for name in ("sign_mock", "check_apk_billing"):
+            shutil.copy(ROOT / f"tool/{name}.py", repository / "tool")
+        # The fake APKs have no native libraries to judge.
+        (repository / "tool/check_apk_native.py").write_text(
+            "def check(path, libs):\n    return []\n"
+        )
+        encoded = base64.b64encode(KEYSTORE).decode()
+        (repository / "tool/make_mock_key.sh").write_text(
+            'mkdir -m 700 "$1"\n'
+            f'printf %s {PASSWORD} >"$1/keystore.password"\n'
+            f'printf %s {encoded} >"$1/keystore.base64"\n'
+            f'echo {CERT} >"$1/certificate.sha256"\n'
+        )
+        for which, number in (("old", 7), ("new", 8)):
+            (temp / which).mkdir()
+            for abi in sign_mock.ABIS:
+                with zipfile.ZipFile(temp / which / sign_mock.apk_name(abi), "w") as apk:
+                    apk.writestr("classes.dex", EMPTY_DEX)
+                    apk.writestr("number", str(number))
+                    apk.writestr("META-INF/FAKE.SF", f"{DEBUG}\nCN=Android Debug")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
+        env.update(RUNNER_TEMP=str(temp), GITHUB_OUTPUT=str(temp / "output"))
+        done = subprocess.run(
+            ["bash", "-e", "-c", script],
+            cwd=repository,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, said)
+        # Only the masking commands, which the runner consumes, hold a secret.
+        rest = [x for x in said.splitlines() if not x.startswith("::add-mask::")]
+        for secret in (PASSWORD, encoded):
+            self.assertIn(f"::add-mask::{secret}", said.splitlines())
+            self.assertNotIn(secret, "\n".join(rest))
+            self.assertNotIn(secret, (self.dir / "summary").read_text())
+        self.assertLess(said.index("::add-mask::"), said.index("REHEARSAL"))
+        self.assertEqual(
+            sorted(p.name for p in temp.iterdir()),
+            ["new", "old", "output", "signed-new", "signed-old"],
+        )
+        for which in ("old", "new"):
+            self.assertEqual(len(list((temp / f"signed-{which}").iterdir())), 3)
+        self.assertEqual((temp / "output").read_text(), f"certificate={CERT}\n")
+        self.assertEqual(len(self.calls()), 6)
+
+
+class VerifyTest(Fakes):
+    def refused(self, reason, **config):
+        self.configure(**config)
+        self.assertEqual(self.main("sign")[0], 0)
+        self.fails_verify(reason)
+
+    def fails_verify(self, reason):
+        code, said = self.main("verify")
+        self.assertEqual(code, 1, said)
+        self.assertIn(reason, said)
+
+    def test_good_apks_are_listed_in_the_summary(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        code, said = self.main("verify")
+        self.assertEqual(code, 0, said)
+        summary = (self.dir / "summary").read_text()
+        self.assertIn(f"Certificate SHA-256: {CERT}", summary)
+        for number in ("1007", "2007", "4007"):
+            self.assertIn(f"| {number} | 0.1.0 |", summary)
+
+    def test_expected_certificate_unset_or_different(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        for value in ("", CERT.upper(), CERT[:-2], "00" * 32):
+            with mock.patch.dict(os.environ, {"MOCK_CERT_SHA256": value}):
+                self.assertEqual(self.main("verify")[0], 1, value)
+
+    def test_debug_certificate(self):
+        self.refused("debug certificate", dn="C=US, O=Android, CN=Android Debug")
+
+    def test_the_inputs_own_certificate(self):
+        with mock.patch.dict(os.environ, {"MOCK_CERT_SHA256": DEBUG}):
+            self.refused("certificate of the debug-signed input", cert=DEBUG)
+
+    def test_no_v2_or_two_signers(self):
+        self.refused("no v2 signature", v2="false")
+        self.refused("exactly one signer", signers="2")
+
+    def test_changed_contents(self):
+        self.refused("contents differ", alter="classes.dex")
+
+    def test_wrong_version_code_or_package(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        for reason, config in (
+            ("versionCode", {"number": 6}),
+            ("package", {"package": "ir.gameone.game_app"}),
+        ):
+            self.configure(**config)
+            self.fails_verify(reason)
+
+    def test_size_limit_is_inclusive(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        largest = max(p.stat().st_size for p in self.out.iterdir())
+        with mock.patch.object(sign_mock, "MAX_BYTES", largest):
+            self.assertEqual(self.main("verify")[0], 0)
+        with mock.patch.object(sign_mock, "MAX_BYTES", largest - 1):
+            self.fails_verify("over the limit")
+        self.assertEqual(sign_mock.MAX_BYTES, 20_000_000)
+
+    def test_a_rehearsal_is_never_called_an_owner_apk(self):
+        self.assertEqual(self.main("sign", "--rehearsal")[0], 0)
+        code, said = self.main("verify", "--rehearsal")
+        self.assertEqual(code, 0, said)
+        for text in (said, (self.dir / "summary").read_text()):
+            self.assertIn("REHEARSAL", text)
+            self.assertNotIn("Owner test APK", text)
+
+    def test_alignment_problem(self):
+        with mock.patch.object(
+            sign_mock.check_apk_native, "check", return_value=["not 16 KB"]
+        ):
+            self.refused("not 16 KB")
+
+    def test_no_build_tools(self):
+        shutil.rmtree(self.tools)
+        with self.assertRaisesRegex(sign_mock.Failed, sign_mock.BUILD_TOOLS):
+            sign_mock.build_tool("apksigner")
+
+
+class PinTest(unittest.TestCase):
+    def test_build_tools_are_the_apps(self):
+        text = (ROOT / "app/android/app/build.gradle.kts").read_text()
+        self.assertIn(f'buildToolsVersion = "{sign_mock.BUILD_TOOLS}"', text)
+
+    def test_package_is_the_mock_one(self):
+        import emulator_smoke
+
+        self.assertEqual(sign_mock.PACKAGE, emulator_smoke.PACKAGE)
+
+
+class WorkflowTest(unittest.TestCase):
+    """What keeps the key safe in .github/workflows/android.yml."""
+
+    text = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+
+    def job(self, name):
+        return re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text, re.M | re.S)[1]
+
+    def test_only_a_push_to_main_with_the_switch_on_signs(self):
+        job = self.job("sign-mock")
+        self.assertIn(
+            "if: github.event_name == 'push' && github.ref == 'refs/heads/main' "
+            "&& vars.MOCK_SIGNING == 'on'\n",
+            job,
+        )
+        self.assertIn("needs: [apk, emulator, upgrade-rehearsal]", job)
+        self.assertIn("environment: mock-signing", job)
+        for trigger in ("pull_request_target", "workflow_dispatch", "workflow_run"):
+            self.assertNotIn(trigger, self.text)
+
+    def test_nothing_is_built_or_cached_where_the_secrets_are(self):
+        code = re.sub(r"^\s*#.*$", "", self.job("sign-mock"), flags=re.M)
+        self.assertNotRegex(code, r"(?i)gradle|flutter|pip |npm|actions/cache|set -x")
+        for action in re.findall(r"uses: (\S+)", code):
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
+
+    def test_the_secrets_are_in_one_step_of_one_job(self):
+        self.assertEqual(len(re.findall(r"secrets\.[A-Z]", self.text)), 2)
+        steps = self.job("sign-mock").split("\n      - ")
+        self.assertEqual(sum("secrets.MOCK_" in step for step in steps), 1)
+
+    def test_the_rehearsal_runs_on_pull_requests_without_secrets(self):
+        job = self.job("upgrade-rehearsal")
+        for banned in ("secrets.", "environment:", "vars.", "\n    if:", "GH_TOKEN"):
+            self.assertNotIn(banned, job)
+        self.assertIn("    needs: apk\n", job)
+        self.assertIn("permissions:\n      contents: read\n    env:", job)
+        self.assertIn("tool/start_emulator.sh 27 ", job)
+        self.assertIn("upgrade_check.py run --rehearsal", job)
+        # The key is gone when the signing step ends, before the emulator.
+        self.assertIn('trap \'rm -rf "$work"\' EXIT', job)
+        self.assertLess(job.index("make_mock_key.sh"), job.index("start_emulator.sh"))
+        uploads = re.sub(r"(?m)^\s*#.*$", "", job).split("actions/upload-artifact")[1:]
+        self.assertEqual(len(uploads), 1)
+        self.assertIn("!**/*.apk", uploads[0])
+        self.assertNotIn("signed", uploads[0])
+
+    def test_no_download_pattern_takes_the_rehearsal_artifacts(self):
+        names = re.findall(r"name: (rehearsal-\S+?)-\$\{\{", self.text)
+        patterns = re.findall(r"pattern: (\S+?)-\$\{\{", self.text)
+        self.assertEqual(len(patterns), 2)
+        self.assertIn("rehearsal-apk-mock", names)
+        for name in names:
+            for pattern in patterns:
+                self.assertFalse(fnmatch.fnmatch(f"{name}-x", f"{pattern}-x"), name)
+
+    def test_every_apk_build_has_the_build_number(self):
+        builds = self.text.split("flutter build apk")[1:]
+        self.assertEqual(
+            [
+                re.search(r'--build-number="([^"]*)"', b.split("--dart-define")[0])[1]
+                for b in builds
+            ],
+            ["$BUILD_NUMBER", "$((BUILD_NUMBER + 1))", "$BUILD_NUMBER"],
+        )
+        self.assertIn('--build-number "$BUILD_NUMBER"', self.job("private-cases"))
+        self.assertIn("BUILD_NUMBER: ${{ github.run_number }}", self.text)
+
+    def test_no_expression_inside_the_new_jobs_scripts(self):
+        for job in ("sign-mock", "upgrade", "upgrade-rehearsal"):
+            for block in re.findall(r"run: \|?(.*?)(?=\n      - |\Z)", self.job(job), re.S):
+                self.assertNotIn("${{", block)
+
+
+BUILD_TOOLS_DIR = pathlib.Path(os.environ.get("ANDROID_HOME", "/nonexistent")) / (
+    f"build-tools/{sign_mock.BUILD_TOOLS}"
+)
+PLATFORM = BUILD_TOOLS_DIR.parent.parent / "platforms/android-36/android.jar"
+MANIFEST = (
+    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+    'package="ir.gameone.game_app.mock" android:versionCode="{}" '
+    'android:versionName="0.1.0"><uses-sdk android:minSdkVersion="24" '
+    'android:targetSdkVersion="36"/><application android:hasCode="false"/></manifest>'
+)
+
+
+@unittest.skipUnless(
+    all((BUILD_TOOLS_DIR / n).is_file() for n in ("apksigner", "aapt2", "zipalign"))
+    and PLATFORM.is_file(),
+    "needs the Android build tools and platform",
+)
+class RealToolsTest(unittest.TestCase):
+    def test_a_throwaway_key_signs_and_verifies(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            top = pathlib.Path(temporary)
+            keys = []
+            for name in ("debug", "mock"):
+                subprocess.run(
+                    ["bash", str(ROOT / "tool/make_mock_key.sh"), str(top / name)],
+                    check=True,
+                    capture_output=True,
+                )
+                keys.append(top / name)
+            source, out, work = top / "in", top / "out", top / "work"
+            source.mkdir()
+            work.mkdir()
+            for abi, offset in sign_mock.ABIS.items():
+                manifest = top / "AndroidManifest.xml"
+                manifest.write_text(MANIFEST.format(offset * 1000 + 7))
+                apk = source / sign_mock.apk_name(abi)
+                subprocess.run(
+                    [BUILD_TOOLS_DIR / "aapt2", "link", "--manifest", manifest,
+                     "-I", PLATFORM, "-o", apk],
+                    check=True,
+                )  # fmt: skip
+                with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as archive:
+                    archive.writestr("assets/a.txt", "a" * 100)
+                # Stands in for the debug signature of a real input.
+                subprocess.run(
+                    [BUILD_TOOLS_DIR / "apksigner", "sign", "--ks", keys[0] / "mock.p12",
+                     "--ks-pass", f"file:{keys[0] / 'keystore.password'}", apk],
+                    check=True,
+                )  # fmt: skip
+            secrets = {
+                "MOCK_KEYSTORE_BASE64": (keys[1] / "keystore.base64").read_text(),
+                "MOCK_KEYSTORE_PASSWORD": (keys[1] / "keystore.password").read_text(),
+                "MOCK_CERT_SHA256": (keys[1] / "certificate.sha256").read_text(),
+                "BUILD_NUMBER": "7",
+            }
+            with (
+                mock.patch.dict(os.environ, secrets),
+                mock.patch.object(sign_mock.check_apk_billing, "check", return_value=[]),
+                mock.patch.object(sign_mock.check_apk_native, "check", return_value=[]),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                sign_mock.sign(source, out, work)
+                rows = sign_mock.verify(source, out)
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(list(work.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

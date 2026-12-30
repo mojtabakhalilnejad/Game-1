@@ -31,7 +31,7 @@ Each phase ends with a pull request, Dot's review of the exact commit, and appro
 Still open before Phase 1 ends:
 - the Product Owner plays the test APK on a real phone ([test sheet](testing/phone-test.md));
 - about 5 people who do not know the story play it: is it fair, clear and fun, and how long does it take;
-- a decision on one fixed signing key for test APKs. Without it a new test APK cannot update an older one, and removing the old one deletes the saved game.
+- one fixed signing key for test APKs: approved by the owner on 30 December 2026 for mock builds only; the workflow is in review and the key is not yet created. Without it a new test APK cannot update an older one, and removing the old one deletes the saved game.
 
 Known and unexplained: on 2026-12-29 one cold start on the Android 8.1 emulator showed only the splash screen for 10 seconds, without a crash. It has not come back in 220 later cold starts on both emulators. The cause is not known. A failed start still fails CI and now saves what the app was doing.
 

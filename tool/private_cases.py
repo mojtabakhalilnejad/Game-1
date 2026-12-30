@@ -2,6 +2,7 @@
 """Tests a private checkout of cases against this repository, unchanged.
 
 Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
+                        [--build-number NUMBER]
 
 PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
 checked out in PRIVATE_DIR/engine at the commit named in engine.sha. The private
@@ -328,7 +329,7 @@ def check_apks(engine, app, cases, count):
     run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
 
 
-def verify(private, apk=False, platform=None):
+def verify(private, apk=False, platform=None, number=None):
     private = private.resolve()
     engine = private / "engine"
     found = check_data(private)  # first: nothing has run on private content yet
@@ -374,6 +375,7 @@ def verify(private, apk=False, platform=None):
             ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
              "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
              *(["--target-platform", platform] if platform else []),
+             *([f"--build-number={number}"] if number else []),
              f"--dart-define=GIT_SHA={pin}"],
             app,
         )
@@ -388,11 +390,13 @@ def main(argv=None):
     parser.add_argument("--target-platform",
                         choices=("android-arm", "android-arm64", "android-x64"),
                         help="with --apk, build the APK of one ABI only")
+    parser.add_argument("--build-number", type=int,
+                        help="with --apk, the version code of the build")
     args = parser.parse_args(argv)
     if args.target_platform and not args.apk:
         parser.error("--target-platform needs --apk")
     try:
-        verify(args.private, args.apk, args.target_platform)
+        verify(args.private, args.apk, args.target_platform, args.build_number)
     except Failed as error:
         print(f"FAIL: {error}")
         return 1
