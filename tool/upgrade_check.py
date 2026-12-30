@@ -27,6 +27,7 @@ failure, not "NOT CHECKED".
 
 import argparse
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
@@ -296,11 +297,19 @@ def reopen(player, step):
 
 
 def check_upgrade(
-    phone, old, new, old_route, old_names, new_route, out, rehearsal=False
+    phone, old, new, old_route, old_names, new_route, out, rehearsal=False,
+    kept_route=None,
 ):
+    """kept_route is the old case in the new build's texts (default: the old
+    route). A save keeps what was played, not what the new case would have said
+    on the way: messages and evidence added before the save do not appear."""
     stop = middle_step(old_route)
     resume = same_step(old_route, stop, new_route)
-    old_step, new_step = old_route.steps[stop], new_route.steps[resume]
+    old_step = old_route.steps[stop]
+    kept = (kept_route or old_route).steps[stop]
+    new_step = dataclasses.replace(
+        new_route.steps[resume], history=kept.history, pictured=kept.pictured
+    )
 
     smoke.adb("uninstall", smoke.PACKAGE, timeout=120, check=False)
     install(old)
@@ -342,7 +351,7 @@ def check_upgrade(
     needed = {s.puzzle["id"] for s in new_route.steps[resume:] if s.kind == "puzzle"}
     if not needed | {"ending"} <= player.done:
         player.fail(f"not done: {sorted((needed | {'ending'}) - player.done)}")
-    changed = old_step.history != new_step.history
+    changed = old_step.history != kept.history
     note(
         f"{'the steps passed' if rehearsal else 'PASS'}, versionCode "
         f"{before['code']} to {after['code']}, same signer, saves unchanged, "
@@ -354,8 +363,11 @@ def check_upgrade(
 
 def run(args):
     case = play.DEFAULT_CASE.relative_to(play.ROOT)
-    old_route = play.plan_route(*play.load_case(args.old_source / case))
-    new_route = play.plan_route(*play.load_case(play.DEFAULT_CASE))
+    old_case, old_texts = play.load_case(args.old_source / case)
+    new_case, new_texts = play.load_case(play.DEFAULT_CASE)
+    old_route = play.plan_route(old_case, old_texts)
+    new_route = play.plan_route(new_case, new_texts)
+    kept_route = play.plan_route(old_case, new_texts)
     old_names = old_labels(args.old_source)
 
     smoke.use_emulator(args.serial)
@@ -386,7 +398,7 @@ def run(args):
     try:
         check_upgrade(
             phone, args.old, args.new, old_route, old_names, new_route, args.out,
-            args.rehearsal,
+            args.rehearsal, kept_route,
         )  # fmt: skip
         crashes = smoke.crash_lines(phone.read_log(), phone.pids)
         if crashes:

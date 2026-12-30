@@ -22,10 +22,11 @@ void main() {
     double width,
     bool Function(Playthrough) done, {
     double textScale = 1,
+    bool pictures = false,
   }) async {
     setScreen(tester, width, textScale: textScale);
     reduceMotion(tester);
-    final game = Game();
+    final game = Game(bundle: pictures ? await bundledCase(tester) : null);
     await game.save(playUntil(Playthrough.start(game.bundle.engine), done));
     return game;
   }
@@ -45,9 +46,14 @@ void main() {
         tester,
         width,
         (g) => g.history.length > 6 && interactionOf(g) is AwaitChoice,
+        pictures: true,
       );
       await game.openCase(tester);
       await game.openThread(tester, game.session.threads.first.id);
+      await loadPictures(tester);
+      // The picture itself, not its stand-in.
+      expect(find.byType(Image), findsWidgets);
+      expect(find.text(Strings.imageUnavailable), findsNothing);
       await golden('chat_${width.round()}');
     });
   }

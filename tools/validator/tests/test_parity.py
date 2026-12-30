@@ -117,7 +117,7 @@ class ExportTest(unittest.TestCase):
     def test_case_1(self):
         case = json.loads((ROOT / "scenarios/nilan-folio/case.json").read_text(encoding="utf-8"))
         narrow = parity.graph(case, full=False)
-        self.assertEqual(narrow["validator_states"], 984)
+        self.assertEqual(narrow["validator_states"], 2153)
         self.assertEqual(narrow["codes"], [])
         self.assertEqual(len(narrow["endings"]), 3)
 

@@ -1,25 +1,48 @@
-# Case 01 bible: برگ نیلان (The Nilan Folio)
+# Case 01 bible: تابلوی نیلان (The Nilan Folio)
 
 SPOILERS. Status: concept for Product Owner approval. Package: `scenarios/nilan-folio/`.
 
 ## Premise
 In the fictional city of Nilan, the Farahmand family runs a small house-museum. Its only famous piece is a
-200-year-old illuminated page (a "moraqqa" album folio) painted by an ancestor. On Thursday 26 Azar, during a
-scheduled 40-minute power cut, the page disappears from its frame. An insurance expert was due on Saturday morning.
+200-year-old flower-and-bird painting on paper, framed, signed by an ancestor. Player text calls it
+«تابلو», «تابلوی گل‌ومرغ» or «نقاشی», never «برگ»; «مرقع» appears once, explained, in `ev_painting_wall`. On Thursday 26 Azar, during a
+scheduled 40-minute power cut, the painting disappears from its frame. An insurance expert was due on Saturday morning.
 Taraneh Farahmand hires the player, an independent document examiner, and shares files over a messenger.
 
 ## The truth
 Nothing valuable was stolen on Thursday. Laleh Tavakkoli, the freelance restorer, kept the original after
 restoring it and returned a printed facsimile nine days earlier (Tuesday 17 Azar). When she heard that an expert would
 examine the page, she had to make the *copy* disappear, so she staged a theft in the blackout.
-Motive: the folio is signed by the Farahmand ancestor, but Laleh found under the old backing the name of the real
-painter, Mahnesa, a woman from her own family line (جدّه). Taraneh's uncle brushed her off when she raised it. She did wrong for a
-reason the player can understand.
+Motive chain, which Laleh tells herself on every route to `end_truth` (`e_l1` to `e_l6`):
+1. Restoring the painting, she found under the old backing the name of the real painter, Mahnesa, her own ancestor
+   (جدّه). The painting is signed «فرهمند».
+2. She told Kiumars, who brushed her off. She feared the painting would be sold and the name lost, so she kept the
+   original and gave back a print.
+3. On Monday 23 Azar Taraneh told her an expert was due on Saturday, who would find the print out. On Tuesday she
+   asked Sina who was on duty on Thursday.
+4. The outage had been announced by SMS and covered her street. She came in the dark and took the print, so that it
+   would look like a theft.
+She had the right to want the name said, not the right to do it this way. With `ev_backing_note` the label changes;
+without it there is only her word and the label waits.
 
 How the print was made: Laleh restored the original first (stain, tear, gold) and, as her restoration report says,
 did not fill the wormhole. She then scanned the restored page and had it printed, so the unfilled hole came out in
 the print as a flat dark mark. The player learns the report's line after `pz_compare` (`r_13`) and how the print was
 made on every route to `end_truth` (`e_t2`).
+
+## Optional to know: the motive
+After `g_01` and before the report, Taraneh asks why whoever did it did it (`g_why_ch`). The painter's-name answer
+(`o_why_name`) shows only with `ev_backing_note` or after Kiumars's line (`p_k_name`) and sets `motive_name`; money, a
+grudge and «هنوز نمی‌دونم» set nothing. Her reply is the same for all four and never says whether it was right. No
+ending depends on it; scoring is not part of this version.
+
+## Told only to a respectful player
+| Choice | Line | Gives | Not given by |
+|---|---|---|---|
+| `o_p_soft` (Sina) | `p_sina_laleh` | On Tuesday Laleh asked who was on duty Thursday night | `o_p_hard` |
+| `o_p_k_soft` (Kiumars) | `p_k_name`, `p_k_name2` | The restorer came to him about a name behind the painting; he said it would not raise the price (agrees with `a_05`) | `o_p_k_hard` |
+
+Neither is evidence of the swap and neither changes an ending.
 
 ## Characters
 | id | Name | Role | Secret |
@@ -41,6 +64,8 @@ made on every route to `end_truth` (`e_t2`).
 - 22:20 power returns
 
 ## Evidence
+0. `ev_painting_wall` photo, given in the opening before the first choice: the framed painting on the museum wall as it
+   used to hang. Says what the object is (with «مرقع») and why it matters. No wormhole visible; it proves nothing
 1. `ev_empty_frame` photo: empty frame, clean cut-free backing, screws put back neatly (a professional's hand)
 2. `ev_outage_notice` SMS: zone 3 outage 21:40 to 22:20, streets listed include Chenar and Senobar
 3. `ev_lock_log` lock log, opened by a code puzzle
@@ -65,6 +90,9 @@ made on every route to `end_truth` (`e_t2`).
 ## What each clue proves, and what it does not
 | Clue | Shows | Does not show |
 |---|---|---|
+| Painting on the wall | What the object looked like and how it hung | Anything about that night or about a copy |
+| Sina's optional line | Laleh asked on Tuesday who was on duty Thursday | That she came, or why |
+| Kiumars's optional line | The restorer raised a name behind the painting and was brushed off | What the name was, or any act |
 | Empty frame | Opened and closed neatly, nothing cut | Who did it, or whether the page was original |
 | Outage notice + `h_t5b` | Laleh's TV story cannot be true as told | Where she was, or that she took anything |
 | Lock log | Entry with the shared staff code at 21:52, exit at 21:58 | Which code holder |
@@ -80,16 +108,21 @@ The case against Laleh rests on the photos with her restoration report, the prin
 never on the broken alibi alone.
 
 ## Endings
-- `end_truth` full: culprit, copy and proof all correct. The original comes home, and if the backing note was found the painter's name goes on the label.
-- `end_partial` partial: culprit correct but not the swap. Laleh is caught; the family frames a copy and the original stays missing.
+- `end_truth` full: culprit, copy and proof all correct. The original comes home, and if the backing note was found the painter's name goes on the label; if not, the label waits for proof.
+  Laleh explains in her own words on both routes.
+- `end_partial` partial: culprit correct but not the swap. The report showed that Laleh came that night, not what left
+  the frame or how the swap happened, so the insurer files it as incomplete evidence. The family frames a copy and the
+  original stays missing. The ending says the full answer is in the collected evidence and that the player can look
+  again or start over. It names no wrong field, no right answer and no motive.
 - `end_wrong` wrong: another culprit. The uncle or caretaker is blamed; Laleh stops answering. Final beat: her status line «آخرین بازدید: خیلی وقت پیش».
 
 ## Player journey (15 to 20 minutes)
-1. Hook (2 min): Taraneh's message, incoming call, empty frame.
+1. Hook (2 min): Taraneh's message says what is missing, shows it on the wall and names the player's job; then the
+   incoming call and the empty frame.
 2. Questions (5 min): free-order hub with Taraneh, Sina, Norouzi, Kiumars; lock log.
 3. Pattern (4 min): outage notice, timeline, everyone has a hole in their story.
 4. Turn (4 min): Laleh's alibi breaks; then the photos show the stolen page was a copy.
-5. Resolution (3 min): talk to Laleh, accuse, ending.
+5. Resolution (3 min): talk to Laleh, say why (optional to know), accuse, ending.
 
 ## Media
 Planned files, their contents and budgets: [case-01-media.md](case-01-media.md).

@@ -77,8 +77,8 @@ and for every state the equal set of transitions.
 | Timeline, chapter, order of collection, hints, events | Not modelled | Kept | Not compared; no condition reads them |
 | Texts, media files, reachability, solvability | Checked | Not read | Validator-only codes, listed in `fixtures/packages.json` |
 
-For case 1 the validator's verdict uses 984 states. Tracking everything gives
-39,460, of which 37,412 are states where the player waits.
+For case 1 (0.4.0) the validator's verdict uses 2153 states. Tracking everything
+gives 88,039, of which 83,559 are states where the player waits.
 
 ## Not proven
 - Agreement is shown for case 1 and for the generated and damaged packages, not

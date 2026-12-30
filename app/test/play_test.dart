@@ -595,7 +595,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(TypingIndicator), findsOneWidget);
-      expect(positionOf(tester).extentAfter, lessThan(1));
+      // At rest at its end. The first jump of a long lazy list can go past the
+      // end it estimated, and springs back over the following frames; this
+      // puts it there without using up the typing delay.
+      final position = positionOf(tester);
+      position.jumpTo(position.maxScrollExtent);
+      await tester.pump();
+      expect(position.pixels, moreOrLessEquals(position.maxScrollExtent));
+      expect(position.isScrollingNotifier.value, isFalse);
       return game;
     }
 
@@ -1133,6 +1140,12 @@ void main() {
     setScreen(tester, 360);
     final game = Game();
     await game.openCase(tester);
+    // Before anything is read there is no evidence.
+    await tester.tap(find.text(Strings.navEvidence));
+    await tester.pumpAndSettle();
+    expect(find.text(Strings.noEvidenceTitle), findsOneWidget);
+    await tester.tap(find.text(Strings.navMessages));
+    await tester.pumpAndSettle();
     await game.openThread(tester, 'th_taraneh');
     Future<void> back() async {
       await tester.binding.handlePopRoute();
@@ -1143,7 +1156,14 @@ void main() {
     expect(chatScreen, findsNothing);
     await tester.tap(find.text(Strings.navEvidence));
     await tester.pumpAndSettle();
-    expect(find.text(Strings.noEvidenceTitle), findsOneWidget);
+    // The opening messages brought some.
+    final collected = game.session.state.game!.state.evidence;
+    expect(collected, isNotEmpty);
+    expect(find.text(Strings.noEvidenceTitle), findsNothing);
+    for (final id in collected) {
+      final evidence = game.bundle.scenario.evidence[id]!;
+      expect(find.text(game.text(evidence.titleKey)), findsOneWidget);
+    }
     await tester.tap(find.text(Strings.navNotebook));
     await tester.pumpAndSettle();
     expect(find.text(Strings.currentGoal), findsOneWidget);
@@ -1288,12 +1308,7 @@ void main() {
       await old.save(
         fillHistory(Playthrough.start(old.bundle.engine), maxHistorySteps),
       );
-      final game = Game(
-        files: old.files,
-        bundle: caseBundle(
-          caseJson().replaceFirst('"version": "0.3.1"', '"version": "0.3.2"'),
-        ),
-      );
+      final game = Game(files: old.files, bundle: caseBundle(newerCaseJson()));
       await game.openCase(tester);
       expect(find.text(Strings.historyUnreadableMessage), findsOneWidget);
       expect(tester.takeException(), isNull);

@@ -12,7 +12,8 @@ barely shrinks inside an APK. A full 1 MB of media would break the limit.
 | Target for all case 1 media | 500,000 |
 | Hard ceiling | 600,000 |
 
-The per-file limits below add up to 460,000. Check the APK size after adding the files.
+The per-file limits below add up to 510,000; the files as made total 494,402, and `make.js` refuses more than 500,000.
+Check the APK size after adding the files.
 
 ## Rules for every asset
 - Original work made by us: drawn as SVG or in code, then exported to WebP by a script kept in the repository. Flutter
@@ -28,6 +29,7 @@ The per-file limits below add up to 460,000. Check the APK size after adding the
 ## Assets
 | Id | Kind, size, limit | Purpose and alt key | Must be visible | Must not be visible | How |
 |---|---|---|---|---|---|
+| `img_painting_wall` | image, 960×720, 50 KB | `ev_painting_wall`, opening. `asset.img_painting_wall` | The painting of the folio pair in the empty frame's wooden frame, on a museum wall seen from across the room, with a lamp, posts and a rope; blue border and 32:45 proportions | The wormhole or its flat mark, any sign of a copy, any lettering besides the painting's own signature | `drawFolio(false, false)` placed in the `empty_frame` drawing |
 | `img_empty_frame` | image, 960×720, 60 KB | `ev_empty_frame`, opening. `asset.img_empty_frame` | Wooden frame on a wall, from the front; glass and backing board whole; neat screws in the four front corners; the empty place of a 32×45 page | Cuts, scratches, broken glass, fingerprints, tools, any lettering | SVG |
 | `img_tile` | image, 800×600, 50 KB | `ev_tile`, code clue of `pz_lock_code`. `asset.img_tile` | Blue tile over a door, lettered «عمارت فرهمند، بنا شده در سال ۱۲۹۷», digits large and unmistakable (۲ and ۹ must read clearly) | Any other number | SVG, Gulzar or Lalezar; prefer Lalezar for the digits |
 | `img_camera_still` | image, 960×720, 50 KB | `ev_camera_still`, 21:58. `asset.img_camera_still` | Night, the museum door, a silhouette coming out with a flat case clearly larger than a 32×45 page; stamp «پنج‌شنبه ۲۶ آذر ۲۱:۵۸» | Face, hair, clothing or build that points to anyone; Sina; a lit window or street lamp (power is off; the camera's own faint light is enough) | SVG silhouette with noise added by script |

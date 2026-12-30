@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import io
 import os
 import pathlib
@@ -308,6 +309,35 @@ class UpgradeTest(unittest.TestCase):
             ],
         )
         self.player.ending.assert_called_once_with()
+
+    def test_after_the_update_only_what_was_played_is_expected(self):
+        # The new case says more, and shows a picture, before the resume point.
+        case, texts = play.load_case(play.DEFAULT_CASE)
+        added = copy.deepcopy(case)
+        nodes = {n["id"]: n for n in added["nodes"]}
+        start = added["case"]["start_node"]
+        added["evidence"].append(
+            {**added["evidence"][0], "id": "ev_later", "title_key": "t.later"}
+        )
+        added["nodes"].append(
+            {"id": "n_later", "type": "message", "text_key": "t.later",
+             "thread": nodes[start]["thread"], "from": nodes[start]["from"],
+             "effects": [{"add_evidence": "ev_later"}], "next": start}
+        )  # fmt: skip
+        added["case"]["start_node"] = "n_later"
+        new = play.plan_route(added, {**texts, "t.later": "later"})
+        kept = play.plan_route(case, {**texts, "t.later": "later"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            upgrade.check_upgrade(
+                mock.MagicMock(), "old.apk", "new.apk", self.route,
+                dict(play.LABELS), new, pathlib.Path("."), kept_route=kept,
+            )  # fmt: skip
+        stop = upgrade.middle_step(self.route)
+        resumed = upgrade.reopen.call_args.args[1]
+        self.assertIn("later", new.steps[stop].history)
+        self.assertEqual(resumed.history, self.route.steps[stop].history)
+        self.assertEqual(resumed.pictured, self.route.steps[stop].pictured)
+        self.assertEqual(upgrade.look_at_state.call_args.args[1], resumed)
 
     def test_a_rehearsal_does_not_read_as_the_real_pass(self):
         with tempfile.TemporaryDirectory() as temporary:
