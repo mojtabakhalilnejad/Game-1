@@ -10,13 +10,14 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
 
 ## What CI does
 
-- `sign-mock` runs only for a push to `main`, after the APK and emulator jobs
-  pass. It re-signs the three mock APKs, checks them and uploads
-  `owner-apk-mock-<commit>` (kept 90 days).
+- `sign-mock` runs only for a push to `main`, or a run started by hand on
+  `main`, after the APK, emulator and rehearsal jobs pass. It re-signs the three
+  mock APKs, checks them and uploads `owner-apk-mock-<commit>` (kept 90 days).
 - `upgrade` then installs the earlier signed build on an emulator, plays to the
   middle of case 1, installs the new one over it and plays to the end. With no
   earlier build, or after a key change, it says **NOT checked**. A green job with
   that message proves nothing.
+- An expired earlier artifact (after 90 days) counts as no earlier build.
 - Until you finish the setup, both jobs show as **Skipped**.
 - `upgrade-rehearsal` runs on every run, pull requests included: it signs two
   builds of one commit with a key it makes and deletes, and updates one over the
@@ -25,6 +26,28 @@ never used for the Cafe Bazaar or Myket builds. Nothing is sold in these builds.
 
 Anyone who can see the repository's runs can download a signed APK. That gives
 them no way to sign their own.
+
+## Which APK to hand out
+
+`owner-apk-mock-<commit>` is uploaded **before** `upgrade` has finished, so the
+artifact being there says nothing yet. Hand it out only if **both** hold:
+
+- the **whole run** is green;
+- `upgrade` says **PASS** on both Android versions (see the run's summary), not
+  **NOT checked**.
+
+The first signed run, and the first one after a key change, have nothing to
+upgrade from: they are bootstrap only. Make a second run to get a PASS.
+
+## A second run without a code change
+
+Wait until the earlier run has finished (a new run on `main` cancels one still
+in progress). Then, on github.com, open **Actions**, the **android** workflow,
+**Run workflow**, branch `main`. The new run has a higher `versionCode` and
+upgrades from the earlier one.
+
+**Re-running** an old run is not the same: it keeps its `versionCode` and never
+compares with itself. A run started by hand on another branch is never signed.
 
 ## One-time setup
 
@@ -76,7 +99,8 @@ repository, an issue, a chat or an email.
 Also protect `main` (**Settings > Rules > Rulesets**, require a pull request):
 whatever is merged into `main` can use the key.
 
-The next push to `main` that changes the app or its tools is signed. To turn
+The next push to `main` that changes the app or its tools is signed, or start a
+run by hand (above). To turn
 signing off, set `MOCK_SIGNING` to anything else.
 
 ## The first signed APK
@@ -97,6 +121,7 @@ Losing the key, or suspecting that someone else has it, costs one more reinstall
    you did not download from this repository's own runs.
 
 The next `upgrade` job says NOT checked, because the old build has the old key.
+That run is bootstrap only; make a second one.
 
 ## If `upgrade` fails
 

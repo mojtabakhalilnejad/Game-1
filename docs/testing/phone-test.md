@@ -10,6 +10,8 @@ About 20 to 30 minutes. You need an Android phone with Android 7.0 or newer.
    the commit) and unzip it. The run's summary page shows **Owner test APK**:
    the files, their size and their SHA-256. A newer one of these installs over an
    older one and keeps your saved game ([mock signing](../mock-signing.md)).
+   Take it only from a run where every job is green and **upgrade** says PASS,
+   not "NOT checked", unless we tell you it is the first signed build.
    If the run has no such artifact, signing is not set up or was skipped:
    **apk-mock-** is then the only one, and it cannot update an installed copy.
 3. Most phones need the file with `arm64-v8a` in its name. Older or cheap phones

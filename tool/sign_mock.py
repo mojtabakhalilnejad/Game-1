@@ -9,12 +9,14 @@ sign reads MOCK_KEYSTORE_BASE64 and MOCK_KEYSTORE_PASSWORD from the
 environment. The keystore is written into --work, readable by this user alone,
 and removed before the script ends. The password reaches apksigner through the
 environment, never on a command line. Before the key is written, every input
-must be a mock APK: no store's billing SDK, the mock applicationId and the
-versionCode of BUILD_NUMBER.
+must be a mock APK of this build: no store's billing SDK, the mock
+applicationId, the versionCode of BUILD_NUMBER, native libraries of its own ABI
+only, BUILD_SHA inside that ABI's libapp.so and no entry name twice.
 
-verify needs no secret. It reads MOCK_CERT_SHA256 (the expected certificate)
-and BUILD_NUMBER, and fails unless every signed APK is the input APK of the same
-name, signed once, by that certificate, and at most 20,000,000 bytes. With
+verify needs no secret. It reads MOCK_CERT_SHA256 (the expected certificate),
+BUILD_NUMBER and BUILD_SHA, checks the same identity again, and fails unless
+every signed APK holds what the input APK of the same name holds, is signed
+once, by that certificate, and is at most 20,000,000 bytes. With
 GITHUB_STEP_SUMMARY set it adds a table there.
 
 --rehearsal is for the CI job that signs with a key it made and throws away: the
@@ -27,6 +29,7 @@ ANDROID_HOME.
 import argparse
 import base64
 import binascii
+import collections
 import hashlib
 import os
 import pathlib
@@ -147,8 +150,41 @@ def build_number():
     return int(value)
 
 
-def check_identity(apk, abi, number):
+def build_sha():
+    value = os.environ.get("BUILD_SHA", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise Failed("BUILD_SHA is not set to 40 lowercase hex digits")
+    return value
+
+
+def entries(apk, archive):
+    """The entries of an open APK; no name may be there twice."""
+    found = archive.infolist()
+    counts = collections.Counter(i.filename for i in found)
+    repeated = sorted(name for name, count in counts.items() if count > 1)
+    if repeated:
+        raise Failed(f"{apk.name}: duplicate ZIP entries: {repeated[:3]}")
+    return found
+
+
+def check_code(apk, abi, sha):
+    """Native libraries of this ABI only, and the commit compiled into the app:
+    --dart-define=GIT_SHA is a const string, kept as ASCII bytes in libapp.so."""
+    with zipfile.ZipFile(apk) as archive:
+        names = [i.filename for i in entries(apk, archive)]
+        abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/")})
+        if abis != [abi]:
+            raise Failed(f"{apk.name}: native libraries for {abis}, not {[abi]}")
+        library = f"lib/{abi}/libapp.so"
+        if library not in names:
+            raise Failed(f"{apk.name}: no {library}")
+        if sha.encode("ascii") not in archive.read(library):
+            raise Failed(f"{apk.name}: {library} does not name BUILD_SHA {sha}")
+
+
+def check_identity(apk, abi, number, sha):
     """(versionCode, versionName) of a mock APK of this build, or raises."""
+    check_code(apk, abi, sha)
     package, code, version = badging(apk)
     if package != PACKAGE:
         raise Failed(f"{apk.name}: package {package}, not {PACKAGE}")
@@ -159,13 +195,17 @@ def check_identity(apk, abi, number):
 
 
 def contents(apk):
-    """Every entry but the signature's: name, CRC, size and how it is stored."""
+    """Every entry but the signature's: name, SHA-256 of its uncompressed bytes,
+    size and how it is stored."""
     with zipfile.ZipFile(apk) as archive:
-        return sorted(
-            (i.filename, i.CRC, i.file_size, i.compress_type)
-            for i in archive.infolist()
-            if not SIGNATURE_ENTRY.fullmatch(i.filename)
-        )
+        found = []
+        for info in entries(apk, archive):
+            if SIGNATURE_ENTRY.fullmatch(info.filename):
+                continue
+            with archive.open(info) as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            found.append((info.filename, digest, info.file_size, info.compress_type))
+    return sorted(found)
 
 
 def secret(name):
@@ -184,10 +224,10 @@ def sign(source, out, work):
     encoded, password = secret(SECRETS[0]), secret(SECRETS[1])
     apks = inputs(source)
     apksigner = build_tool("apksigner")
-    number = build_number()
+    number, sha = build_number(), build_sha()
     for abi, apk in apks.items():
         check_apk_billing_of(apk)
-        check_identity(apk, abi, number)
+        check_identity(apk, abi, number, sha)
     try:
         key = base64.b64decode("".join(encoded.split()), validate=True)
     except (binascii.Error, ValueError):
@@ -248,7 +288,7 @@ def expected_certificate():
 def verify(source, out):
     """Returns one row per APK, or raises at the first thing that is wrong."""
     expected = expected_certificate()
-    number = build_number()
+    number, sha = build_number(), build_sha()
     sources, results = inputs(source), inputs(out)
     rows = []
     for abi, apk in results.items():
@@ -261,7 +301,7 @@ def verify(source, out):
             raise Failed(
                 f"{apk.name}: certificate {digest}, MOCK_CERT_SHA256 is {expected}"
             )
-        code, version = check_identity(apk, abi, number)
+        code, version = check_identity(apk, abi, number, sha)
         size = apk.stat().st_size
         if size > MAX_BYTES:
             raise Failed(f"{apk.name}: {size} bytes, over the limit of {MAX_BYTES}")
@@ -284,6 +324,14 @@ def verify(source, out):
     return rows
 
 
+# The artifact is uploaded before the job upgrade has run.
+HAND_OUT = (
+    "Not yet checked by the job upgrade. Hand this APK out only if the whole run "
+    'is green and upgrade says PASS, not "NOT checked". The first run, and the '
+    "first after a key change, are bootstrap only (docs/mock-signing.md)."
+)
+
+
 def summary(rows, rehearsal=False):
     title = "Owner test APK (signed with the mock-only key)"
     if rehearsal:
@@ -293,6 +341,7 @@ def summary(rows, rehearsal=False):
     lines = [
         f"### {title}",
         "",
+        *([] if rehearsal else [HAND_OUT, ""]),
         f"Certificate SHA-256: {rows[0]['certificate']}",
         "",
         "| File | Bytes | versionCode | versionName | SHA-256 |",

@@ -7,8 +7,9 @@ Usage: upgrade_check.py find
                             [--serial emulator-PORT] [--rehearsal]
 
 find asks GitHub (gh api, with GH_TOKEN) for the newest signed artifact of an
-earlier successful push run of the android workflow on main of this repository,
-and writes found, run_id, name and sha to GITHUB_OUTPUT.
+earlier successful run of the android workflow on main of this repository,
+started by a push or by hand (workflow_dispatch), and writes found, run_id,
+name and sha to GITHUB_OUTPUT.
 
 run changes the device (root, uninstall, install, input), so it only runs on an
 emulator named by --serial or ANDROID_SERIAL and verified. It installs the old
@@ -42,9 +43,12 @@ import sign_mock
 WORKFLOW = ".github/workflows/android.yml"
 ARTIFACT = "owner-apk-mock-"
 APK = sign_mock.apk_name("x86_64")
-# How far back to look: RUN_PAGES * PER_PAGE successful push runs.
-RUN_PAGES = 2
-PER_PAGE = 50
+# The events whose runs on main can sign.
+EVENTS = ("push", "workflow_dispatch")
+# How far back to look: RUN_PAGES * PER_PAGE successful runs of branches named
+# main, of any event. GitHub lists at most 1,000 runs of a filtered query.
+RUN_PAGES = 10
+PER_PAGE = 100
 DATA = f"/data/data/{smoke.PACKAGE}"
 SAVES = f"{DATA}/no_backup/saves"
 PHASE_TIMEOUT = 600
@@ -82,19 +86,19 @@ def gh_api(path):
 
 
 def earlier_runs(repository, number, api):
-    """Successful push runs on main of this repository's android workflow with
-    a lower run number, newest first. Everything is checked here again, whatever
-    the query already filtered."""
-    found = []
+    """Successful push and workflow_dispatch runs on main of this repository's
+    android workflow with a lower run number, newest first, one page at a time.
+    The query takes one event at most, so events are checked here, and so is
+    everything it did filter."""
     for page in range(1, RUN_PAGES + 1):
         runs = api(
             f"repos/{repository}/actions/workflows/{WORKFLOW.rsplit('/', 1)[1]}/runs"
-            f"?branch=main&event=push&status=success&per_page={PER_PAGE}&page={page}"
+            f"?branch=main&status=success&per_page={PER_PAGE}&page={page}"
         )["workflow_runs"]
-        found += [
+        found = [
             run
             for run in runs
-            if run["event"] == "push"
+            if run["event"] in EVENTS
             and run["head_branch"] == "main"
             and run["conclusion"] == "success"
             and run["path"].split("@")[0] == WORKFLOW
@@ -102,9 +106,9 @@ def earlier_runs(repository, number, api):
             and run["run_number"] < number
             and re.fullmatch(r"[0-9a-f]{40}", run["head_sha"])
         ]
+        yield from sorted(found, key=lambda run: run["run_number"], reverse=True)
         if len(runs) < PER_PAGE:
             break
-    return sorted(found, key=lambda run: run["run_number"], reverse=True)
 
 
 def find_previous(repository, number, api=gh_api):

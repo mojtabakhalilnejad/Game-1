@@ -15,7 +15,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 import zipfile
+import zlib
 from unittest import mock
 
 import sign_mock
@@ -25,6 +27,7 @@ CERT = "ab" * 32
 DEBUG = "cd" * 32
 PASSWORD = "throwaway-password-0123"
 KEYSTORE = b"not a real keystore"
+SHA = "0123456789abcdef0123456789abcdef01234567"
 
 # Signs by adding META-INF/FAKE.SF naming the certificate; verifies by reading it.
 FAKE_APKSIGNER = r'''
@@ -52,7 +55,11 @@ if args[0] == "sign":
                 data = source.read(info)
                 if info.filename == config.get("alter"):
                     data += b"!"
+                if info.filename == config.get("collide"):
+                    data = b"buckeroo"
                 target.writestr(info, data)
+                if info.filename == config.get("twice"):
+                    target.writestr(info, data)
         target.writestr("META-INF/FAKE.SF", config["cert"] + "\n" + config["dn"])
 else:
     with zipfile.ZipFile(args[-1]) as apk:
@@ -80,9 +87,22 @@ print("package: name='%s' versionCode='%d' versionName='0.1.0' x='y'"
 '''
 
 
-def make_apk(path, certificate=DEBUG, dn="C=US, O=Android, CN=Android Debug"):
+def abi_of(path):
+    return path.name[len("app-") : -len("-mock-release.apk")]
+
+
+def library(abi, sha=SHA):
+    """A stand-in libapp.so: the commit among other bytes, as in the real one."""
+    return f"lib/{abi}/libapp.so", b"\x7fELF\0\0" + sha.encode() + b"\0\0"
+
+
+def make_apk(path, certificate=DEBUG, dn="C=US, O=Android, CN=Android Debug",
+             files=None):  # fmt: skip
+    """files replaces the native libraries: [(name, bytes), ...]."""
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as apk:
-        apk.writestr("classes.dex", path.name)
+        apk.writestr("classes.dex", "plumless")
+        for name, data in [library(abi_of(path))] if files is None else files:
+            apk.writestr(name, data)
         apk.writestr("META-INF/FAKE.SF", f"{certificate}\n{dn}")
 
 
@@ -116,6 +136,7 @@ class Fakes(unittest.TestCase):
                     "MOCK_KEYSTORE_PASSWORD": PASSWORD + "\n",
                     "MOCK_CERT_SHA256": CERT,
                     "BUILD_NUMBER": "7",
+                    "BUILD_SHA": SHA,
                     "GITHUB_STEP_SUMMARY": str(self.dir / "summary"),
                 },
             ),
@@ -194,6 +215,11 @@ class SignTest(Fakes):
             ("package", {"package": "ir.gameone.game_app"}, {}),
             ("versionCode", {"number": 6}, {}),
             ("BUILD_NUMBER", {}, {"BUILD_NUMBER": ""}),
+            ("BUILD_SHA", {}, {"BUILD_SHA": ""}),
+            ("BUILD_SHA", {}, {"BUILD_SHA": SHA[:7]}),
+            ("BUILD_SHA", {}, {"BUILD_SHA": SHA.upper()}),
+            ("BUILD_SHA", {}, {"BUILD_SHA": SHA + "\n"}),
+            ("does not name BUILD_SHA", {}, {"BUILD_SHA": "f" * 40}),
         ):
             self.configure(**config)
             with (
@@ -206,6 +232,37 @@ class SignTest(Fakes):
             decode.assert_not_called()
             self.assertFalse((self.tools / "signed.jsonl").exists())
             self.assertEqual(list(self.work.iterdir()), [])
+
+
+    def test_wrong_libraries_stop_it_before_the_key(self):
+        path = self.source / sign_mock.apk_name("x86_64")
+        own, other = library("x86_64"), library("arm64-v8a")
+        for reason, files in (
+            ("native libraries for", []),
+            ("native libraries for", [other]),
+            ("native libraries for", [own, other]),
+            ("native libraries for", [own, ("lib/mips/x.so", b"x")]),
+            ("no lib/x86_64/libapp.so", [("lib/x86_64/libflutter.so", own[1])]),
+            ("does not name BUILD_SHA", [library("x86_64", "f" * 40)]),
+            ("does not name BUILD_SHA", [(own[0], SHA.encode("utf-16-le"))]),
+        ):
+            make_apk(path, files=files)
+            with mock.patch.object(sign_mock.base64, "b64decode") as decode:
+                code, said = self.main("sign")
+            self.assertEqual(code, 1, files)
+            self.assertIn(reason, said)
+            decode.assert_not_called()
+
+    def test_a_duplicate_entry_is_never_signed(self):
+        path = self.source / sign_mock.apk_name("x86_64")
+        with zipfile.ZipFile(path, "a") as apk, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            apk.writestr("classes.dex", "plumless")
+        with mock.patch.object(sign_mock.base64, "b64decode") as decode:
+            code, said = self.main("sign")
+        self.assertEqual(code, 1)
+        self.assertIn("duplicate ZIP entries", said)
+        decode.assert_not_called()
 
 
 # A dex header with no strings and no classes: passes the mock billing check.
@@ -246,6 +303,7 @@ class RehearsalStepTest(Fakes):
             for abi in sign_mock.ABIS:
                 with zipfile.ZipFile(temp / which / sign_mock.apk_name(abi), "w") as apk:
                     apk.writestr("classes.dex", EMPTY_DEX)
+                    apk.writestr(*library(abi))
                     apk.writestr("number", str(number))
                     apk.writestr("META-INF/FAKE.SF", f"{DEBUG}\nCN=Android Debug")
         env = {k: v for k, v in os.environ.items() if not k.startswith("MOCK_")}
@@ -295,6 +353,8 @@ class VerifyTest(Fakes):
         self.assertIn(f"Certificate SHA-256: {CERT}", summary)
         for number in ("1007", "2007", "4007"):
             self.assertIn(f"| {number} | 0.1.0 |", summary)
+        self.assertIn("only if the whole run is green and upgrade says PASS", summary)
+        self.assertIn("bootstrap only", summary)
 
     def test_expected_certificate_unset_or_different(self):
         self.assertEqual(self.main("sign")[0], 0)
@@ -315,6 +375,31 @@ class VerifyTest(Fakes):
 
     def test_changed_contents(self):
         self.refused("contents differ", alter="classes.dex")
+
+    def test_same_name_size_and_crc_but_other_bytes(self):
+        self.assertEqual(zlib.crc32(b"plumless"), zlib.crc32(b"buckeroo"))
+        self.refused("contents differ", collide="classes.dex")
+
+    def test_duplicate_entry_in_the_output(self):
+        # The fake apksigner's zipfile warns about the second copy.
+        self.refused("duplicate ZIP entries", twice="classes.dex")
+
+    def test_duplicate_entry_in_the_input_of_verify(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        path = self.source / sign_mock.apk_name("x86_64")
+        with zipfile.ZipFile(path, "a") as apk, warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            apk.writestr("classes.dex", "plumless")
+        self.fails_verify("duplicate ZIP entries")
+
+    def test_verify_checks_the_commit_and_libraries_again(self):
+        self.assertEqual(self.main("sign")[0], 0)
+        for value in ("", "f" * 40):
+            with mock.patch.dict(os.environ, {"BUILD_SHA": value}):
+                self.fails_verify("BUILD_SHA")
+        path = self.out / sign_mock.apk_name("x86_64")
+        make_apk(path, CERT, "CN=mock", [library("arm64-v8a")])
+        self.fails_verify("native libraries for")
 
     def test_wrong_version_code_or_package(self):
         self.assertEqual(self.main("sign")[0], 0)
@@ -341,6 +426,7 @@ class VerifyTest(Fakes):
         for text in (said, (self.dir / "summary").read_text()):
             self.assertIn("REHEARSAL", text)
             self.assertNotIn("Owner test APK", text)
+            self.assertNotIn("Hand this APK out", text)
 
     def test_alignment_problem(self):
         with mock.patch.object(
@@ -373,16 +459,41 @@ class WorkflowTest(unittest.TestCase):
     def job(self, name):
         return re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text, re.M | re.S)[1]
 
-    def test_only_a_push_to_main_with_the_switch_on_signs(self):
+    def test_only_main_by_push_or_by_hand_with_the_switch_on_signs(self):
         job = self.job("sign-mock")
-        self.assertIn(
-            "if: github.event_name == 'push' && github.ref == 'refs/heads/main' "
-            "&& vars.MOCK_SIGNING == 'on'\n",
-            job,
+        condition = re.search(r"^    if: (.*)$", job, re.M)[1]
+        self.assertEqual(
+            condition,
+            "(github.event_name == 'push' || github.event_name == "
+            "'workflow_dispatch') && github.ref == 'refs/heads/main' "
+            "&& vars.MOCK_SIGNING == 'on'",
         )
+        # The expression, read as Python, for every kind of run.
+        python = condition.replace("||", "or").replace("&&", "and")
+        for name in ("github.event_name", "github.ref", "vars.MOCK_SIGNING"):
+            python = python.replace(name, name.replace(".", "_"))
+        main, other = "refs/heads/main", "refs/heads/feature"
+        for event, ref, switch, signs in (
+            ("push", main, "on", True),
+            ("workflow_dispatch", main, "on", True),
+            ("workflow_dispatch", other, "on", False),
+            ("workflow_dispatch", "refs/tags/main", "on", False),
+            ("workflow_dispatch", main, "", False),
+            ("push", other, "on", False),
+            ("pull_request", "refs/pull/1/merge", "on", False),
+            ("pull_request", main, "on", False),
+        ):
+            values = {
+                "github_event_name": event,
+                "github_ref": ref,
+                "vars_MOCK_SIGNING": switch,
+            }
+            self.assertEqual(eval(python, {}, values), signs, (event, ref, switch))
+        # By hand: offered, with nothing to type in.
+        self.assertRegex(self.text, r"(?m)^  workflow_dispatch:\n(?=\S)")
         self.assertIn("needs: [apk, emulator, upgrade-rehearsal]", job)
         self.assertIn("environment: mock-signing", job)
-        for trigger in ("pull_request_target", "workflow_dispatch", "workflow_run"):
+        for trigger in ("pull_request_target", "workflow_run", "inputs:"):
             self.assertNotIn(trigger, self.text)
 
     def test_nothing_is_built_or_cached_where_the_secrets_are(self):
@@ -482,6 +593,7 @@ class RealToolsTest(unittest.TestCase):
                 )  # fmt: skip
                 with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr("assets/a.txt", "a" * 100)
+                    archive.writestr(*library(abi))
                 # Stands in for the debug signature of a real input.
                 subprocess.run(
                     [BUILD_TOOLS_DIR / "apksigner", "sign", "--ks", keys[0] / "mock.p12",
@@ -495,6 +607,7 @@ class RealToolsTest(unittest.TestCase):
                 "MOCK_KEYSTORE_PASSWORD": (keys[1] / "keystore.password").read_text(),
                 "MOCK_CERT_SHA256": (keys[1] / "certificate.sha256").read_text(),
                 "BUILD_NUMBER": "7",
+                "BUILD_SHA": SHA,
             }
             with (
                 mock.patch.dict(os.environ, secrets),

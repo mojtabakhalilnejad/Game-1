@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
     paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+  # By hand (Actions > android > Run workflow): a second signed build of main
+  # without a code change (docs/mock-signing.md).
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -192,7 +195,9 @@ jobs:
             echo
             echo "Commit: $BUILD_SHA"
             echo "Artifact: apk-mock-$BUILD_SHA (debug-signed: cannot update an"
-            echo "installed copy; see owner-apk-mock-* if mock signing ran)"
+            echo "installed copy). owner-apk-mock-*, if mock signing ran, is valid to"
+            echo "hand out only if the whole run is green and upgrade says PASS, not"
+            echo "\"NOT checked\" (docs/mock-signing.md)."
             echo
             echo "| File | Bytes | SHA-256 |"
             echo "|---|---|---|"
@@ -422,14 +427,15 @@ jobs:
 
   # The mock APKs of a trusted main build, signed again with the one mock-only
   # key so that a newer one installs over an older one (docs/mock-signing.md).
-  # Skipped, and shown as skipped, unless the owner has set MOCK_SIGNING=on.
+  # Only for a push to main or a run started by hand on main. Skipped, and shown
+  # as skipped, otherwise and unless the owner has set MOCK_SIGNING=on.
   # The secrets are those of the environment mock-signing, which must allow the
   # branch main only: that rule, not this file, is what keeps them from other
   # branches and pull requests.
   # Nothing is built here: no Gradle, pip, npm, Flutter or cache.
   sign-mock:
     needs: [apk, emulator, upgrade-rehearsal]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.MOCK_SIGNING == 'on'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && vars.MOCK_SIGNING == 'on'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: mock-signing

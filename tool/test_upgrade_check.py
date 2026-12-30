@@ -52,9 +52,70 @@ class FindTest(unittest.TestCase):
         self.assertEqual(found["run_id"], 113)
         self.assertEqual(found["name"], upgrade.ARTIFACT + f"{13:040x}")
 
+    def test_a_run_started_by_hand_counts(self):
+        one = run(12, event="workflow_dispatch")
+        found = self.find([one], {one["id"]: [artifact(one["head_sha"])]})
+        self.assertEqual(found["run_id"], 112)
+
+    def test_pages_are_read_without_an_event_filter_until_one_is_found(self):
+        pull_requests = [run(15, event="pull_request")] * upgrade.PER_PAGE
+        good = run(12, event="workflow_dispatch")
+        asked = []
+
+        def api(path, last):
+            if "/artifacts?" in path:
+                return {"artifacts": [artifact(good["head_sha"])]}
+            asked.append(path)
+            self.assertNotIn("event=", path)
+            self.assertIn("branch=main&status=success", path)
+            page = int(path.rsplit("=", 1)[1])
+            return {"workflow_runs": [good] if page == last else pull_requests}
+
+        for last, pages, found in (
+            (3, 3, True),
+            (upgrade.RUN_PAGES, upgrade.RUN_PAGES, True),
+            (upgrade.RUN_PAGES + 1, upgrade.RUN_PAGES, False),
+        ):
+            asked.clear()
+            answer = upgrade.find_previous(REPO, 20, lambda p: api(p, last))
+            self.assertEqual(answer is not None, found, last)
+            self.assertEqual(len(asked), pages)
+
+    def test_an_expired_artifact_is_not_checked_never_a_pass(self):
+        one = run(2)
+
+        def api(path):
+            if "/artifacts?" in path:
+                return {"artifacts": [artifact(one["head_sha"], expired=True)]}
+            return {"workflow_runs": [one]}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            top = pathlib.Path(temporary)
+            env = {
+                "GITHUB_REPOSITORY": REPO,
+                "GITHUB_RUN_NUMBER": "3",
+                "GITHUB_OUTPUT": str(top / "output"),
+                "GITHUB_STEP_SUMMARY": str(top / "summary"),
+            }
+            real, out = upgrade.find_previous, io.StringIO()
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch.object(
+                    upgrade, "find_previous", lambda r, n: real(r, n, api)
+                ),
+                contextlib.redirect_stdout(out),
+            ):
+                self.assertEqual(upgrade.main(["find"]), 0)
+            self.assertEqual((top / "output").read_text(), "found=false\n")
+            for text in (out.getvalue(), (top / "summary").read_text()):
+                self.assertIn("NOT checked", text)
+                self.assertNotIn("PASS", text)
+
     def test_runs_that_never_count(self):
         for changes in (
             {"event": "pull_request"},
+            {"event": "schedule"},
+            {"event": "workflow_dispatch", "head_branch": "other"},
             {"head_branch": "other"},
             {"head_repository": {"full_name": "attacker/fork"}},
             {"head_repository": None},
@@ -158,6 +219,7 @@ class RehearsalRunTest(unittest.TestCase):
                         "--out", temporary, *options]  # fmt: skip
                 self.assertEqual(upgrade.main(argv), code)
             self.assertIn(words, out.getvalue())
+            self.assertNotIn("PASS", out.getvalue())
 
 
 class Device:
