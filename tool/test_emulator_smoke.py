@@ -146,6 +146,250 @@ class AliveTest(unittest.TestCase):
         self.assertIsNone(self.check(restarted)[0])
 
 
+def lost():
+    """A command adb lost: exit 255, nothing printed."""
+    return subprocess.CompletedProcess([], 255, b"", b"")
+
+
+DATA = f"/data/data/{smoke.PACKAGE}"
+SAVE = f"{DATA}/no_backup/saves/case.json"
+APK = f"/data/app/~~a-_1==/{smoke.PACKAGE}-b2==/base.apk"
+
+
+class ReadAgainTest(unittest.TestCase):
+    def setUp(self):
+        for target, name, value in (
+            (smoke, "_serial", "emulator-5554"),
+            (smoke, "retries", 0),
+            (smoke, "unanswered", []),
+            (smoke.time, "sleep", mock.DEFAULT),
+            (smoke, "use_emulator", mock.DEFAULT),
+        ):
+            args = () if value is mock.DEFAULT else (value,)
+            patch = mock.patch.object(target, name, *args)
+            patched = patch.start()
+            self.addCleanup(patch.stop)
+            if name == "use_emulator":
+                self.verify, self.patched_use_emulator = patched, patch
+
+    def run_adb(self, answers, action):
+        """(value or failure, adb commands, printed) of action()."""
+        printed = io.StringIO()
+        with (
+            mock.patch.object(smoke.subprocess, "run", side_effect=answers) as run,
+            contextlib.redirect_stdout(printed),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                value = action()
+            except smoke.SmokeFailure as failure:
+                value = failure
+        ran = [" ".join(call.args[0][3:]) for call in run.call_args_list]
+        return value, ran, printed.getvalue()
+
+    def read(self):
+        return smoke.shell_read("dumpsys", "package", smoke.PACKAGE)
+
+    def test_silent_once_then_an_answer(self):
+        value, ran, printed = self.run_adb([lost(), answer("said\n")], self.read)
+        self.assertEqual(value, "said")
+        self.assertEqual(ran, [f"shell dumpsys package {smoke.PACKAGE}"] * 2)
+        self.assertEqual(
+            printed,
+            f"ADB-RETRY adb shell dumpsys package {smoke.PACKAGE}: exit 255 and no output, "
+            "asking again (2 of 3)\n",
+        )
+        self.verify.assert_called_once_with("emulator-5554")
+
+    def test_silent_every_time_fails_naming_command_and_count(self):
+        value, ran, _ = self.run_adb([lost()] * 4, self.read)
+        self.assertRegex(
+            str(value), f"adb shell dumpsys package {smoke.PACKAGE} failed, exit 255: , asked 3 times"
+        )
+        self.assertEqual(len(ran), 3)
+
+    def test_anything_else_is_not_asked_again(self):
+        for found in (
+            subprocess.CompletedProcess([], 255, b"", b"error: closed"),
+            subprocess.CompletedProcess([], 255, b"part", b""),
+            answer("", 1),
+            subprocess.TimeoutExpired("adb", 60),
+        ):
+            value, ran, printed = self.run_adb([found, answer("x")], self.read)
+            self.assertIsInstance(value, smoke.SmokeFailure, found)
+            self.assertEqual((len(ran), printed), (1, ""), found)
+        self.verify.assert_not_called()
+
+    def test_not_verified_again_sends_nothing_more(self):
+        def refuse(serial):
+            smoke._serial = None  # As use_emulator() leaves it.
+            raise smoke.NotVerified(f"{serial} is not ready")
+
+        self.verify.side_effect = refuse
+        value, ran, _ = self.run_adb([lost(), answer("x")], self.read)
+        self.assertIn("exit 255", str(value))
+        self.assertIn("could not be verified again", str(value))
+        later, more, _ = self.run_adb([answer("x")], self.read)
+        self.assertEqual((len(ran), more), (1, []))
+        self.assertIsInstance(later, smoke.NotVerified)
+
+    def test_every_allowed_read_is_sent(self):
+        allowed = (
+            ("wait-for-device",),
+            ("shell", "getprop", "ro.build.version.sdk"),
+            ("shell", "head", "-n", "1", "/proc/meminfo"),
+            ("shell", "dumpsys", "package", smoke.PACKAGE),
+            ("shell", "dumpsys", "input_method"),
+            ("shell", "pm", "path", smoke.PACKAGE),
+            ("shell", "find", f"{DATA}/no_backup/saves", "-type", "f"),
+            ("shell", "ls", "-d", "-i", DATA),
+            ("exec-out", "cat", SAVE),
+            ("pull", APK, "out dir/installed.apk"),
+        )
+        self.assertEqual(len(allowed), len(smoke.READS))
+        for command in allowed:
+            _, ran, _ = self.run_adb([answer("x")], lambda: smoke.adb_read(*command))
+            self.assertEqual(ran, [" ".join(command)])
+
+    def test_anything_else_is_refused_and_nothing_is_sent(self):
+        saves = f"{DATA}/no_backup/saves"
+        refused = [
+            ("shell", *line.split())
+            for line in (
+                "pm install a.apk",
+                f"pm uninstall {smoke.PACKAGE}",
+                f"am start -n {smoke.PACKAGE}/.MainActivity",
+                f"am force-stop {smoke.PACKAGE}",
+                "input tap 1 2",
+                f"rm -rf {saves}",
+                "settings put global a 0",
+                f"find {saves} -type f -delete",
+                f"find {saves} -type f -exec rm {{}} +",
+                f"find {DATA} -type f",
+                "find /sdcard -type f",
+                f"ls -d -i {DATA}/..",
+                "getprop ro.serialno",
+                "dumpsys package other.app",
+                "dumpsys input_method --reset",
+                "cat /proc/mounts",
+            )
+        ]
+        refused += [
+            ("install", "a.apk"),
+            ("uninstall", smoke.PACKAGE),
+            ("shell",),
+            ("exec-out", "cat", "/data/data/other/no_backup/saves/s"),
+            ("exec-out", "cat", f"{saves}/../../shared_prefs/x"),
+            ("pull", APK, "installed.apk; rm y"),
+            ("pull", APK, "a.apk"),
+            ("pull", "/data/app/other-1/base.apk", "installed.apk"),
+            ("push", "a", "b"),
+        ]
+        refused += [
+            ("exec-out", "cat", f"{saves}/x{bad}")
+            for bad in ("; rm y", ";", "|", "&", ">y", "$y", "`y`", "\n", "\nrm y")
+        ]
+        for command in refused:
+            with self.assertRaisesRegex(ValueError, "nothing was sent", msg=command):
+                self.run_adb([], lambda: smoke.adb_read(*command))
+        with mock.patch.object(smoke.subprocess, "run") as run:
+            for command in refused:
+                with self.assertRaises(ValueError):
+                    smoke.adb_read(*command)
+                with self.assertRaises(ValueError):
+                    smoke.ask_again(smoke.adb, command)
+                if command[0] == "shell":
+                    with self.assertRaises(ValueError):
+                        smoke.shell_read(*command[1:])
+        run.assert_not_called()
+
+    def test_binary_output_is_unchanged(self):
+        data = b"\x00\xff\r\n  save \n"
+        full = subprocess.CompletedProcess([], 0, data, b"")
+        value, _, _ = self.run_adb(
+            [lost(), full], lambda: smoke.adb_read("exec-out", "cat", SAVE)
+        )
+        self.assertEqual(value, data)
+
+    def test_an_invalid_device_is_sent_nothing_but_the_questions(self):
+        self.patched_use_emulator.stop()
+        listed = answer("List of devices attached\nemulator-5554\tdevice\n")
+        value, ran, _ = self.run_adb(
+            [lost(), answer(""), listed, answer(""), answer("")], self.read
+        )
+        self.assertIn("exit 255", str(value))
+        self.assertIn("does not say it is an emulator", str(value))
+        self.assertEqual(
+            ran[1:],
+            [
+                "wait-for-device",
+                "",
+                "shell getprop ro.kernel.qemu",
+                "shell getprop ro.boot.qemu",
+            ][: len(ran) - 1],
+        )
+        self.assertEqual(sum("dumpsys" in line for line in ran), 1)
+
+    def test_one_read_stays_within_the_stated_time(self):
+        self.patched_use_emulator.stop()
+        clock = [0.0]
+
+        def adb(args, timeout, **kwargs):
+            if "dumpsys" in args:
+                clock[0] += timeout
+                return lost()
+            # The emulator stays silent until just before the bound is over.
+            if clock[0] - started[0] < smoke.VERIFY_BOUND - 1:
+                clock[0] += timeout
+                raise subprocess.TimeoutExpired(args, timeout)
+            if args[1] == "devices":
+                return answer("List of devices attached\nemulator-5554\tdevice\n")
+            return answer("1\n")
+
+        started = [0.0]
+        verify = smoke.use_emulator
+
+        def timed(serial):
+            started[0] = clock[0]
+            return verify(serial)
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with (
+            mock.patch.object(smoke, "use_emulator", timed),
+            mock.patch.object(smoke.time, "sleep", sleep),
+            mock.patch.object(smoke.time, "monotonic", lambda: clock[0]),
+            mock.patch.dict(smoke.os.environ, {smoke.BOUND_VARIABLE: ""}),
+        ):
+            value, ran, _ = self.run_adb(adb, self.read)
+        self.assertIn("asked 3 times", str(value))
+        self.assertGreater(clock[0], 3 * 60 + 2 * smoke.VERIFY_BOUND - 2)
+        self.assertLessEqual(clock[0], 871)
+
+    def test_commands_that_change_something_are_sent_once(self):
+        phone = smoke.Phone(pathlib.Path("."))
+        for send in (
+            lambda: smoke.adb("install", "-r", "a.apk"),
+            lambda: phone.tap((1, 2)),
+            phone.force_stop,
+        ):
+            value, ran, printed = self.run_adb([lost(), answer("")], send)
+            self.assertIn("exit 255", str(value))
+            self.assertEqual((len(ran), printed), (1, ""), ran)
+
+        def adb(args, **kwargs):
+            return lost() if args[4:6] == ["am", "start"] else answer("")
+
+        with mock.patch.object(smoke, "collect_start_failure"):
+            value, ran, printed = self.run_adb(
+                adb, lambda: smoke.start_app(phone, "launch")
+            )
+        self.assertIn("exit 255", str(value))
+        self.assertEqual(sum(c.startswith("shell am start") for c in ran), 1)
+        self.assertNotIn("RETRY", printed)
+
+
 class DiagnosticsTest(unittest.TestCase):
     def test_prints_the_apps_lines_and_the_deaths(self):
         with tempfile.TemporaryDirectory() as out:

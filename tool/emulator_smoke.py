@@ -28,6 +28,10 @@ started: see collect_start_failure(). The step still fails; nothing is retried.
 Stacks need a root adb, so without one they are reported as unavailable. Only a
 live process whose command line is the package is asked for them.
 
+An adb command can be lost: exit 255 with nothing on stdout or stderr. A command
+that only reads the device and would otherwise end the run is then asked again:
+see ask_again(). Nothing that changes the device or judges the game is.
+
 While the emulator does not answer, use_emulator() asks again for up to
 VERIFY_BOUND seconds, with read-only questions only. become_root() asks the same
 questions again whenever a try for a root shell did not go cleanly.
@@ -47,6 +51,25 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGE = "ir.gameone.game_app.mock"
+
+# The only commands adb_read() and shell_read() accept: the arguments of adb,
+# one pattern for each, matched whole. The variable parts are paths of the saves
+# and of the installed APK, and where pull puts its copy on the host.
+_DATA = rf"/data/data/{re.escape(PACKAGE)}"
+_SAVES = rf"{_DATA}/no_backup/saves"
+_APK = rf"/data/app/(?:~~[\w=-]+/)?{re.escape(PACKAGE)}-[\w=-]+/base\.apk"
+READS = (
+    ("wait-for-device",),
+    ("shell", "getprop", r"ro\.build\.version\.sdk"),
+    ("shell", "head", "-n", "1", "/proc/meminfo"),
+    ("shell", "dumpsys", "package", re.escape(PACKAGE)),
+    ("shell", "dumpsys", "input_method"),
+    ("shell", "pm", "path", re.escape(PACKAGE)),
+    ("shell", "find", _SAVES, "-type", "f"),
+    ("shell", "ls", "-d", "-i", _DATA),
+    ("exec-out", "cat", rf"{_SAVES}/[\w./-]+"),
+    ("pull", _APK, r"(?!-)[^;|&<>$`\r\n]*installed\.apk"),
+)
 ACTIVITY_CLASS = "ir.gameone.game_app.MainActivity"
 
 # Labels from app/lib/ui/strings.dart (checked by test_emulator_smoke.py).
@@ -59,6 +82,9 @@ COPY_REPORT = "کپی گزارش"
 # from adb would look the same as a missing process.
 PIDOF = "pidof {}; echo pidof-exit=$?"
 ADB_ATTEMPTS = 3
+# How often ask_again() asks a read that gets no answer, and the pause between.
+READ_ATTEMPTS = 3
+READ_PAUSE = 0.5
 
 # Log lines about processes dying, printed after a failure.
 DEATH_LINE = re.compile(
@@ -152,6 +178,20 @@ PROC = pathlib.Path("/proc")
 
 # The verified emulator's serial. Only use_emulator() sets it.
 _serial = None
+# How many reads ask_again() has asked again.
+retries = 0
+# Why ask_again() gave up: silent to the last attempt, or the emulator not
+# verified again. measure_install.py fails its run with it, also where a
+# diagnostic step swallowed the error.
+unanswered = []
+
+
+class Silent(SmokeFailure):
+    """Exit 255 with empty stdout and stderr: adb gave no answer."""
+
+
+def is_silent(done):
+    return done.returncode == 255 and not done.stdout and not done.stderr
 
 
 class Unanswered(NotVerified):
@@ -404,12 +444,103 @@ def adb(*args, timeout=60, check=True):
         return b""
     if check and done.returncode != 0:
         output = (done.stdout + done.stderr).decode(errors="replace")
-        raise SmokeFailure(f"adb {' '.join(args)} failed: {output}")
+        raise (Silent if is_silent(done) else SmokeFailure)(
+            f"adb {' '.join(args)} failed, exit {done.returncode}: {output}"
+        )
     return done.stdout
 
 
 def shell(*args, **kwargs):
     return adb("shell", *args, **kwargs).decode(errors="replace").strip()
+
+
+def verify_after(silent):
+    """Verifies the serial in use again after silent, or fails.
+
+    A refusal leaves no verified device, so nothing more is sent.
+    """
+    # Never None here (the silent command needed it), so no other device can be
+    # chosen.
+    serial = _serial
+    try:
+        use_emulator(serial)
+    except NotVerified as refused:
+        gave_up = (
+            f"{silent}; not asked again, {serial} could not be verified "
+            f"again: {refused.reason}"
+        )
+        unanswered.append(gave_up)
+        print(f"FAILED: {gave_up}", file=sys.stderr, flush=True)
+        raise SmokeFailure(gave_up)
+
+
+def require_read(command, allowed=READS):
+    """Raises ValueError unless command matches one of allowed: as many
+    arguments, each matched whole by its pattern, and no ".." in a path."""
+    for patterns in allowed:
+        if len(command) == len(patterns) and all(
+            isinstance(word, str)
+            and ".." not in word.split("/")
+            and re.fullmatch(pattern, word)
+            for pattern, word in zip(patterns, command)
+        ):
+            return
+    raise ValueError(f"not an allowed read, nothing was sent: {command!r}")
+
+
+def ask_again(send, command, label="ADB-RETRY", shown=None, allowed=READS):
+    """send(*command), sent again while it raises Silent.
+
+    command must pass require_read() before anything is sent; it is what send
+    gets. allowed is READS, except for the fixed list of measure_install.py.
+
+    Every other failure raises at once: any message, any other exit code, a
+    timeout. Before each repeat use_emulator() verifies the serial in use again.
+    Each repeat prints a line with label and the command.
+
+    Repeating cannot turn a real failure green. A lost command says nothing
+    about the device or the game, and a pure read changes neither, so asking
+    again does not remove or redo what a check looks for. The answer then given
+    is judged like a first answer: a dead app, a missing save or a changed file
+    is still reported as such. Reads that stay silent fail the run.
+
+    Total time of one read, with timeout the bound of one command: at most
+    READ_ATTEMPTS * timeout, plus READ_ATTEMPTS - 1 times the pause and one
+    verification of VERIFY_BOUND + 45 s. That is 871 s for timeout=60, 1591 s
+    for the pull (300) and 2491 s for wait-for-device (600).
+    """
+    global retries
+    require_read(command, allowed)
+    name = " ".join((shown or f"adb {' '.join(command)}").split())  # On one line.
+    for tried in range(1, READ_ATTEMPTS + 1):
+        try:
+            return send(*command)
+        except Silent as silent:
+            if tried == READ_ATTEMPTS:
+                gave_up = f"{silent}, asked {tried} times"
+                unanswered.append(gave_up)
+                raise SmokeFailure(gave_up)
+            time.sleep(READ_PAUSE)
+            verify_after(silent)
+            retries += 1
+            print(
+                f"{label} {name}: exit 255 and no output, asking again "
+                f"({tried + 1} of {READ_ATTEMPTS})",
+                flush=True,
+            )
+
+
+def adb_read(*args, **kwargs):
+    """adb() for one of READS: see ask_again()."""
+    return ask_again(lambda *words: adb(*words, **kwargs), args)
+
+
+def shell_read(*args, **kwargs):
+    """shell() for one of READS: see ask_again()."""
+    return ask_again(
+        lambda _, *words: shell(*words, **kwargs),
+        ("shell", *args),
+    )
 
 
 def _adb_until(deadline, limit, *args):
@@ -546,7 +677,7 @@ class Phone:
             time.sleep(0.2)
 
     def wait_for_boot(self, timeout=600):
-        adb("wait-for-device", timeout=timeout)
+        adb_read("wait-for-device", timeout=timeout)
         deadline = time.monotonic() + timeout
         while shell("getprop", "sys.boot_completed", check=False) != "1":
             if time.monotonic() > deadline:
@@ -1093,8 +1224,8 @@ def main():
         phone.wait_for_boot()
         print(
             "Emulator: API",
-            shell("getprop", "ro.build.version.sdk"),
-            shell("head", "-n", "1", "/proc/meminfo"),
+            shell_read("getprop", "ro.build.version.sdk"),
+            shell_read("head", "-n", "1", "/proc/meminfo"),
         )
         adb("logcat", "-c", check=False)
         with phone.log.open("wb") as log:

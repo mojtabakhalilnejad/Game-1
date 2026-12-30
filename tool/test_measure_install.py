@@ -10,6 +10,10 @@ from unittest import mock
 import measure_install as measure
 
 
+PKG = measure.smoke.PACKAGE
+DATA = f"/data/data/{PKG}"
+
+
 def size(installed=26_000_000, so_files=3):
     keys = ("apk", "lib", "oat", "code_dir", "data", "all")
     return {**dict.fromkeys(keys, 1), "installed": installed, "so_files": so_files}
@@ -107,12 +111,12 @@ class ParseTest(VerifiedCase):
         self.assertEqual(rows, [(12 * 1024, "/a"), (8 * 1024, "/b")])
         self.assertEqual(measure.du_rows(""), [])
         self.assertIsNone(measure.du_rows("du: /a: No such file"))
-        with mock.patch.object(measure.subprocess, "run", return_value=done("4\t/a")):
-            self.assertEqual(measure.du("/a"), 4096)
-        for bad in ("", "4\t/b", "4\t/a\n4\t/a"):
+        with mock.patch.object(measure.subprocess, "run", return_value=done(f"4\t{DATA}")):
+            self.assertEqual(measure.du(DATA), 4096)
+        for bad in ("", "4\t/b", f"4\t{DATA}\n4\t{DATA}"):
             with mock.patch.object(measure.subprocess, "run", return_value=done(bad)):
                 with self.assertRaises(measure.smoke.SmokeFailure):
-                    measure.du("/a")
+                    measure.du(DATA)
 
     def test_pm_path(self):
         folder = "/data/app/ir.gameone.game_app-Ab_c-d=="
@@ -168,7 +172,7 @@ class UnpackedLibrariesTest(VerifiedCase):
 
         def adb(args, **kwargs):
             command = " ".join(args[4:])
-            if command == "pm path p":
+            if command == f"pm path {PKG}":
                 return done(f"package:{CODE}/base.apk\n")
             if command.startswith("if [ -e "):
                 return done("yes\n")
@@ -186,7 +190,7 @@ class UnpackedLibrariesTest(VerifiedCase):
             mock.patch.object(measure.subprocess, "run", side_effect=adb),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            found = measure.sizes("p", problems, "size")
+            found = measure.sizes(PKG, problems, "size")
         return found, problems
 
     def judged(self, variant, found):
@@ -296,7 +300,7 @@ class ReadAfterTest(VerifiedCase):
             reads.append(device)
             if len(reads) == 2:
                 clock[0] += delay
-                measure.retries += repeats
+                measure.smoke.retries += repeats
                 if fails:
                     raise measure.smoke.SmokeFailure("no df")
             return 1000
@@ -309,7 +313,7 @@ class ReadAfterTest(VerifiedCase):
         printed = io.StringIO()
         with (
             tempfile.TemporaryDirectory() as out,
-            mock.patch.object(measure, "retries", 2),  # Earlier ones do not count.
+            mock.patch.object(measure.smoke, "retries", 2),  # Earlier ones do not count.
             mock.patch.object(measure.time, "monotonic", lambda: clock[0]),
             mock.patch.object(measure.smoke, "adb"),
             mock.patch.object(measure, "repeat"),
@@ -418,7 +422,7 @@ class LookTest(VerifiedCase):
             mock.patch.object(measure.subprocess, "run", side_effect=adb),
             contextlib.redirect_stdout(printed),
         ):
-            found = measure.look("p", "x")
+            found = measure.look(PKG, "x")
         return found, printed.getvalue()
 
     def test_leftovers_and_held_files_with_their_process(self):
@@ -471,7 +475,7 @@ class LookTest(VerifiedCase):
             mock.patch.object(measure.subprocess, "run", side_effect=expired),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            found = measure.look("p", "x")
+            found = measure.look(PKG, "x")
         self.assertEqual((found["left"], found["held"]), (None, None))
 
 
@@ -505,7 +509,7 @@ class NewOnlyTest(VerifiedCase):
             mock.patch.object(measure.subprocess, "run", side_effect=adb),
             contextlib.redirect_stdout(printed),
         ):
-            found = measure.look("p", "x")
+            found = measure.look(PKG, "x")
         self.assertEqual(found["left"], [(8192, "/data/app/vmdl7.tmp")])
         self.assertNotIn("SmokeTest", printed.getvalue())
 
@@ -577,12 +581,12 @@ SILENT = done(code=255)
 class RetryTest(VerifiedCase):
     def setUp(self):
         super().setUp()
-        for name, value in (
-            ("retries", 0),
-            ("preexisting", None),
-            ("unanswered", []),
+        for module, name, value in (
+            (measure.smoke, "retries", 0),
+            (measure, "preexisting", None),
+            (measure.smoke, "unanswered", []),
         ):
-            patch = mock.patch.object(measure, name, value)
+            patch = mock.patch.object(module, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         patch = mock.patch.object(measure.time, "sleep")
@@ -619,21 +623,21 @@ class RetryTest(VerifiedCase):
             "MEASURE-RETRY df -k /data: exit 255 and no output, asking again "
             "(2 of 3)\n",
         )
-        self.assertEqual(measure.retries, 1)
+        self.assertEqual(measure.smoke.retries, 1)
         self.sleep.assert_called_once_with(0.5)
         self.verify.assert_called_once_with("emulator-5554")
         self.assertIn("probes asked again: 1", measure.table("27", {}))
 
     def test_silent_every_time_fails(self):
         value, ran, printed = self.run_adb(
-            [SILENT] * 4, lambda: measure.du("/a")
+            [SILENT] * 4, lambda: measure.du(DATA)
         )
         self.assertIsInstance(value, measure.smoke.SmokeFailure)
         self.assertRegex(str(value), "exit 255, stdout '', stderr '', asked 3 times")
         self.assertEqual(len(ran), 3)
         self.assertEqual(printed.count("MEASURE-RETRY"), 2)
         self.assertIn("(3 of 3)", printed)
-        self.assertEqual(measure.retries, 2)
+        self.assertEqual(measure.smoke.retries, 2)
 
     def test_the_same_serial_is_verified_before_every_repeat(self):
         events = []
@@ -645,7 +649,7 @@ class RetryTest(VerifiedCase):
         self.sleep.side_effect = lambda seconds: events.append("pause")
         self.verify.side_effect = lambda serial: events.append(("verify", serial))
         with mock.patch.dict(measure.smoke.os.environ, ANDROID_SERIAL="emulator-1"):
-            self.run_adb(adb, lambda: measure.du("/a"))
+            self.run_adb(adb, lambda: measure.du(DATA))
         probe = ("probe", "emulator-5554")
         again = ["pause", ("verify", "emulator-5554"), probe]
         self.assertEqual(events, [probe, *again, *again])
@@ -659,14 +663,14 @@ class RetryTest(VerifiedCase):
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             value, ran, printed = self.run_adb(
-                [SILENT, done("4\t/a")], lambda: measure.du("/a")
+                [SILENT, done(f"4\t{DATA}")], lambda: measure.du(DATA)
             )
-            later, more, _ = self.run_adb([done()], lambda: measure.du("/a"))
+            later, more, _ = self.run_adb([done()], lambda: measure.du(DATA))
         self.assertIs(type(value), measure.smoke.SmokeFailure)
-        for text in (str(value), errors.getvalue(), measure.unanswered[0]):
+        for text in (str(value), errors.getvalue(), measure.smoke.unanswered[0]):
             self.assertIn("exit 255, stdout '', stderr ''", text)
             self.assertIn("emulator-5554 is not ready", text)
-        self.assertEqual((len(ran), printed, measure.retries), (1, "", 0))
+        self.assertEqual((len(ran), printed, measure.smoke.retries), (1, "", 0))
         self.assertIsInstance(later, measure.smoke.NotVerified)
         self.assertEqual(more, [])
 
@@ -674,7 +678,7 @@ class RetryTest(VerifiedCase):
         for answer in (
             done(code=255, stderr="error: closed"),
             done(code=255, stderr="\n"),
-            done("4\t/a", 255),
+            done(f"4\t{DATA}", 255),
             done("\n", 255),
             done(code=1),
             done(code=254),
@@ -684,12 +688,34 @@ class RetryTest(VerifiedCase):
             subprocess.TimeoutExpired("adb", 60),
         ):
             value, ran, printed = self.run_adb(
-                [answer, done("4\t/a")], lambda: measure.du("/a")
+                [answer, done(f"4\t{DATA}")], lambda: measure.du(DATA)
             )
             self.assertIsInstance(value, measure.smoke.SmokeFailure, answer)
             self.assertEqual((len(ran), printed), (1, ""), answer)
-        self.assertEqual(measure.retries, 0)
+        self.assertEqual(measure.smoke.retries, 0)
         self.verify.assert_not_called()
+
+    def test_ask_read_refuses_other_commands(self):
+        for command in (
+            ("pm", "install", "a.apk"),
+            ("am", "start", PKG),
+            ("input", "tap", "1", "2"),
+            ("rm", "-f", measure.STOP),
+            ("settings", "put", "global", "a", "0"),
+            ("du", "-s", "-k", "/sdcard"),
+            ("du", "-s", "-k", f"{DATA}/.."),
+            ("find", "/data/app", "-type", "f"),
+            (f"find {DATA} -delete",),
+            (f"find {DATA} -exec rm {{}} \\;",),
+            ("cat /proc/mounts; rm y",),
+            ("if [ -e /a ]; then echo present; else echo absent; fi",),
+        ):
+            with self.assertRaisesRegex(ValueError, "nothing was sent", msg=command):
+                self.run_adb([], lambda: measure.ask_read(str, *command))
+            with mock.patch.object(measure.subprocess, "run") as run:
+                with self.assertRaises(ValueError):
+                    measure.ask_read(str, *command)
+            run.assert_not_called()
 
     def test_ask_does_not_repeat(self):
         value, ran, _ = self.run_adb(
@@ -850,7 +876,7 @@ class RetryTest(VerifiedCase):
         value, ran, _ = self.remove(SILENT, SILENT, SILENT, SILENT)
         self.assertRegex(str(value), "^rm -f .*; then: if .*asked 3 times")
         self.assertEqual(sum(x.startswith("rm") for x in ran), 1)
-        self.assertEqual(len(measure.unanswered), 1)
+        self.assertEqual(len(measure.smoke.unanswered), 1)
 
     def test_odd_output_is_not_absent(self):
         for odd in (
@@ -909,14 +935,14 @@ class RetryTest(VerifiedCase):
                         measure.attempt(
                             problems, "cleanup", measure.remove_files, measure.STOP
                         ),
-                        measure.attempt(problems, "later", measure.du, "/a"),
+                        measure.attempt(problems, "later", measure.du, DATA),
                     ],
                 )
             self.assertEqual(len(ran), len(answers))
             self.assertIn("exit 255", problems[0])
             self.assertIn("could not be verified again: gone", problems[0])
             self.assertIn("no verified emulator", problems[1])
-        self.assertEqual(len(measure.unanswered), 2)
+        self.assertEqual(len(measure.smoke.unanswered), 2)
 
     def test_refused_between_the_probe_and_the_second_rm(self):
         self.refuse()
@@ -933,7 +959,7 @@ class RetryTest(VerifiedCase):
                     measure.attempt(
                         problems, "cleanup", measure.remove_files, measure.STOP
                     ),
-                    measure.attempt(problems, "later", measure.du, "/a"),
+                    measure.attempt(problems, "later", measure.du, DATA),
                 ],
             )
         self.assertEqual(len(ran), 2)  # The first rm and the probe.
@@ -942,7 +968,7 @@ class RetryTest(VerifiedCase):
         self.assertEqual(problems[0].count("exit 255"), 1)
         self.assertIn("could not be verified again: gone", problems[0])
         self.assertIn("no verified emulator", problems[1])
-        self.assertEqual(len(measure.unanswered), 1)
+        self.assertEqual(len(measure.smoke.unanswered), 1)
 
     def test_repeat_takes_only_its_fixed_commands(self):
         for command in (
@@ -1093,7 +1119,7 @@ class JobFailsTest(VerifiedCase):
 class ContinueTest(unittest.TestCase):
     def test_one_failed_size_leaves_the_others(self):
         def du(path):
-            if path.endswith("/data/p"):
+            if path.endswith(f"/data/{PKG}"):
                 raise measure.smoke.SmokeFailure("no data")
             return 10
 
@@ -1106,7 +1132,7 @@ class ContinueTest(unittest.TestCase):
             mock.patch.object(measure, "dalvik_cache_bytes", return_value=0),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            found = measure.sizes("p", problems, "size")
+            found = measure.sizes(PKG, problems, "size")
         self.assertEqual((found["installed"], found["data"], found["all"]),
                          (15, None, None))  # fmt: skip
         self.assertEqual(problems, ["size, data: no data"])
