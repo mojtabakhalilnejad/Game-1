@@ -74,15 +74,18 @@ again, up to READ_ATTEMPTS times, and only after smoke.use_emulator() has verifi
 the same serial once more. If that fails, nothing more is sent to the device and
 the run fails. Each repeat prints a MEASURE-RETRY line and the summary counts
 them. The same holds for these commands of this file, which change the device
-but are safe to repeat and are not measured (repeat(): touch, sync, am
-force-stop).
+but are safe to repeat and are not measured: `touch` of STOP, `sync` and `am
+force-stop` of one of the app's packages. repeat() refuses any other command
+with ValueError before anything is sent.
 
 The two `rm -f` calls are stricter (remove_files(), which takes only REMOTE_APK
 and STOP). After a silent one the serial is verified again and a read-only probe
 asks of each file whether it is "present" or "absent"; any other answer is not
 absent. All absent is success, with a MEASURE-RETRY line. A file still there is
-removed once more, then probed again. If it stays, a probe gives no valid answer
-or the emulator cannot be verified, the failure names the first one.
+removed once more, but only after the serial has been verified again right
+before that second `rm -f`, then probed again. If it stays, a probe gives no
+valid answer or the emulator cannot be verified, the failure names the first
+silent `rm -f`.
 
 No other command that changes the device is repeated (nor pm
 install or an app start), except `adb root` before anything is installed
@@ -340,7 +343,12 @@ def ask_read(parse, *command, timeout=60):
 
 
 def repeat(*command):
-    """Runs a command that may run twice and whose output does not matter."""
+    """Runs one of the fixed commands that may run twice; output does not matter."""
+    packages = {package_of(flavor) for flavor in FLAVORS}
+    allowed = [("touch", STOP), ("sync",)]
+    allowed += [("am", "force-stop", package) for package in packages]
+    if command not in allowed:
+        raise ValueError(f"not a command this script repeats: {command!r}")
     return ask_read(lambda output: True, *command)
 
 
@@ -369,7 +377,13 @@ def remove_files(*paths):
     verify_again(first)
     try:
         left = [path for path in paths if is_there(path)]
-        if left:
+    except smoke.SmokeFailure as failure:
+        raise smoke.SmokeFailure(f"{first}; then: {failure}")
+    if left:
+        # The probes took time: another device may be behind the serial now.
+        # Outside the try blocks, as this failure already names first.
+        verify_again(first)
+        try:
             print(
                 f"MEASURE-RETRY rm -f {' '.join(left)}: exit 255 and no output, "
                 "still present, removing once more",
@@ -380,8 +394,8 @@ def remove_files(*paths):
             except Silent as silent:
                 verify_again(silent)
             left = [path for path in left if is_there(path)]
-    except smoke.SmokeFailure as failure:
-        raise smoke.SmokeFailure(f"{first}; then: {failure}")
+        except smoke.SmokeFailure as failure:
+            raise smoke.SmokeFailure(f"{first}; then: {failure}")
     if left:
         raise smoke.SmokeFailure(
             f"{first}; still present after a second rm -f: {' '.join(left)}"

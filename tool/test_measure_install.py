@@ -818,7 +818,7 @@ class RetryTest(VerifiedCase):
             adb, lambda: measure.remove_files(measure.STOP)
         )
         self.assertIsNone(value)
-        self.assertEqual(events, ["rm", "verify", "if", "rm", "if"])
+        self.assertEqual(events, ["rm", "verify", "if", "verify", "rm", "if"])
         self.assertIn("removing once more", printed)
 
     def test_only_the_file_still_there_is_removed_again(self):
@@ -844,7 +844,7 @@ class RetryTest(VerifiedCase):
     def test_a_silent_second_rm_is_verified_before_the_probe(self):
         value, _, _ = self.remove(SILENT, done("present"), SILENT, done("absent"))
         self.assertIsNone(value)
-        self.assertEqual(self.verify.call_count, 2)
+        self.assertEqual(self.verify.call_count, 3)
 
     def test_no_answer_from_the_probe(self):
         value, ran, _ = self.remove(SILENT, SILENT, SILENT, SILENT)
@@ -869,7 +869,7 @@ class RetryTest(VerifiedCase):
         for answers in ((failed,), (SILENT, done("present"), failed)):
             value, _, _ = self.remove(*answers)
             self.assertIn("Permission denied", str(value))
-        self.assertEqual(self.verify.call_count, 1)
+        self.assertEqual(self.verify.call_count, 2)
 
     def test_only_the_fixed_paths_are_removed(self):
         for paths in (
@@ -896,7 +896,7 @@ class RetryTest(VerifiedCase):
         for answers in ([SILENT], [SILENT, done("present"), SILENT]):
             measure.smoke._serial = "emulator-5554"
             if len(answers) > 1:  # Refused only after the second rm.
-                first = [None]
+                first = [None, None]
                 refuse = self.verify.side_effect
                 self.verify.side_effect = lambda serial: (
                     first.pop() if first else refuse(serial)
@@ -917,6 +917,55 @@ class RetryTest(VerifiedCase):
             self.assertIn("could not be verified again: gone", problems[0])
             self.assertIn("no verified emulator", problems[1])
         self.assertEqual(len(measure.unanswered), 2)
+
+    def test_refused_between_the_probe_and_the_second_rm(self):
+        self.refuse()
+        refuse = self.verify.side_effect
+        passes = [None]  # Only the verification before the probe succeeds.
+        self.verify.side_effect = lambda serial: (
+            passes.pop() if passes else refuse(serial)
+        )
+        problems = []
+        with contextlib.redirect_stderr(io.StringIO()):
+            _, ran, printed = self.run_adb(
+                [SILENT, done("present"), done(), done("absent")],
+                lambda: [
+                    measure.attempt(
+                        problems, "cleanup", measure.remove_files, measure.STOP
+                    ),
+                    measure.attempt(problems, "later", measure.du, "/a"),
+                ],
+            )
+        self.assertEqual(len(ran), 2)  # The first rm and the probe.
+        self.assertEqual(sum(args[4].startswith("rm") for args in ran), 1)
+        self.assertEqual(printed, "")
+        self.assertEqual(problems[0].count("exit 255"), 1)
+        self.assertIn("could not be verified again: gone", problems[0])
+        self.assertIn("no verified emulator", problems[1])
+        self.assertEqual(len(measure.unanswered), 1)
+
+    def test_repeat_takes_only_its_fixed_commands(self):
+        for command in (
+            (),
+            ("pm", "install", measure.REMOTE_APK),
+            ("am", "start", "-W", "ir.gameone.game_app"),
+            ("am", "force-stop", "other.app"),
+            ("am", "force-stop", "ir.gameone.game_app", "x"),
+            ("touch", "/data/x"),
+            ("sync; reboot",),
+        ):
+            with mock.patch.object(measure.subprocess, "run") as run:
+                with self.assertRaises(ValueError, msg=command):
+                    measure.repeat(*command)
+            run.assert_not_called()
+        allowed = [("touch", measure.STOP), ("sync",)]
+        allowed += [
+            ("am", "force-stop", measure.package_of(flavor))
+            for flavor in measure.FLAVORS
+        ]
+        for command in allowed:
+            value, ran, _ = self.run_adb([done()], lambda: measure.repeat(*command))
+            self.assertIs(value, True, command)
 
     def test_not_verified_in_the_first_cleanup_stops_the_install(self):
         self.refuse()
