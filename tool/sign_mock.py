@@ -1,29 +1,43 @@
 #!/usr/bin/env python3
 """Signs the mock APKs of one CI run with the fixed mock-only key, and checks
-the result (docs/mock-signing.md). Never a release key, never a store flavor.
+the result (docs/mock-signing.md). Never a release key, and never a store flavor
+except in a rehearsal with a throwaway key.
 
 Usage: sign_mock.py sign   --in DIR --out DIR --work DIR [--rehearsal]
        sign_mock.py verify --in DIR --out DIR [--rehearsal]
+       either with --rehearsal --flavor bazaar|myket
 
 sign reads MOCK_KEYSTORE_BASE64 and MOCK_KEYSTORE_PASSWORD from the
-environment. The keystore is written into --work, readable by this user alone,
+environment; with --rehearsal it reads REHEARSAL_KEYSTORE_BASE64 and
+REHEARSAL_KEYSTORE_PASSWORD instead. The keystore is written into --work, readable by this user alone,
 and removed before the script ends. The password reaches apksigner through the
 environment, never on a command line. Before the key is written, every input
 must be a mock APK of this build: no store's billing SDK, the mock
-applicationId, the versionCode of BUILD_NUMBER, native libraries of its own ABI
-only, BUILD_SHA inside that ABI's libapp.so and no entry name twice.
+applicationId, a manifest that check_apk_manifest.py accepts, the versionCode of BUILD_NUMBER, native libraries of its own ABI
+only, BUILD_SHA inside that ABI's libapp.so and no entry name twice. A rehearsal
+also reads REHEARSAL_CERT_SHA256, and before the first signature keytool reads the
+certificate in the keystore: it must be that one and not the fixed mock one.
 
-verify needs no secret. It reads MOCK_CERT_SHA256 (the expected certificate),
+verify needs no secret. It reads MOCK_CERT_SHA256 (the expected certificate;
+with --rehearsal REHEARSAL_CERT_SHA256),
 BUILD_NUMBER and BUILD_SHA, checks the same identity again, and fails unless
 every signed APK holds what the input APK of the same name holds, is signed
 once, by that certificate, and is at most 20,000,000 bytes. With
 GITHUB_STEP_SUMMARY set it adds a table there.
 
 --rehearsal is for the CI job that signs with a key it made and throws away: the
-output says REHEARSAL and never calls the result an owner APK.
+output says REHEARSAL and never calls the result an owner APK. A rehearsal is
+refused if any MOCK_KEYSTORE_* or MOCK_CERT_SHA256 variable is set, or if its
+certificate is the fixed mock one; anything else is refused if a REHEARSAL_*
+variable is set.
+
+--flavor is mock unless given. A store flavor is refused without --rehearsal,
+before any secret is read. Its APKs get the same checks, with the store's
+applicationId; the build commit is read from the manifest alone, as a store build
+does not keep it in libapp.so.
 
 Both use apksigner, aapt2 and zipalign of the pinned build tools under
-ANDROID_HOME.
+ANDROID_HOME; a rehearsal's sign also uses the JDK's keytool.
 """
 
 import argparse
@@ -36,16 +50,17 @@ import pathlib
 import re
 import shutil
 import signal
+import ssl
 import subprocess
 import sys
 import zipfile
 
 import check_apk_billing
+import check_apk_manifest
 import check_apk_native
 
 # As buildToolsVersion in app/android/app/build.gradle.kts (checked by the test).
 BUILD_TOOLS = "36.0.0"
-PACKAGE = "ir.gameone.game_app.mock"
 KEY_ALIAS = "mock"
 MIN_SDK = 24
 # The APK size limit of the app: 20 MB, with 1 MB = 1,000,000 bytes.
@@ -53,6 +68,9 @@ MAX_BYTES = 20_000_000
 # What Flutter adds to the version code of a split APK, times 1000.
 ABIS = {"armeabi-v7a": 1, "arm64-v8a": 2, "x86_64": 4}
 SECRETS = ("MOCK_KEYSTORE_BASE64", "MOCK_KEYSTORE_PASSWORD")
+REHEARSAL_SECRETS = ("REHEARSAL_KEYSTORE_BASE64", "REHEARSAL_KEYSTORE_PASSWORD")
+# The certificate of the fixed mock key: public, and never a rehearsal's.
+MOCK_CERT = "e6a749389b06468d9df4579c1af04c92dbf1a4c66028c22b02420b77aea12f96"
 # The files of an old-style (v1) signature. Everything else must not change.
 SIGNATURE_ENTRY = re.compile(r"META-INF/(MANIFEST\.MF|[^/]+\.(SF|RSA|DSA|EC))")
 CERT_LINE = re.compile(r"^(.*?)\bcertificate SHA-256 digest: ([0-9a-f]{64})\s*$", re.M)
@@ -63,8 +81,28 @@ class Failed(Exception):
     pass
 
 
-def apk_name(abi):
-    return f"app-{abi}-mock-release.apk"
+def apk_name(abi, flavor="mock"):
+    return f"app-{abi}-{flavor}-release.apk"
+
+
+def require_rehearsal(flavor, rehearsal):
+    """A store APK is signed or checked only with a throwaway key."""
+    if flavor != "mock" and not rehearsal:
+        raise Failed(f"a {flavor} APK is signed in a rehearsal only")
+
+
+def check_environment(rehearsal):
+    """A rehearsal and the fixed mock key never share an environment."""
+    if rehearsal:
+        found = sorted(
+            n for n in os.environ
+            if n.startswith("MOCK_KEYSTORE_") or n == "MOCK_CERT_SHA256"
+        )  # fmt: skip
+    else:
+        found = sorted(n for n in os.environ if n.startswith("REHEARSAL_"))
+    if found:
+        what = "a rehearsal" if rehearsal else "a run without --rehearsal"
+        raise Failed(f"{what} refuses to run with {', '.join(found)} set")
 
 
 def build_tool(name):
@@ -93,7 +131,7 @@ def apksigner_command():
 
 def clean_environment():
     """This environment without the secrets."""
-    return {k: v for k, v in os.environ.items() if k not in SECRETS}
+    return {k: v for k, v in os.environ.items() if k not in SECRETS + REHEARSAL_SECRETS}
 
 
 def run(args, env=None):
@@ -108,21 +146,22 @@ def run(args, env=None):
     )
     if done.returncode != 0:
         said = (done.stdout + done.stderr)[-2000:]
-        password = (env or {}).get("MOCK_KEYSTORE_PASSWORD")
-        if password:
-            said = said.replace(password, "***")
+        for key in (SECRETS[1], REHEARSAL_SECRETS[1]):
+            password = (env or {}).get(key)
+            if password:
+                said = said.replace(password, "***")
         name = pathlib.Path(args[0]).name
         raise Failed(f"{name} {args[1]} failed, exit {done.returncode}: {said}")
     return done.stdout
 
 
-def inputs(folder):
-    """The three mock APKs, and nothing else, of a folder."""
-    expected = sorted(map(apk_name, ABIS))
+def inputs(folder, flavor="mock"):
+    """The three APKs of the flavor, and nothing else, of a folder."""
+    expected = sorted(apk_name(abi, flavor) for abi in ABIS)
     found = sorted(p.name for p in pathlib.Path(folder).iterdir())
     if found != expected:
         raise Failed(f"{folder} must hold exactly {expected}, it holds {found}")
-    return {abi: pathlib.Path(folder) / apk_name(abi) for abi in ABIS}
+    return {abi: pathlib.Path(folder) / apk_name(abi, flavor) for abi in ABIS}
 
 
 def signer(apk, schemes=("v2",)):
@@ -201,12 +240,26 @@ def check_code(apk, abi, sha=None):
             raise Failed(f"{apk.name}: {library} does not name BUILD_SHA {sha}")
 
 
-def check_identity(apk, abi, number, sha):
-    """(versionCode, versionName) of a mock APK of this build, or raises."""
-    check_code(apk, abi, sha)
+def check_manifest(apk, flavor, sha):
+    """The merged manifest: the flavor marker and, the only place for a store
+    flavor, the build commit."""
+    said = run(
+        [build_tool("aapt2"), "dump", "xmltree",
+         "--file", "AndroidManifest.xml", str(apk)]
+    )  # fmt: skip
+    problems = check_apk_manifest.problems_in(flavor, said, sha)
+    if problems:
+        raise Failed(f"{apk.name}: {'; '.join(problems)}")
+
+
+def check_identity(apk, abi, number, sha, flavor="mock"):
+    """(versionCode, versionName) of this build's APK of the flavor, or raises."""
+    check_code(apk, abi, sha if flavor == "mock" else None)
     package, code, version = badging(apk)
-    if package != PACKAGE:
-        raise Failed(f"{apk.name}: package {package}, not {PACKAGE}")
+    wanted_package = check_apk_manifest.PACKAGES[flavor]
+    if package != wanted_package:
+        raise Failed(f"{apk.name}: package {package}, not {wanted_package}")
+    check_manifest(apk, flavor, sha)
     wanted = ABIS[abi] * 1000 + number
     if code != wanted:
         raise Failed(f"{apk.name}: versionCode {code}, expected {wanted}")
@@ -239,18 +292,54 @@ def stop(number, _frame):
     raise Failed(f"stopped by signal {number}")
 
 
-def sign(source, out, work):
-    encoded, password = secret(SECRETS[0]), secret(SECRETS[1])
-    apks = inputs(source)
+def keytool():
+    home = os.environ.get("JAVA_HOME")
+    found = shutil.which("keytool", path=os.path.join(home, "bin") if home else None)
+    if not found:
+        raise Failed("no keytool: install JDK 17 and set JAVA_HOME")
+    return found
+
+
+def check_rehearsal_key(keystore, expected, env):
+    """Fails unless the certificate that would sign is the expected throwaway
+    one. Signs nothing; keytool takes the password from env."""
+    pem = run(
+        [keytool(), "-exportcert", "-rfc", "-J-Duser.language=en",
+         "-keystore", str(keystore), "-storetype", "PKCS12", "-alias", KEY_ALIAS,
+         "-storepass:env", REHEARSAL_SECRETS[1]],
+        env=env,
+    )  # fmt: skip
+    found = re.search(
+        r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S
+    )
+    if not found:
+        raise Failed("keytool printed no certificate")
+    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(found[0])).hexdigest()
+    if digest == MOCK_CERT:
+        raise Failed("a rehearsal was given the fixed mock key; nothing was signed")
+    if digest != expected:
+        raise Failed(
+            f"the rehearsal key's certificate is {digest}, expected {expected}; "
+            "nothing was signed"
+        )
+
+
+def sign(source, out, work, flavor="mock", rehearsal=False):
+    require_rehearsal(flavor, rehearsal)
+    check_environment(rehearsal)
+    expected = expected_certificate(True) if rehearsal else None
+    names = REHEARSAL_SECRETS if rehearsal else SECRETS
+    encoded, password = secret(names[0]), secret(names[1])
+    apks = inputs(source, flavor)
     apksigner = build_tool("apksigner")
     number, sha = build_number(), build_sha()
     for abi, apk in apks.items():
         check_apk_billing_of(apk)
-        check_identity(apk, abi, number, sha)
+        check_identity(apk, abi, number, sha, flavor)
     try:
         key = base64.b64decode("".join(encoded.split()), validate=True)
     except (binascii.Error, ValueError):
-        raise Failed(f"{SECRETS[0]} is not base64")
+        raise Failed(f"{names[0]} is not base64")
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     keystore = pathlib.Path(work) / "mock.p12"
@@ -262,14 +351,16 @@ def sign(source, out, work):
         try:
             with os.fdopen(handle, "wb") as file:
                 file.write(key)
-            env = {**clean_environment(), "MOCK_KEYSTORE_PASSWORD": password}
+            env = {**clean_environment(), names[1]: password}
+            if rehearsal:
+                check_rehearsal_key(keystore, expected, env)
             for apk in apks.values():
                 run(
                     [apksigner, "sign",
                      "--ks", str(keystore), "--ks-type", "PKCS12",
                      "--ks-key-alias", KEY_ALIAS,
-                     "--ks-pass", "env:MOCK_KEYSTORE_PASSWORD",
-                     "--key-pass", "env:MOCK_KEYSTORE_PASSWORD",
+                     "--ks-pass", f"env:{names[1]}",
+                     "--key-pass", f"env:{names[1]}",
                      "--min-sdk-version", str(MIN_SDK),
                      "--v1-signing-enabled", "false",
                      "--v2-signing-enabled", "true",
@@ -294,7 +385,15 @@ def check_apk_billing_of(apk):
         raise Failed(f"{apk.name}: {'; '.join(problems)}")
 
 
-def expected_certificate():
+def expected_certificate(rehearsal=False):
+    check_environment(rehearsal)
+    if rehearsal:
+        value = os.environ.get("REHEARSAL_CERT_SHA256", "").strip()
+        if not re.fullmatch(r"[0-9a-f]{64}", value):
+            raise Failed("REHEARSAL_CERT_SHA256 is unset or not 64 lowercase hex digits")
+        if value == MOCK_CERT:
+            raise Failed("a rehearsal must not use the fixed mock certificate")
+        return value
     value = os.environ.get("MOCK_CERT_SHA256", "").strip()
     if not re.fullmatch(r"[0-9a-f]{64}", value):
         raise Failed(
@@ -304,11 +403,12 @@ def expected_certificate():
     return value
 
 
-def verify(source, out):
+def verify(source, out, flavor="mock", rehearsal=False):
     """Returns one row per APK, or raises at the first thing that is wrong."""
-    expected = expected_certificate()
+    require_rehearsal(flavor, rehearsal)
+    expected = expected_certificate(rehearsal)
     number, sha = build_number(), build_sha()
-    sources, results = inputs(source), inputs(out)
+    sources, results = inputs(source, flavor), inputs(out, flavor)
     rows = []
     for abi, apk in results.items():
         digest, names = signer(apk)
@@ -318,9 +418,9 @@ def verify(source, out):
             raise Failed(f"{apk.name}: still the certificate of the debug-signed input")
         if digest != expected:
             raise Failed(
-                f"{apk.name}: certificate {digest}, MOCK_CERT_SHA256 is {expected}"
+                f"{apk.name}: certificate {digest}, expected {expected}"
             )
-        code, version = check_identity(apk, abi, number, sha)
+        code, version = check_identity(apk, abi, number, sha, flavor)
         size = apk.stat().st_size
         if size > MAX_BYTES:
             raise Failed(f"{apk.name}: {size} bytes, over the limit of {MAX_BYTES}")
@@ -380,6 +480,8 @@ def main(argv=None):
     parser.add_argument("--out", required=True)
     parser.add_argument("--work")
     parser.add_argument("--rehearsal", action="store_true")
+    parser.add_argument("--flavor", choices=tuple(check_apk_manifest.PACKAGES),
+                        default="mock", help="a store flavor needs --rehearsal")
     args = parser.parse_args(argv)
     if args.action == "sign" and not args.work:
         parser.error("sign needs --work")
@@ -387,9 +489,10 @@ def main(argv=None):
         if args.action == "sign":
             if args.rehearsal:
                 print("REHEARSAL: signing with a throwaway key")
-            sign(args.source, args.out, args.work)
+            sign(args.source, args.out, args.work, args.flavor, args.rehearsal)
         else:
-            text = summary(verify(args.source, args.out), args.rehearsal)
+            rows = verify(args.source, args.out, args.flavor, args.rehearsal)
+            text = summary(rows, args.rehearsal)
             print(text, end="")
             path = os.environ.get("GITHUB_STEP_SUMMARY")
             if path:

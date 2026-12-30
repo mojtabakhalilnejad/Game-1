@@ -2,6 +2,7 @@ import contextlib
 import io
 import os
 import pathlib
+import re
 import unittest
 from unittest import mock
 
@@ -63,6 +64,27 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
 """
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
+
+def marker(flavor):
+    """The flavor's <meta-data>, as aapt2 prints it."""
+    name = "ir.gameone.game_app.STORE_FLAVOR"
+    uri = "http://schemas.android.com/apk/res/android:"
+    return (
+        "          E: meta-data (line=68)\n"
+        f'            A: {uri}name(0x01010003)="{name}" (Raw: "{name}")\n'
+        f'            A: {uri}value(0x01010024)="{flavor}" (Raw: "{flavor}")\n'
+    )
+
+
+# As recorded, before the marker existed: the manifest of an older APK.
+UNMARKED = RECORDED
+RECORDED = UNMARKED + marker("bazaar")
+
+
+def marked(flavor, text=None):
+    return (RECORDED if text is None else text).replace(marker("bazaar"), marker(flavor))
+
+
 APP = "      E: application (line=31)\n"
 URI = "http://schemas.android.com/apk/res/android:"
 
@@ -84,9 +106,27 @@ class CheckApkManifestTest(unittest.TestCase):
         problems = checker.problems_in(flavor, text)
         self.assertTrue(any(expected in p for p in problems), problems)
 
-    def test_the_recorded_manifest_passes_both_stores(self):
+    def test_each_store_passes_with_its_own_marker(self):
         self.assertEqual(checker.problems_in("bazaar", RECORDED), [])
-        self.assertEqual(checker.problems_in("myket", RECORDED), [])
+        self.assertEqual(checker.problems_in("myket", marked("myket")), [])
+
+    def test_the_marker_must_be_there_once_and_name_the_flavor(self):
+        for flavor, other in (("bazaar", "myket"), ("myket", "bazaar")):
+            self.assert_fails(marked(other), f"built as flavor '{other}'", flavor)
+        for value in ("mock", "", "Bazaar", "bazaar "):
+            self.assert_fails(marked(value), "built as flavor")
+        self.assert_fails(UNMARKED, "0 <meta-data> entries")
+        for second in ("bazaar", "myket"):
+            self.assert_fails(RECORDED + marker(second), "2 <meta-data> entries")
+        # A marker without a value.
+        line = marker("bazaar").splitlines(True)[2]
+        self.assert_fails(RECORDED.replace(line, ""), "built as flavor ''")
+
+    def test_only_the_markers_own_value_may_name_a_store(self):
+        other = marker("bazaar").replace("STORE_FLAVOR", "OTHER")
+        self.assert_fails(RECORDED + other, "names a store")
+        line = f'            A: {URI}label(0x01010001)="bazaar" (Raw: "bazaar")\n'
+        self.assert_fails(RECORDED + line, "names a store")
 
     def test_the_build_commit_must_be_there_once_and_match(self):
         self.assertEqual(checker.problems_in("bazaar", RECORDED, SHA), [])
@@ -118,16 +158,23 @@ class CheckApkManifestTest(unittest.TestCase):
         self.assertIn('android:value="${buildCommit}"', manifest)
         gradle = (app / "build.gradle.kts").read_text()
         self.assertIn('manifestPlaceholders["buildCommit"]', gradle)
+        self.assertIn(f'android:name="{checker.FLAVOR_KEY}"', manifest)
+        self.assertIn('android:value="${storeFlavor}"', manifest)
+        # Every flavor sets it, from its own name.
+        for flavor in checker.PACKAGES:
+            block = re.search(rf'create\("{flavor}"\) \{{(.*?)\n        \}}', gradle, re.S)
+            self.assertIn('manifestPlaceholders["storeFlavor"] = name', block[1])
 
     def test_the_mock_id_has_its_suffix(self):
         text = RECORDED.replace("ir.gameone.game_app.DYNAMIC", "x.DYNAMIC")
         text = text.replace('"ir.gameone.game_app"', '"ir.gameone.game_app.mock"')
         text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
+        text = marked("mock", text)
         self.assertEqual(checker.problems_in("mock", text), [])
 
     def mock_apk(self, package):
         """RECORDED as the manifest of a mock APK with this id."""
-        return RECORDED.replace(checker.ID + ".DYNAMIC", package + ".DYNAMIC").replace(
+        return marked("mock").replace(checker.ID + ".DYNAMIC", package + ".DYNAMIC").replace(
             f'"{checker.ID}"', f'"{package}"'
         )
 

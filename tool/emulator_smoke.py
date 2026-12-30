@@ -54,26 +54,49 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = "ir.gameone.game_app.mock"
+# The package id of each flavor, as tool/check_apk_manifest.py has them
+# (checked by the test). Both store flavors share one.
+PACKAGES = {
+    "mock": "ir.gameone.game_app.mock",
+    "bazaar": "ir.gameone.game_app",
+    "myket": "ir.gameone.game_app",
+}
+PACKAGE = PACKAGES["mock"]
 
-# The only commands adb_read() and shell_read() accept: the arguments of adb,
-# one pattern for each, matched whole. The variable parts are paths of the saves
-# and of the installed APK, and where pull puts its copy on the host.
-_DATA = rf"/data/data/{re.escape(PACKAGE)}"
-_SAVES = rf"{_DATA}/no_backup/saves"
-_APK = rf"/data/app/(?:~~[\w=-]+/)?{re.escape(PACKAGE)}-[\w=-]+/base\.apk"
-READS = (
-    ("wait-for-device",),
-    ("shell", "getprop", r"ro\.build\.version\.sdk"),
-    ("shell", "head", "-n", "1", "/proc/meminfo"),
-    ("shell", "dumpsys", "package", re.escape(PACKAGE)),
-    ("shell", "dumpsys", "input_method"),
-    ("shell", "pm", "path", re.escape(PACKAGE)),
-    ("shell", "find", _SAVES, "-type", "f"),
-    ("shell", "ls", "-d", "-i", _DATA),
-    ("exec-out", "cat", rf"{_SAVES}/[\w./-]+"),
-    ("pull", _APK, r"(?!-)[^;|&<>$`\r\n]*installed\.apk"),
-)
+
+def reads_of(package):
+    """The only commands adb_read() and shell_read() accept for this package:
+    the arguments of adb, one pattern for each, matched whole. The variable
+    parts are paths of the saves and of the installed APK, and where pull puts
+    its copy on the host."""
+    data = rf"/data/data/{re.escape(package)}"
+    saves = rf"{data}/no_backup/saves"
+    apk = rf"/data/app/(?:~~[\w=-]+/)?{re.escape(package)}-[\w=-]+/base\.apk"
+    return (
+        ("wait-for-device",),
+        ("shell", "getprop", r"ro\.build\.version\.sdk"),
+        ("shell", "head", "-n", "1", "/proc/meminfo"),
+        ("shell", "dumpsys", "package", re.escape(package)),
+        ("shell", "dumpsys", "input_method"),
+        ("shell", "pm", "path", re.escape(package)),
+        ("shell", "find", saves, "-type", "f"),
+        ("shell", "ls", "-d", "-i", data),
+        ("exec-out", "cat", rf"{saves}/[\w./-]+"),
+        ("pull", apk, r"(?!-)[^;|&<>$`\r\n]*installed\.apk"),
+    )
+
+
+READS = reads_of(PACKAGE)
+
+
+def use_flavor(flavor):
+    """Makes PACKAGE and READS those of this flavor, mock unless called. Call it
+    before anything that reads them."""
+    global PACKAGE, READS
+    PACKAGE = PACKAGES[flavor]
+    READS = reads_of(PACKAGE)
+
+
 ACTIVITY_CLASS = "ir.gameone.game_app.MainActivity"
 
 # Labels from app/lib/ui/strings.dart (checked by test_emulator_smoke.py).
@@ -396,11 +419,12 @@ def report_from_log(log):
     return report
 
 
-def crash_lines(log, pids, package=PACKAGE):
+def crash_lines(log, pids, package=None):
     """Log lines showing that our app crashed or Flutter reported an error.
 
     Crashes of other processes are common on emulators and are ignored.
     """
+    package = package or PACKAGE
     found = []
     for line in log.splitlines():
         match = LOG_LINE.match(line)
@@ -488,10 +512,10 @@ def verify_after(silent):
         raise SmokeFailure(gave_up)
 
 
-def require_read(command, allowed=READS):
+def require_read(command, allowed=None):
     """Raises ValueError unless command matches one of allowed: as many
     arguments, each matched whole by its pattern, and no ".." in a path."""
-    for patterns in allowed:
+    for patterns in READS if allowed is None else allowed:
         if len(command) == len(patterns) and all(
             isinstance(word, str)
             and ".." not in word.split("/")
@@ -503,13 +527,13 @@ def require_read(command, allowed=READS):
 
 
 def ask_again(
-    send, command, label="ADB-RETRY", shown=None, allowed=READS, lost=Silent
+    send, command, label="ADB-RETRY", shown=None, allowed=None, lost=Silent
 ):
     """send(*command), sent again while it raises lost.
 
     command must pass require_read() before anything is sent; it is what send
     gets. It may be a function that gives the words anew for each attempt, and
-    each of them must pass. allowed is READS, except for MARKER_WRITES and the
+    each of them must pass. allowed is None for READS, except for MARKER_WRITES and the
     fixed lists of measure_install.py.
 
     lost is Lost for reads: exit 255 and empty stderr, with or without output.
@@ -686,9 +710,9 @@ class Attempt:
 
 
 class Phone:
-    def __init__(self, out, package=PACKAGE):
+    def __init__(self, out, package=None):
         self.out = out
-        self.package = package
+        self.package = package or PACKAGE
         self.log = out / "logcat.txt"
         self.pids = set()
         # One set of pids for each launch the script made.

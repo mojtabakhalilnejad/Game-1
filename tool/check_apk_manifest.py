@@ -7,7 +7,9 @@ Usage: check_apk_manifest.py {mock|bazaar|myket} [--private-test] [--commit SHA]
 Fails unless the package id is the flavor's, the app is neither debuggable nor
 testOnly, it requests and declares no permission but the one androidx adds for
 its own receivers (so no INTERNET and no billing), and no value names a store's
-app or SDK (in <queries> or anywhere else). The build commit must be there once,
+app or SDK (in <queries> or anywhere else; the flavor marker alone excepted).
+The flavor marker must be there once and name the flavor asked for: bazaar and
+myket share their package id. The build commit must be there once,
 as 40 lowercase hex digits, and be SHA when --commit gives one: a build without
 --dart-define=GIT_SHA says "unknown" and fails. Output that cannot be read fails.
 
@@ -36,6 +38,8 @@ STORES = ("bazaar", "myket", "mservices", "billing")
 # the build commit (checked by the test).
 COMMIT_KEY = f"{ID}.BUILD_COMMIT"
 COMMIT = re.compile(r"[0-9a-f]{40}")
+# The <meta-data> that the same manifest fills with the name of the Gradle flavor.
+FLAVOR_KEY = f"{ID}.STORE_FLAVOR"
 
 ANDROID = "http://schemas.android.com/apk/res/android:"
 # aapt2 also prints the resource id, which is what Android itself goes by.
@@ -121,10 +125,31 @@ def problems_in(flavor, text, commit=None, private_test=False):
             level = attributes.get(android("protectionLevel"), "")
             if name != allowed or level not in ("2", "0x00000002"):
                 problems.append(f"declares permission {name}, level {level}")
-        for value in attributes.values():
+        marker = element == "meta-data" and attributes.get(android("name")) == FLAVOR_KEY
+        for key, value in attributes.items():
+            # Only the expected marker's value may name a store.
+            if marker and key == android("value") and value == flavor:
+                continue
             if any(store in value.lower() for store in STORES):
                 problems.append(f"<{element}> names a store or billing: {value}")
-    return problems + commit_problems(elements, commit)
+    return (
+        problems
+        + flavor_problems(elements, flavor)
+        + commit_problems(elements, commit)
+    )
+
+
+def flavor_problems(elements, flavor):
+    found = [
+        attributes.get(android("value"), "")
+        for element, attributes in elements
+        if element == "meta-data" and attributes.get(android("name")) == FLAVOR_KEY
+    ]
+    if len(found) != 1:
+        return [f"{len(found)} <meta-data> entries named {FLAVOR_KEY}, not one"]
+    if found[0] != flavor:
+        return [f"built as flavor {found[0]!r}, not {flavor!r}"]
+    return []
 
 
 def commit_problems(elements, commit):

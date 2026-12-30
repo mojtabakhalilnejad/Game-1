@@ -6,6 +6,7 @@ Usage: upgrade_check.py find
        upgrade_check.py run --old APK --new APK --old-source DIR --out DIR
                             [--serial emulator-PORT] [--rehearsal]
                             [--story middle|finished]
+                            [--flavor mock|bazaar|myket]
 
 find asks GitHub (gh api, with GH_TOKEN) for the newest signed artifact of an
 earlier successful run of the android workflow on main of this repository,
@@ -18,7 +19,9 @@ emulator named by --serial or ANDROID_SERIAL and verified. With the default
 APK, plays case 1 to the middle, installs the new one over it with
 `adb install -r`, checks that the game is still there and plays it to the end.
 --old-source is a checkout of the old build's commit (scenarios and
-app/lib/ui/strings.dart). MOCK_CERT_SHA256 is the expected certificate.
+app/lib/ui/strings.dart). MOCK_CERT_SHA256 is the expected certificate, with
+--rehearsal REHEARSAL_CERT_SHA256 (the variables of sign_mock.py, refused the
+same way).
 
 After the ending it checks the personal record (ADR 0003) through the app and,
 as root, on the disk: the save has the new build's format, the report and the
@@ -49,6 +52,10 @@ give its step at least 40.
 --rehearsal is for the CI job where both APKs are of one commit, signed with a
 key that job made. Every message says REHEARSAL, and a different signer is a
 failure, not "NOT CHECKED".
+
+--flavor picks the package id and with it the allow-list of device reads; the
+default is mock. A store flavor is for --rehearsal alone: only mock APKs are
+ever signed outside it.
 """
 
 import argparse
@@ -99,6 +106,14 @@ RESULTS = ("results.json", "results.backup.json")
 
 class Failed(smoke.SmokeFailure):
     pass
+
+
+def use_flavor(flavor):
+    """The package of this flavor, here and in emulator_smoke."""
+    global DATA, SAVES
+    smoke.use_flavor(flavor)
+    DATA = f"/data/data/{smoke.PACKAGE}"
+    SAVES = f"{DATA}/no_backup/saves"
 
 
 def note(text, warning=False, rehearsal=False):
@@ -1269,7 +1284,7 @@ def run(args):
 
     smoke.use_emulator(args.serial)
     args.out.mkdir(parents=True, exist_ok=True)
-    expected = sign_mock.expected_certificate()
+    expected = sign_mock.expected_certificate(args.rehearsal)
     if not compare_builds(args.old, args.new, expected):
         if args.rehearsal:
             raise Failed("the two rehearsal APKs have different signers")
@@ -1339,7 +1354,12 @@ def main(argv=None):
                         help="run: both APKs signed with a throwaway key")
     parser.add_argument("--story", choices=STORIES, default=STORIES[0],
                         help="run: update mid-game, or after a scored ending")
+    parser.add_argument("--flavor", choices=tuple(smoke.PACKAGES), default="mock",
+                        help="run: a store flavor needs --rehearsal")
     args = parser.parse_args(argv)
+    if args.flavor != "mock" and (args.action != "run" or not args.rehearsal):
+        parser.error("a store flavor is for run --rehearsal only")
+    use_flavor(args.flavor)
     if args.story == "finished" and args.rehearsal:
         parser.error("--story finished needs two versions, not a rehearsal")
     if args.action == "run" and None in (args.old, args.new, args.old_source, args.out):
