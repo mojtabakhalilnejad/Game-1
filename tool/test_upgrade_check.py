@@ -342,7 +342,7 @@ class FlavorTest(unittest.TestCase):
                 "--new", "b", "--old-source", "c", "--out", "d"]  # fmt: skip
         with mock.patch.object(upgrade, "run", return_value=0):
             self.assertEqual(upgrade.main(argv), 0)
-        self.assertEqual(smoke.PACKAGE, "ir.gameone.game_app")
+        self.assertEqual(smoke.PACKAGE, "ir.baazistudio.lastvisit")
 
 
 class Device:

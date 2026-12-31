@@ -602,6 +602,9 @@ def sign(args):
     # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py).
     if {"mock", "privatetest"} & set(args.package.split(".")):
         raise Failed("a .mock package is a test build: never sign it for a store")
+    store_id = check_apk_manifest.PACKAGES[args.flavor]
+    if args.package != store_id:
+        raise Failed(f"--package is not the application id of {args.flavor}, {store_id}")
     args.commit = args.commit.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         raise Failed("--commit is the full 40-character commit of the CI run")

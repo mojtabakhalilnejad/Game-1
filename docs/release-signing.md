@@ -4,8 +4,8 @@ You make one secret key, once, and use it to sign every version of the game. Do
 all of this on your own computer (Windows, macOS or Linux). Nothing here uploads
 or publishes anything.
 
-**Do not publish until the application id is decided**
-([store release](store-release.md)). It cannot be changed afterwards.
+The application id of both stores is `ir.baazistudio.lastvisit`. It cannot be
+changed after the first release.
 
 ## 1. Install (once)
 
@@ -149,7 +149,7 @@ In a terminal in the unzipped repository folder. On Windows use PowerShell and
 `python`; on macOS and Linux use `python3`. Replace the CAPITAL words, and keep
 each command on one line. Put a path with spaces in quotes.
 
-    python3 tool/sign_release.py --in DOWNLOAD --out SIGNED --keystore GAME-KEY/game-release.p12 --checksums sums.txt --commit FULL_COMMIT --package APPLICATION_ID --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
+    python3 tool/sign_release.py --in DOWNLOAD --out SIGNED --keystore GAME-KEY/game-release.p12 --checksums sums.txt --commit FULL_COMMIT --package ir.baazistudio.lastvisit --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
 
 - `FULL_COMMIT` is the 40-character code in the artifact's name. Every APK
   carries the commit it was built from; the script reads it from both files and

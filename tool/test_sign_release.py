@@ -26,7 +26,7 @@ import sign_release
 KEY = "a test certificate"
 CERT = hashlib.sha256(KEY.encode()).hexdigest()
 SHA = "0123456789abcdef0123456789abcdef01234567"
-PACKAGE = "ir.gameone.game_app"
+PACKAGE = "ir.baazistudio.lastvisit"
 PASSWORD = "throwaway-password-0123"
 ARM64, ARMV7 = "arm64-v8a", "armeabi-v7a"
 
@@ -463,6 +463,17 @@ class SignReleaseTest(Fakes):
         self.path(ARMV7).unlink()
         self.digest = lambda abi: "0" * 64 if abi == ARMV7 else Fakes.digest(self, abi)
         self.refused("no app-armeabi-v7a")
+        self.assertEqual(self.calls(), [])
+
+    def test_only_the_store_id_is_signed(self):
+        # The placeholder the app had, on the command line and in both APKs.
+        old = "ir.gameone.game_app"
+        for abi in (ARM64, ARMV7):
+            self.apk(abi, package=old)
+        self.refused("not the application id of bazaar", package=old)
+        self.refused("not the application id of bazaar", package="ir.other.game")
+        self.refused(f"package {old}, not {PACKAGE}")
+        self.assertEqual(self.keytool_calls(), [])
         self.assertEqual(self.calls(), [])
 
     def test_every_existing_check_stops_it(self):
