@@ -485,23 +485,20 @@ class SourcesTest(unittest.TestCase):
         self.assertLess(source.index("Log.i(TAG"), source.index("Adivery.configure("))
         self.assertEqual(len(re.findall(r"Adivery\.configure\(", source)), 1)
 
-    def test_the_quarantine_and_the_screen_are_wired_in(self):
+    def test_the_show_and_its_owner_are_wired_in(self):
         impl = self.impl()
-        held = "if (AdScreenWatch.quarantine.active) return false"
         load = impl.index("override fun load(")
-        self.assertLess(load, impl.index(held))
-        self.assertLess(impl.index(held), impl.index("Adivery.addPlacementListener("))
-        self.assertLess(impl.index("quarantine.showAsked()"),
+        held = impl.index("if (AdScreenWatch.held) return false", load)
+        self.assertLess(held, impl.index("Adivery.addPlacementListener("))
+        self.assertIn("if (AdScreenWatch.held || !Adivery.isLoaded(", impl)
+        self.assertIn("val owner = listener ?: return false", impl)
+        self.assertLess(impl.index("AdScreenWatch.begin("),
                         impl.index("Adivery.showAd("))
-        self.assertIn("!AdScreenWatch.quarantine.active) {", impl)
-        # A close is judged only by the screen of this show.
-        self.assertIn("then = { closed(isRewarded) },", impl)
-        self.assertLess(impl.index("AdScreenWatch.whenScreenFinished("),
-                        impl.index("private fun closed(isRewarded"))
-        self.assertEqual(impl.count("quarantine.closed()"), 1)
-        self.assertLess(impl.index("private fun closed(isRewarded"),
-                        impl.index("quarantine.closed()"))
+        self.assertIn("!AdScreenWatch.held) {", impl)
+        # A listener only hands its close over, under its own name.
+        self.assertIn("AdScreenWatch.close(this@Listener, isRewarded)", impl)
         self.assertEqual(impl.count('send("closed"'), 1)
+        self.assertEqual(impl.count("closed(attempt, it)"), 1)
 
     def test_the_probe_and_the_video_lines_are_the_native_sides(self):
         sources = ROOT / "app/android/app/src/adtest/kotlin/ir/gameone/game_app"

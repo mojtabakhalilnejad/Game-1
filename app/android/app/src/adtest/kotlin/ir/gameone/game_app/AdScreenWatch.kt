@@ -254,39 +254,34 @@ class WatchedVideoView(
  * (app/lib/access/adivery_ads.dart).
  */
 object AdScreenWatch : Application.ActivityLifecycleCallbacks {
-    /** Here, as it lives as long as the process. */
-    val quarantine = AdQuarantine()
+    /**
+     * The latest ad asked to show. Here, as it lives as long as the process.
+     * The facts below are its own: only a new show clears them.
+     */
+    private var current: AdShow? = null
+
+    /** True while that ad may still be on screen, or still come. */
+    val held: Boolean get() = current?.open == true
 
     /** Told when the ad screen is in front. */
     var onScreen: (() -> Unit)? = null
     private var seen = false
     private var unknown = false
     private val plays = mutableListOf<VideoPlay>()
-    private val life = AdScreenLife()
-    private val main = Handler(Looper.getMainLooper())
 
-    fun reset() {
-        life.reset()
+    fun begin(show: AdShow) {
+        current = show
         seen = false
         unknown = false
         plays.clear()
     }
 
-    /**
-     * Runs [then] once the ad screen made after [reset] is finished: now, or
-     * within [FINISH_MILLISECONDS]. Otherwise [otherwise]: the close was not
-     * that screen's. The SDK reports a close before it finishes its screen.
-     */
-    fun whenScreenFinished(then: () -> Unit, otherwise: () -> Unit) {
-        life.current?.let { screen ->
-            val activity = screen as Activity
-            life.ending(activity, activity.isFinishing || activity.isDestroyed)
-        }
-        life.whenFinished(then)
-        main.postDelayed({ if (life.abandon(then)) otherwise() }, FINISH_MILLISECONDS)
+    /** A close that [from] heard. */
+    fun close(from: Any, rewarded: Boolean) {
+        val show = current ?: return
+        show.close(from, rewarded)
+        (show.screen as Activity?)?.let { show.ending(it, it.isFinishing || it.isDestroyed) }
     }
-
-    private const val FINISH_MILLISECONDS = 3000L
 
     fun forget(play: VideoPlay) {
         plays.remove(play)
@@ -338,7 +333,7 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
         if (activity !is AdActivity) return
         seen = true
-        life.created(activity)
+        current?.created(activity)
         if (!install(activity)) unknown = true
     }
 
@@ -346,7 +341,6 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     override fun onActivityResumed(activity: Activity) {
         if (activity !is AdActivity) return
         if (hasOtherVideo(activity.window.decorView)) unknown = true
-        quarantine.screenSeen()
         onScreen?.invoke()
     }
 
@@ -358,7 +352,7 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     override fun onActivityStarted(activity: Activity) {}
 
     override fun onActivityPaused(activity: Activity) {
-        life.ending(activity, activity.isFinishing)
+        current?.ending(activity, activity.isFinishing)
     }
 
     override fun onActivityStopped(activity: Activity) {}
@@ -366,6 +360,6 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
     override fun onActivityDestroyed(activity: Activity) {
-        life.ending(activity, activity.isFinishing)
+        current?.ending(activity, activity.isFinishing)
     }
 }
