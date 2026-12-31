@@ -70,8 +70,13 @@ will never ask for them. The mock key of the test builds
 exact case in it is written down as published
 ([published versions](scenario-authoring.md#published-versions)). That record must
 be merged **before** the build you download: ask the team to confirm it. The
-signing script refuses a build whose case is not recorded, and there is no way
-around it.
+signing script refuses a build whose case is not recorded, and no option turns
+that off.
+
+The script believes the files of the ZIP you downloaded from GitHub (step 5
+below). It cannot check that the record in it was reviewed or merged, so take
+that ZIP only from GitHub, for the reviewed commit, and do not edit anything in
+it.
 
 Use the run for the commit that was reviewed for release.
 
@@ -163,7 +168,9 @@ command line, prints it or saves it.
 If it says `FAIL`, nothing was written to `SIGNED`. Send us that message (it
 holds no password). If it says a case `is not recorded as published` or is not
 what was recorded, the record has to be made and merged, and then you download
-and sign the files of a **new** build.
+and sign the files of a **new** build. If it says the two files do not hold the
+same cases, or that a case or `access.json` is not that of this copy, download
+again: both APKs from the same run, and the script of the same commit.
 
 ## 6. Send back
 

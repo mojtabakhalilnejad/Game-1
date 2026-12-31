@@ -32,11 +32,25 @@ ARM64, ARMV7 = "arm64-v8a", "armeabi-v7a"
 CASE, FOLDER = "case_made_up", "made-up"
 PACKAGES = "assets/flutter_assets/packages/"
 FILES = {
-    "case.json": b'{"case": {"version": "1.2.0"}}',
+    "case.json": b'{"case": {"id": "made-up", "version": "1.2.0"}}',
     "locales/fa.json": b'{"title": "made up"}',
     "assets/images/a picture.webp": b"not really a picture",
 }
+SECOND = {"case.json": b'{"case": {"id": "two", "version": "0.1.0"}}'}
 ACCESS = f"{PACKAGES}bundled_cases/access.json"
+OPEN = b'{"access_version": 1, "locked": {}}\n'
+
+
+def make_bundle(top, *packages, access=OPEN):
+    """packages/bundled_cases under [top], listing [packages]."""
+    folder = top / "packages/bundled_cases"
+    folder.mkdir(parents=True, exist_ok=True)
+    listed = "".join(f"  {p}:\n    path: ../../scenarios/x\n" for p in packages)
+    (folder / "pubspec.yaml").write_text(
+        f"name: bundled_cases\ndependencies:\n{listed}flutter:\n  assets:\n"
+        "    - access.json\n"
+    )
+    (folder / "access.json").write_bytes(access)
 
 
 def in_apk(files, package=CASE):
@@ -164,6 +178,7 @@ class Fakes(unittest.TestCase):
         self.keystore.write_bytes(b"not a real keystore")
         self.scenarios = self.dir / "scenarios"
         make_case(self.scenarios, record())
+        make_bundle(self.dir, CASE)
         self.apk(ARM64)
         self.apk(ARMV7)
         self.checks = {}
@@ -200,7 +215,7 @@ class Fakes(unittest.TestCase):
             apk.writestr(f"lib/{library_abi or abi}/libapp.so", b"\0")
             apk.writestr("meta.json", json.dumps(meta))
             if assets is None:
-                assets = {**in_apk(FILES), ACCESS: b"{}"}
+                assets = {**in_apk(FILES), ACCESS: OPEN}
             pairs = assets.items() if isinstance(assets, dict) else assets
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", "Duplicate name")
@@ -483,7 +498,14 @@ class PublicationTest(Fakes):
         self.assertEqual(self.calls(), [])
         return said
 
-    def both(self, assets):
+    def both(self, assets, access=OPEN):
+        """[assets] and access.json (None: without it) in both APKs."""
+        if access is not None:
+            assets = dict(assets) if isinstance(assets, dict) else list(assets)
+            if isinstance(assets, dict):
+                assets.setdefault(ACCESS, access)
+            else:
+                assets.append((ACCESS, access))
         for abi in (ARMV7, ARM64):
             self.apk(abi, assets=assets)
 
@@ -514,12 +536,15 @@ class PublicationTest(Fakes):
 
     def test_the_last_of_several_records_and_several_cases(self):
         make_case(self.scenarios, record("1.0.0", {"case.json": b"old"}), record())
-        other = {"case.json": b'{"case": {"version": "0.1.0"}}'}
-        make_case(
-            self.scenarios, record("0.1.0", other), folder="two", package="case_two"
-        )
-        self.both({**in_apk(FILES), **in_apk(other, "case_two"), ACCESS: b"{}"})
+        self.second_case()
+        make_bundle(self.dir, CASE, "case_two")
+        self.both({**in_apk(FILES), **in_apk(SECOND, "case_two")})
         self.signs()
+
+    def second_case(self):
+        make_case(
+            self.scenarios, record("0.1.0", SECOND), folder="two", package="case_two"
+        )
 
     def test_not_recorded(self):
         for records in ((), (None,)):
@@ -631,13 +656,101 @@ class PublicationTest(Fakes):
         # The older check of raw names says it first.
         self.never_signed("case.json")
 
-    def test_only_one_apk_wrong(self):
+    def differs(self, assets, reason):
+        """Refused when one APK, either one, holds [assets] and the other not."""
         for abi in (ARM64, ARMV7):
             self.apk(ARMV7)
             self.apk(ARM64)
-            self.apk(abi, assets=in_apk({**FILES, "locales/fa.json": b"{}"}))
-            said = self.never_signed("'locales/fa.json' changed")
-            self.assertIn(f"app-{abi}-bazaar-release.apk", said)
+            self.apk(abi, assets=assets)
+            said = self.never_signed(reason.format(sign_release.apk_name(abi, "bazaar")))
+            self.assertIn("do not hold the same cases", said)
+            self.assertIn("take both APKs from the same run", said)
+
+    def test_only_one_apk_wrong(self):
+        changed = {**in_apk({**FILES, "locales/fa.json": b"{}"}), ACCESS: OPEN}
+        self.differs(changed, "'case_made_up/locales/fa.json' differs")
+
+    def test_access_json_in_one_apk_only_or_different(self):
+        path = "'bundled_cases/access.json'"
+        for abi, other in ((ARM64, ARMV7), (ARMV7, ARM64)):
+            self.apk(other)
+            self.apk(abi, assets=in_apk(FILES))
+            has = sign_release.apk_name(other, "bazaar")
+            self.never_signed(f"{path} is only in {has}")
+        self.differs({**in_apk(FILES), ACCESS: OPEN + b" "}, f"{path} differs")
+
+    def test_a_recorded_second_case_in_one_apk_only(self):
+        self.second_case()
+        more = {**in_apk(FILES), **in_apk(SECOND, "case_two"), ACCESS: OPEN}
+        for listed in ((CASE,), (CASE, "case_two")):
+            make_bundle(self.dir, *listed)
+            self.differs(more, "'case_two/case.json' is only in {}")
+
+    def test_both_lack_a_listed_case(self):
+        self.second_case()
+        make_bundle(self.dir, CASE, "case_two")
+        said = self.never_signed("case package 'case_two' is missing")
+        self.assertIn("app-armeabi-v7a-bazaar-release.apk", said)
+
+    def test_both_hold_a_recorded_case_that_is_not_listed(self):
+        self.second_case()
+        self.both({**in_apk(FILES), **in_apk(SECOND, "case_two")})
+        self.never_signed(
+            "case package 'case_two' is in it, but packages/bundled_cases of this "
+            "copy does not list it"
+        )
+
+    def test_the_case_list_of_this_copy_is_read_strictly(self):
+        pubspec = self.dir / "packages/bundled_cases/pubspec.yaml"
+        good = pubspec.read_text()
+        for reason, text in (
+            ("not a plain value", good.replace("name: ", "name: &a ")),
+            ("is repeated", good + "name: bundled_cases\n"),
+            ("declare access.json", good.split("flutter:")[0]),
+            ("declare access.json", good + "    - more.json\n"),
+            ("declare access.json", good.replace("name: bundled", "name: other")),
+            ("declare access.json", "name: bundled_cases\n"),
+        ):
+            pubspec.write_text(text)
+            self.never_signed(reason)
+
+    def test_no_access_json_in_either(self):
+        self.both(in_apk(FILES), access=None)
+        said = self.never_signed("there is no bundled_cases/access.json in it")
+        self.assertIn("app-armeabi-v7a-bazaar-release.apk", said)
+
+    def test_access_json_is_not_that_of_this_copy(self):
+        self.both(in_apk(FILES), access=OPEN.rstrip())
+        self.never_signed("is not packages/bundled_cases/access.json of this copy")
+        (self.dir / "packages/bundled_cases/access.json").unlink()
+        self.never_signed("is not packages/bundled_cases/access.json of this copy")
+
+    def test_access_json_by_the_rules_of_the_build(self):
+        def access(locked="{}", version="1"):
+            return f'{{"access_version": {version}, "locked": {locked}}}'.encode()
+
+        locks = access('{"made-up": "rewarded_ad"}')
+        make_bundle(self.dir, CASE, access=locks)
+        self.both(in_apk(FILES), access=locks)
+        self.signs()
+        shutil.rmtree(self.out)
+        (self.tools / "signed.jsonl").unlink()
+        (self.tools / "keytool.jsonl").unlink()
+        for reason, data in (
+            ("Expecting", b"{"),
+            ("not an access file of version 1", access(version="2")),
+            ("not an access file of version 1", access(version="true")),
+            ("not an access file of version 1", access(version="1.0")),
+            ("not an access file of version 1", access(locked="[]")),
+            ("'other' is not a bundled case", access('{"other": "rewarded_ad"}')),
+            ("unknown kind for 'made-up'", access('{"made-up": "purchase"}')),
+            ("a key is repeated",
+             access('{"made-up": "rewarded_ad", "made-up": "rewarded_ad"}')),
+        ):  # fmt: skip
+            make_bundle(self.dir, CASE, access=data)
+            self.both(in_apk(FILES), access=data)
+            said = self.never_signed(reason)
+            self.assertIn("packages/bundled_cases/access.json is not valid", said)
 
     def test_two_folders_with_one_name(self):
         make_case(self.scenarios, record(), folder="copy")
@@ -696,6 +809,13 @@ class RealToolsTest(unittest.TestCase):
                 for script in (here / folder).glob("*.py"):
                     shutil.copy(script, repository / folder)
             make_case(repository / "scenarios")
+            make_bundle(repository, CASE)
+            # check_access reads the id of case 1, which stays free.
+            (repository / "scenarios/nilan-folio").mkdir()
+            shutil.copy(
+                here / "scenarios/nilan-folio/case.json",
+                repository / "scenarios/nilan-folio",
+            )
             subprocess.run(
                 ["keytool", "-genkeypair", "-keystore", str(keystore),
                  "-storetype", "PKCS12", "-storepass", PASSWORD, "-alias", "release",
@@ -726,7 +846,7 @@ class RealToolsTest(unittest.TestCase):
                 with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr("classes.dex", EMPTY_DEX)
                     archive.writestr(f"lib/{abi}/libapp.so", elf(abi == ARM64))
-                    for name, data in {**in_apk(FILES), ACCESS: b"{}"}.items():
+                    for name, data in {**in_apk(FILES), ACCESS: OPEN}.items():
                         archive.writestr(name, data)
                 digests[abi] = hashlib.sha256(apk.read_bytes()).hexdigest()
 
