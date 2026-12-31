@@ -52,6 +52,7 @@ jobs:
           tool/install_flutter.sh "$FLUTTER_DIR"
           echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter config --no-analytics && flutter --version
+      - run: tool/install_ndk.sh
       - run: python3 tool/check_access.py "$FLAVOR"
       - run: flutter pub get --enforce-lockfile
         working-directory: app
