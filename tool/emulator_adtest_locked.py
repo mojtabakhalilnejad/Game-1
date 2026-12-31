@@ -8,20 +8,24 @@ and listed first, and case 1. Like emulator_adtest.py it changes the device, so
 it only runs on a verified emulator.
 
 1. Fresh install, network on: the invented case is locked and case 1 is free.
-2. Taps the card's watch button, accepts and follows the ad. After a reward the
-   card shows the case open, with the start button leading to its introduction.
-   The case is not entered yet: a saved game would open it by itself.
+2. Taps the card's watch button, accepts and follows the ad. After it only the
+   card is read, and as root the app's files: the unlock file holds the
+   invented case alone and no save of it exists. Neither the case nor its
+   introduction is opened: a saved game would open the case by itself.
 3. Force stop, network off, start: still open, no consent sheet and no ad SDK.
-   Then the case is entered.
+   Only now the case is entered.
 
-The ad depends on Adivery's server. Without a reward the run prints NOT PROVEN
+PROVEN takes all of: the card says earned (and stored), and the ad's one close
+line says rewarded=true, unchecked=false, players >= 1 and completed == players.
+The ad depends on Adivery's server: with anything less the run prints NOT PROVEN
 with the reason and passes, if the case stayed locked, also after the restart.
-It fails on a case opened without a reward, a reward that left it locked, an
-unlock lost by the restart, a crash or a missing card.
+It fails on a case opened with anything less, a proven ad that left it locked,
+an unlock lost by the restart, a crash or a missing card.
 """
 
 import json
 import pathlib
+import re
 import sys
 import time
 
@@ -52,12 +56,22 @@ CARD_RESULTS = {
 }
 # Every text of the invented case is this (parity.texts_for).
 INVENTED_TEXT = "x"
-# StoreAdsImpl.kt: the SDK's screen closed with a reward.
-REWARDED = "ad closed: rewarded=true"
-CASE_ONE_TEXTS = (
-    pathlib.Path(__file__).resolve().parent.parent
-    / "scenarios/nilan-folio/locales/fa.json"
+# StoreAdsImpl.kt: how the SDK's screen closed, with AdScreenWatch.facts().
+CLOSED = "ad closed:"
+FACTS = re.compile(
+    r"ad closed: rewarded=(true|false) "
+    r"\{unchecked=(true|false), players=(\d+), completed=(\d+)\}"
 )
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CASE_ONE_TEXTS = ROOT / "scenarios/nilan-folio/locales/fa.json"
+# check_private_mechanism.make_case makes the invented case from this.
+FIXTURE = ROOT / "packages/engine/test/fixtures/scenarios/basic.json"
+# Where the app keeps its saves (MainActivity.kt), and in it the unlock file
+# and a case's saves (save_files.dart, unlock_files.dart).
+SAVES = "no_backup/saves"
+UNLOCKS = "unlocks.json"
+UNLOCK_HOW = "rewarded_ad"
+SAVE_NAME = re.compile(r"save(\.backup|\.kept-[0-9]+)?\.json")
 SWIPES = 8
 
 
@@ -117,22 +131,84 @@ def start_button(screen, one):
     return min(found, key=top_of) if found else None
 
 
-def judge(rewarded, result, open_now, open_after):
-    """The verdict line. [rewarded] is what the SDK said, [result] what the
-    card said, [open_now] and [open_after] whether the case was open after the
-    ad and after the restart. Raises on anything that must fail the run."""
-    said = f"(card: {result or 'no result'}, SDK reward: {rewarded})"
-    if not rewarded and open_now:
-        raise SmokeFailure(f"wrong unlock: open without a reward {said}")
-    if not rewarded and open_after:
-        raise SmokeFailure(f"wrong unlock: open after the restart {said}")
-    if rewarded and not open_now:
-        raise SmokeFailure(f"rewarded, but the case stayed locked {said}")
-    if rewarded and not open_after:
+def shortfall(result, closed):
+    """Why the ad does not count as proof, or None. [result] is what the card
+    said, [closed] the close lines the SDK's adapter logged for this ad."""
+    if result != "earned":
+        return f"the card said {result or 'nothing'}, not earned"
+    if len(closed) != 1:
+        return f"{len(closed)} close lines of the ad, not one"
+    found = FACTS.fullmatch(closed[0])
+    if not found:
+        return "the ad's close line cannot be read"
+    rewarded, unchecked, players, completed = found.groups()
+    if rewarded != "true":
+        return "no reward from the SDK"
+    if unchecked != "false":
+        return "the video could not be checked"
+    if int(players) < 1:
+        return "no video in the ad"
+    if completed != players:
+        return f"{completed} of {players} videos completed"
+    return None
+
+
+def judge(result, closed, open_now, open_after):
+    """The verdict line; [open_now] and [open_after] say whether the case was
+    open after the ad and after the restart. Raises on what must fail the run."""
+    short = shortfall(result, closed)
+    said = f"(card: {result or 'no result'}, SDK: {closed})"
+    if short:
+        if open_now or open_after:
+            when = "after the ad" if open_now else "after the restart"
+            raise SmokeFailure(f"wrong unlock: open {when}, but {short} {said}")
+        return f"NOT PROVEN: {short}; the case stayed locked {said}"
+    if not open_now:
+        raise SmokeFailure(f"a complete rewarded ad left the case locked {said}")
+    if not open_after:
         raise SmokeFailure(f"unlock lost after the restart {said}")
-    if rewarded:
-        return f"PROVEN: the ad opened the case, also after a restart {said}"
-    return f"NOT PROVEN: no reward, the case stayed locked {said}"
+    return f"PROVEN: the ad opened the case, also after a restart {said}"
+
+
+def invented_id():
+    return json.loads(FIXTURE.read_text(encoding="utf-8"))["case"]["id"]
+
+
+def answered(command, what):
+    """The output of [command] on the device; raises unless it succeeded, so
+    that silence cannot pass for an empty answer."""
+    output = smoke.shell(f"{command}; echo exit=$?")
+    body, _, code = output.rstrip().rpartition("exit=")
+    if code != "0":
+        raise SmokeFailure(f"{what} cannot be read: {output[-300:]!r}")
+    return body
+
+
+def stored_unlocks(package, case):
+    """What the app's unlock file opens, {} if there is none. Raises if the
+    case [case] has a save, which would open it too."""
+    data = f"/data/data/{package}"
+    listing = answered(f"find {data}", "the app's data").split()
+    if data not in listing:
+        raise SmokeFailure(f"the app's data cannot be listed: {listing[:5]}")
+    folder = f"{data}/{SAVES}/{case}/"
+    saves = [
+        path for path in listing
+        if path.startswith(folder) and SAVE_NAME.fullmatch(path[len(folder):])
+    ]
+    if saves:
+        raise SmokeFailure(f"the invented case has a save before it is entered: {saves}")
+    path = f"{data}/{SAVES}/{UNLOCKS}"
+    if path not in listing:
+        return {}
+    text = answered(f"cat {path}", "the unlock file")
+    try:
+        body = json.loads(text)
+        if body["format"] != 1 or not isinstance(body["unlocked"], dict):
+            raise ValueError
+    except (ValueError, KeyError, TypeError):
+        raise SmokeFailure(f"not an unlock file: {text[:300]!r}") from None
+    return body["unlocked"]
 
 
 def swipe(screen, down):
@@ -219,38 +295,51 @@ def drive(phone, apk):
     print("ADTEST| locked case: locked, case 1 free")
 
     before, result = watch(phone)
-    # An ad that never closed is still in front; the restart removes it.
+    # Only the card and the files: nothing is opened before the restart.
     open_now = False
+    # An ad that never closed is still in front; the restart removes it.
     if not adtest.ad_in_front():
         locked, button = home(phone)
         open_now = not locked
-        if open_now:
-            open_intro(phone, button)
-            smoke.shell("input", "keyevent", "4")
-            phone.wait_for(START)
+        if open_now and button is None:
+            raise SmokeFailure("open, but no start button on the invented card")
+    stored = stored_unlocks(phone.package, invented_id())
+    wanted = {invented_id(): UNLOCK_HOW} if open_now else {}
+    if stored != wanted:
+        raise SmokeFailure(
+            f"card open: {open_now}, but the unlock file opens {stored}, not {wanted}"
+        )
 
     adtest.set_network(False)
     configured = adtest.ad_messages(phone.read_log()).count(adtest.CONFIGURE_TEXT)
+
+    def no_ad_again():
+        consent = smoke.find_center(phone.dump(), adtest.ACCEPT) is not None
+        if consent or adtest.ad_in_front():
+            raise SmokeFailure("a consent sheet or an ad after the restart")
+        said = adtest.ad_messages(phone.read_log())
+        if said.count(adtest.CONFIGURE_TEXT) != configured:
+            raise SmokeFailure("the ad SDK was configured after the restart")
+
     start(phone, "the start with no network")
     locked, button = home(phone)
     phone.screenshot("locked-after-restart.png")
-    consent = smoke.find_center(phone.dump(), adtest.ACCEPT) is not None
-    if consent or adtest.ad_in_front():
-        raise SmokeFailure("a consent sheet or an ad after the restart")
-    messages = adtest.ad_messages(phone.read_log())
-    if messages.count(adtest.CONFIGURE_TEXT) != configured:
-        raise SmokeFailure("the ad SDK was configured after the restart")
+    no_ad_again()
     if not locked:
         open_intro(phone, button)
         phone.tap(phone.wait_for(SKIP))
         phone.wait_for(EVIDENCE)
         phone.screenshot("locked-entered.png")
         phone.check_alive()
+        no_ad_again()
 
-    rewarded = any(m.startswith(REWARDED) for m in messages[before:])
-    line = judge(rewarded, result, open_now, not locked)
+    closed = [
+        m for m in adtest.ad_messages(phone.read_log())[before:]
+        if m.startswith(CLOSED)
+    ]
+    line = judge(result, closed, open_now, not locked)
     print(f"ADTEST| locked case: {line}")
-    if not rewarded:
+    if not line.startswith("PROVEN"):
         print(f"::warning::locked case unlock {line}")
 
 
