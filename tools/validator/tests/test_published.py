@@ -373,8 +373,10 @@ class BaseTest(Repo):
     def test_appending_is_allowed(self):
         self.assertClean(self.base)
         self.bump("0.0.3")
-        self.release()
+        content = self.commit()
         self.assertClean(self.base)
+        self.release()
+        self.assertClean(content)
 
     def test_an_earlier_record_removed(self):
         self.edit_register(lambda versions: versions.pop(0))
@@ -466,6 +468,184 @@ class FirstRunTest(Repo):
         base = self.commit()
         shutil.rmtree(self.folder)
         self.assertClean(base)
+
+
+class RollbackTest(Repo):
+    def test_the_whole_content_of_an_earlier_record(self):
+        first = self.release()
+        original = self.case
+        self.bump("0.0.2", texts={**TEXTS, "t.x": "نو"})
+        second = self.release()
+        self.write(original)
+        self.commit()
+        for base in (None, second):
+            with self.subTest(base=base):
+                self.assertEqual(self.problems(base), [
+                    "demo: version 0.0.1 was published before 0.0.2; "
+                    "the version may not go back"])
+        self.git("checkout", "-q", first, "--", "scenarios/demo")
+        self.assertProblem("removed, moved or rewritten", base=second)
+
+
+class AddedRecordTest(Repo):
+    """What a change may add to a register, against its base."""
+
+    def made_record(self, version=None, folder=None):
+        """A record of the content now in [folder], written without any check."""
+        content = published.read_content(folder or self.folder)
+        current, ids = published.read_case(content)
+        files = {p: published.sha256(d) for p, d in content.items()}
+        return {"version": version or current, "files": files,
+                "fingerprint": published.fingerprint(files), "ids": ids}
+
+    def add(self, *records, folder=None):
+        path = (folder or self.folder) / "published.json"
+        register = (json.loads(path.read_text(encoding="utf-8")) if path.exists()
+                    else copy.deepcopy(EMPTY))
+        register["versions"] += records
+        self.put("published.json", register, folder=folder)
+
+    def test_an_invented_middle_record(self):
+        self.release()
+        self.bump("0.0.3", texts={**TEXTS, "t.x": "نو"})
+        base = self.commit()
+        first = self.register()["versions"][0]
+        self.add({**first, "version": "0.0.2"})
+        self.assertClean()  # only the base shows it
+        self.assertProblem("record of version 0.0.2 was added", "case is at 0.0.3", base=base)
+        self.add(self.made_record())
+        self.assertProblem("2 records were added", base=base)
+
+    def test_two_new_records_at_once(self):
+        for state in ("absent", "empty", "filled"):
+            with self.subTest(state):
+                (self.folder / "published.json").unlink(missing_ok=True)
+                self.bump("0.0.1")
+                if state == "empty":
+                    self.put("published.json", EMPTY)
+                elif state == "filled":
+                    self.add(self.made_record())
+                self.bump("0.0.4")
+                base = self.commit()
+                self.add(self.made_record("0.0.3"), self.made_record())
+                self.assertClean()
+                self.assertProblem("2 records were added", base=base)
+
+    def test_a_record_for_another_version_than_the_current(self):
+        base = self.commit()
+        for version in ("0.0.0", "00.0.1"):
+            with self.subTest(version):
+                self.put("published.json", {"format": 1,
+                                            "versions": [self.made_record(version)]})
+                self.assertProblem(f"record of version {version} was added", base=base)
+
+    def test_record_and_content_in_the_same_change(self):
+        self.release()
+        base = self.git("rev-parse", "HEAD")
+        self.bump("0.0.2")
+        self.release()
+        self.assertClean()
+        self.assertProblem("version 0.0.2 does not match the content of the base", base=base)
+
+    def test_a_new_record_must_fit_the_content_of_the_base(self):
+        """One file differs, is only in the base, or is only in the record."""
+        def changed():
+            self.put("assets/pic.png", b"new")
+
+        def removed():
+            (self.folder / "assets/extra").unlink()
+
+        def added():
+            self.put("assets/more", "x")
+
+        for change in (changed, removed, added):
+            with self.subTest(change.__name__):
+                self.put("assets/pic.png", b"old")
+                self.put("assets/extra", "x")
+                (self.folder / "assets/more").unlink(missing_ok=True)
+                base = self.commit()
+                change()
+                self.add(self.made_record())
+                self.assertProblem("does not match the content of the base", base=base)
+                (self.folder / "published.json").unlink()
+
+    def test_a_case_the_base_does_not_have(self):
+        base = self.commit()
+        other = self.scenarios / "other"
+        shutil.copytree(self.folder, other)
+        self.add(self.made_record(folder=other), folder=other)
+        self.assertClean()
+        self.assertProblem("other:", "does not match the content of the base", base=base)
+
+    def test_content_that_was_a_symlink_in_the_base(self):
+        picture_path = self.folder / "assets/pic.png"
+        # The blob of a link is its target, so these bytes have the same hash.
+        data = b"elsewhere"
+        for target in ("pic", "content folder"):
+            with self.subTest(target):
+                if target == "pic":
+                    picture_path.unlink()
+                    picture_path.symlink_to("elsewhere")
+                else:
+                    shutil.rmtree(self.folder / "assets")
+                    (self.folder / "assets").symlink_to("locales")
+                base = self.commit()
+                if target == "pic":
+                    picture_path.unlink()
+                else:
+                    (self.folder / "assets").unlink()
+                self.put("assets/pic.png", data)
+                self.add(self.made_record())
+                self.assertProblem("cannot use the content of the base",
+                                   "is not a regular file", base=base)
+                (self.folder / "published.json").unlink()
+
+    def test_a_base_content_file_that_cannot_be_read(self):
+        base = self.commit()
+        published.record(self.folder)
+        blob = self.git("rev-parse", f"{base}:scenarios/demo/assets/pic.png")
+        (self.root / ".git/objects" / blob[:2] / blob[2:]).unlink()
+        self.assertProblem("cannot use the content of the base", "cat-file", base=base)
+
+
+class ReleaseFlowTest(Repo):
+    """The documented steps, in shallow clones as CI has them."""
+
+    def assertCleanInCi(self, base):
+        """Checks HEAD in a depth-1 clone that fetched only [base] besides."""
+        clone = Path(tempfile.mkdtemp(dir=self.temp)) / "clone"
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-tags", self.root.as_uri(),
+                        str(clone)], check=True)
+        self.git("fetch", "-q", "--no-tags", "--depth=1", "origin", base, where=clone)
+        self.assertEqual(published.check(clone / "scenarios", base), [])
+
+    def merge(self, branch):
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", branch)
+
+    def test_two_releases(self):
+        self.put("published.json", EMPTY)
+        before = self.commit()
+        for version in ("0.0.2", "0.0.3"):
+            with self.subTest(version):
+                # A content change with a higher version and no record.
+                self.git("checkout", "-q", "-b", f"content-{version}")
+                self.bump(version, texts={**TEXTS, "t.x": version})
+                self.commit()
+                self.assertCleanInCi(before)
+                self.merge(f"content-{version}")
+                self.assertCleanInCi(before)
+                merged = self.git("rev-parse", "HEAD")
+                # The record, on its own branch.
+                self.git("checkout", "-q", "-b", f"record-{version}")
+                self.assertEqual(published.record(self.folder), version)
+                self.commit()
+                self.assertCleanInCi(merged)  # the pull request
+                self.merge(f"record-{version}")
+                self.assertCleanInCi(merged)  # the push to main
+                before = self.git("rev-parse", "HEAD")
+        self.assertEqual([r["version"] for r in self.register()["versions"]],
+                         ["0.0.2", "0.0.3"])
 
 
 class UnreadableBaseTest(Repo):

@@ -63,13 +63,16 @@ A case may give a report card from 0 to 100, in the optional `scoring` of `case.
 A published version never changes, because saved games and past results refer to it. `published.json` lists every published version with the SHA-256 of each content file (`case.json`, everything under `locales/` and `assets/`), one fingerprint over that list, and the ids that a save or a history can name. It is not part of the app. `{"format": 1, "versions": []}` means never published, and then nothing is restricted.
 
 `python3 tools/validator/published.py check [--base REV]` fails when:
-- the current `case.version` is recorded and a content file was added, removed or changed;
-- the current version is not recorded and is not higher than every recorded one;
+- the current `case.version` is the last recorded one and a content file was added, removed or changed;
+- the current version is neither the last recorded one nor higher than it, so going back to an earlier published version fails too;
 - an id of any recorded version is gone or is now of another kind. This covers nodes, options (and whether they are `once`), puzzles and their type, items, regions, fields, evidence, flags and their type, timeline, chapters, threads, characters, endings, assets, score sections and criteria, the product id and the text keys of each locale;
-- with `--base`, a record of that commit was removed, moved or rewritten, or its register or case folder is gone. A base that cannot be read is a failure. CI passes the base of a pull request, or the commit before a push to `main`.
+- with `--base`, a record of that commit was removed, moved or rewritten, or its register or case folder is gone. A base that cannot be read is a failure;
+- with `--base`, a case has more than one record that the commit does not have, or a new record that is not for the current `case.version`, or a new record whose files are not exactly the content files of that case in the commit (a symlink or other special file there fails). This also holds for a case or register the commit does not have.
+
+CI passes the base of a pull request, or the commit before a push to `main`.
 
 On release day:
-1. Merge the final content, with its new `case.version`.
+1. Merge the final content, with its new `case.version`. Content and its record cannot go in the same change.
 2. On a new branch, run `python3 tools/validator/validate.py --release scenarios/<case>`, then `python3 tools/validator/published.py record scenarios/<case>`. It refuses a version that is already recorded and a case folder with anything uncommitted.
 3. Commit `published.json`, open a pull request, and build the published package from content with that fingerprint.
 

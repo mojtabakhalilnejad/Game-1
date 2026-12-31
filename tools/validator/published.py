@@ -9,10 +9,14 @@ the SHA-256 of the bytes of every content file, one fingerprint over that list,
 and every id a save, a history or a result can refer to. Content is case.json
 and everything under locales/ and assets/.
 
-check fails if a registered version's content differs from its record, if an
-unregistered version is not higher than every registered one, or if an id of
-any registered version is gone or has another kind. With --base it also fails
-if a record of that git revision is not kept as it was, at the same place.
+check fails if the current version is the last record and its content differs
+from that record, if it is neither the last record nor higher than it (going
+back to an earlier record is not allowed), or if an id of any registered
+version is gone or has another kind. With --base it also fails if a record of
+that git revision is not kept as it was, at the same place, or if a case has
+more than one new record, a new record for another version than the current
+one, or a new record whose files are not the content that revision holds:
+content is merged first and recorded in a later change.
 
 record appends the current, committed version. It writes only the register.
 
@@ -250,9 +254,9 @@ def check_case(folder):
     except Refused as error:
         return [str(error)]
     problems = []
-    registered = next((r for r in records if r["version"] == version), None)
-    if registered:
-        before = registered["files"]
+    last = records[-1]
+    if version == last["version"]:
+        before = last["files"]
         now = {path: sha256(data) for path, data in content.items()}
         for path in sorted(before.keys() | now.keys()):
             if before.get(path) != now.get(path):
@@ -260,11 +264,14 @@ def check_case(folder):
                         "removed" if path not in now else "changed")
                 problems.append(f"version {version} is published, but '{path}' was {what}; "
                                 "raise case.version")
-        if not problems and registered["ids"] != ids:
+        if not problems and last["ids"] != ids:
             problems.append(f"version {version}: the recorded ids are not those of its content")
-    elif version_of(version) <= version_of(records[-1]["version"]):
+    elif any(r["version"] == version for r in records):
+        problems.append(f"version {version} was published before {last['version']}; "
+                        "the version may not go back")
+    elif version_of(version) <= version_of(last["version"]):
         problems.append(f"version {version} is not published and not higher than "
-                        f"the published {records[-1]['version']}")
+                        f"the published {last['version']}")
 
     reported = set()
     for record in records:
@@ -304,11 +311,11 @@ def tree(where, revision):
     return found
 
 
-def base_registers(scenarios, base):
-    """case folder name -> records, for every register of revision [base].
+def read_base(scenarios, base):
+    """(case folder name -> records, files) of revision [base].
 
-    Anything that cannot be read raises, so an unreadable base never counts
-    as an empty one.
+    The files are those below [scenarios], as tree() lists them. Anything that
+    cannot be read raises, so an unreadable base never counts as an empty one.
     """
     try:
         if not base or re.fullmatch(r"0+", base):
@@ -317,9 +324,10 @@ def base_registers(scenarios, base):
                      f"{base}^{{commit}}").decode("ascii").strip()
         # Also proves that the tree of the base is there.
         git(scenarios, "ls-tree", "-r", "--full-tree", "--name-only", commit)
-        registers = {}
         # Run in [scenarios], ls-tree lists only what is below it, by relative path.
-        for path, (mode, ident) in tree(scenarios, commit).items():
+        files = tree(scenarios, commit)
+        registers = {}
+        for path, (mode, ident) in files.items():
             parts = path.split("/")
             if len(parts) != 2 or parts[1] != REGISTER:
                 continue
@@ -327,21 +335,58 @@ def base_registers(scenarios, base):
                 raise Refused(f"{path} is not a regular file")
             registers[parts[0]] = parse_register(git(scenarios, "cat-file", "blob", ident),
                                                  path)
-        return registers
+        return registers, files
     except Refused as error:
         raise Refused(f"cannot read the base '{base}': {error}") from None
 
 
-def check_history(scenarios, base):
-    """A list of problems: records of [base] that are not kept."""
-    problems = []
-    for name, old in sorted(base_registers(scenarios, base).items()):
-        if not old:
+def base_hashes(scenarios, name, files):
+    """path -> SHA-256 of every content file of case [name] among the base [files]."""
+    found = {}
+    for path, (mode, ident) in files.items():
+        folder, _, inside = path.partition("/")
+        if folder != name or inside.split("/")[0] not in (CONTENT_FILE, *CONTENT_FOLDERS):
             continue
+        if mode not in ("100644", "100755"):
+            raise Refused(f"{path!a} is not a regular file")
+        found[inside] = sha256(git(scenarios, "cat-file", "blob", ident))
+    return found
+
+
+def check_added(scenarios, name, added, files):
+    """A list of problems of the records [added] to case [name] since the base."""
+    if len(added) > 1:
+        return [f"{len(added)} records were added; a change may add only one"]
+    try:
+        version = read_case(read_content(scenarios / name))[0]
+    except Refused:
+        return []  # check_case reports it
+    recorded = added[0]["version"]
+    # check_case compares the current content with a last record of this version.
+    if recorded != version:
+        return [f"a record of version {recorded} was added, but the case is at {version}; "
+                "only the current version can be recorded"]
+    try:
+        before = base_hashes(scenarios, name, files)
+    except Refused as error:
+        return [f"cannot use the content of the base: {error}"]
+    if before != added[0]["files"]:
+        return [f"the record of version {version} does not match the content of the base; "
+                "merge the content first and record it in a later change"]
+    return []
+
+
+def check_history(scenarios, base):
+    """A list of problems: records of [base] not kept, or wrongly added since."""
+    registers, files = read_base(scenarios, base)
+    present = {f.name for f in scenarios.iterdir() if f.is_dir() and not f.is_symlink()}
+    problems = []
+    for name in sorted(present | {n for n, old in registers.items() if old}):
+        old = registers.get(name, [])
         folder = scenarios / name
-        if folder.is_symlink() or not folder.is_dir():
+        if name not in present:
             problems.append(f"{name}: a published case folder was deleted or renamed")
-        elif not os.path.lexists(folder / REGISTER):
+        elif old and not os.path.lexists(folder / REGISTER):
             problems.append(f"{name}: {REGISTER} was deleted")
         else:
             try:
@@ -353,6 +398,10 @@ def check_history(scenarios, base):
                     problems.append(f"{name}: the record of version {record['version']} was "
                                     "removed, moved or rewritten; records are only appended")
                     break
+            else:
+                if new[len(old):]:
+                    problems += [f"{name}: {p}" for p in
+                                 check_added(scenarios, name, new[len(old):], files)]
     return problems
 
 
@@ -417,7 +466,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Keep published case versions unchanged.")
     commands = parser.add_subparsers(dest="command", required=True)
     checking = commands.add_parser("check")
-    checking.add_argument("--base", help="git revision whose records must be kept")
+    checking.add_argument("--base", help="git revision to compare the records with")
     checking.add_argument("scenarios", nargs="?", default=SCENARIOS)
     commands.add_parser("record").add_argument("case")
     args = parser.parse_args(argv)
