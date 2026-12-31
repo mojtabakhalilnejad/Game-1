@@ -136,8 +136,14 @@ class WatchedVideoView(
         val listener = errorListener
         if (listener == null) {
             activity.finish()
-        } else {
-            listener.onError(null, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0)
+            return
+        }
+        // A player of its own: VideoView has none while the file is held.
+        val player = MediaPlayer()
+        try {
+            listener.onError(player, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0)
+        } finally {
+            player.release()
         }
     }
 
@@ -256,12 +262,31 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     private var seen = false
     private var unknown = false
     private val plays = mutableListOf<VideoPlay>()
+    private val life = AdScreenLife()
+    private val main = Handler(Looper.getMainLooper())
 
     fun reset() {
+        life.reset()
         seen = false
         unknown = false
         plays.clear()
     }
+
+    /**
+     * Runs [then] once the ad screen made after [reset] is finished: now, or
+     * within [FINISH_MILLISECONDS]. Otherwise [otherwise]: the close was not
+     * that screen's. The SDK reports a close before it finishes its screen.
+     */
+    fun whenScreenFinished(then: () -> Unit, otherwise: () -> Unit) {
+        life.current?.let { screen ->
+            val activity = screen as Activity
+            life.ending(activity, activity.isFinishing || activity.isDestroyed)
+        }
+        life.whenFinished(then)
+        main.postDelayed({ if (life.abandon(then)) otherwise() }, FINISH_MILLISECONDS)
+    }
+
+    private const val FINISH_MILLISECONDS = 3000L
 
     fun forget(play: VideoPlay) {
         plays.remove(play)
@@ -282,7 +307,7 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
      * Makes [activity]'s inflater build [WatchedVideoView]s. False if it has a
      * factory already, which cannot be replaced.
      */
-    fun install(activity: Activity): Boolean {
+    fun install(activity: Activity, waitsForFiles: Boolean = true): Boolean {
         // The instance LayoutInflater.from(activity) gives the SDK too.
         val inflater = LayoutInflater.from(activity)
         if (inflater.factory != null) return false
@@ -303,6 +328,7 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
                 val play = VideoPlay()
                 plays.add(play)
                 return WatchedVideoView(context, attributes, activity, play)
+                    .also { it.waitsForFiles = waitsForFiles }
             }
         }
         return true
@@ -312,6 +338,7 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
         if (activity !is AdActivity) return
         seen = true
+        life.created(activity)
         if (!install(activity)) unknown = true
     }
 
@@ -330,11 +357,15 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
 
     override fun onActivityStarted(activity: Activity) {}
 
-    override fun onActivityPaused(activity: Activity) {}
+    override fun onActivityPaused(activity: Activity) {
+        life.ending(activity, activity.isFinishing)
+    }
 
     override fun onActivityStopped(activity: Activity) {}
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
 
-    override fun onActivityDestroyed(activity: Activity) {}
+    override fun onActivityDestroyed(activity: Activity) {
+        life.ending(activity, activity.isFinishing)
+    }
 }

@@ -5,18 +5,15 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.LayoutInflater
+import android.view.View
 import android.widget.TextView
-import android.widget.VideoView
-import com.adivery.sdk.R
-import java.io.File
-import ir.gameone.game_app.R as AppR
 
 /**
- * The tests of [WatchedVideoView], for tool/emulator_adtest.py, with no network
- * and no ad. It does what the SDK's screen does with its video: the SDK's own
- * layout, listeners set before the path, and an error listener that replaces
- * the content at once. The extra `mode` says what happens to the file:
+ * The tests of [WatchedVideoView], for tool/emulator_adtest.py, on the SDK's own
+ * video screen ([SdkVideoScreen]) with no network and no ad. When the SDK is
+ * done with the video it goes on to its end page; here the content is replaced
+ * the same way, and what the SDK decided is logged. The extra `mode` says what
+ * happens to the file:
  *
  * - `bare`: not there, and the view is the framework's, which crashes below
  *   API 26: the proof that `open` can fail.
@@ -30,27 +27,23 @@ import ir.gameone.game_app.R as AppR
  */
 class AdVideoProbeActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
+    private var screen: SdkVideoScreen? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val mode = intent.getStringExtra("mode")
-        if (mode != "bare") AdScreenWatch.install(this)
-        val root = LayoutInflater.from(this).inflate(R.layout.adivery_video_player, null)
-        setContentView(root)
-        val video = root.findViewById<VideoView>(R.id.adivery_video_player)
-        video.setOnPreparedListener { it.start() }
-        video.setOnCompletionListener { Log.i(TAG, "probe: completed") }
-        video.setOnErrorListener { _, _, _ ->
+        if (mode != "bare") AdScreenWatch.install(this, waitsForFiles = mode != "open")
+        val sdk = SdkVideoScreen(this) {
+            val status = screen?.status()
+            screen = null
             setContentView(TextView(this))
-            Log.i(TAG, "probe: the error listener replaced the view")
-            true
+            Log.i(TAG, "probe: finished $status completed ${AdScreenWatch.facts()["completed"]}")
         }
-        Log.i(TAG, "probe: watched view ${video is WatchedVideoView}")
-        if (mode == "open") (video as? WatchedVideoView)?.waitsForFiles = false
-        val file = File(cacheDir, "probe-video")
+        screen = sdk
+        val file = sdk.file
         file.delete()
         if (mode == "late" || mode == "never") {
-            val bytes = resources.openRawResource(AppR.raw.ad_probe_video).use { it.readBytes() }
+            val bytes = resources.openRawResource(R.raw.ad_probe_video).use { it.readBytes() }
             val third = bytes.size / 3
             part(1) { file.writeBytes(bytes.copyOfRange(0, third)) }
             if (mode == "late") {
@@ -61,7 +54,24 @@ class AdVideoProbeActivity : Activity() {
                 }
             }
         }
-        video.setVideoPath(file.path)
+        sdk.create()
+        val video = findViewById<View>(com.adivery.sdk.R.id.adivery_video_player)
+        Log.i(TAG, "probe: watched view ${video is WatchedVideoView}")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        screen?.resume()
+    }
+
+    override fun onPause() {
+        screen?.pause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        screen?.destroy()
+        super.onDestroy()
     }
 
     private fun part(number: Int, write: () -> Unit) {
