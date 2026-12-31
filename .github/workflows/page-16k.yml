@@ -2,11 +2,11 @@ name: page-16k
 # The store app on Google's emulator images with 16 KB memory pages
 # (docs/testing/release-devices.md, A). By hand, because the images are large:
 # Actions > page-16k > Run workflow. A pull request runs it only if it changes
-# this file or the scripts that start and check the phone.
+# this file or the scripts that install the NDK, start the phone or check it.
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['.github/workflows/page-16k.yml', 'tool/check_page_16k.sh', 'tool/start_emulator.sh']
+    paths: ['.github/workflows/page-16k.yml', 'tool/check_page_16k.sh', 'tool/start_emulator.sh', 'tool/install_ndk.sh']
 permissions:
   contents: read
 concurrency:
@@ -52,6 +52,7 @@ jobs:
           tool/install_flutter.sh "$FLUTTER_DIR"
           echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter config --no-analytics && flutter --version
+      - run: tool/install_ndk.sh
       - run: python3 tool/check_access.py "$FLAVOR"
       - run: flutter pub get --enforce-lockfile
         working-directory: app
