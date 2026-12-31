@@ -101,13 +101,30 @@ STORIES = ("middle", "finished")
 # one it expects the new build to write.
 OLD_RESULT_FORMATS, NEW_RESULT_FORMAT = (1, 2), 2
 NICKNAME = "upgradecheck"
-# The report on an install that hangs: seconds for each of its commands, and
-# lines printed of each answer.
+# The report on an install that hangs: seconds for each of its commands, and the
+# most lines and characters a line it prints for each.
 HANG_SECONDS = 10
 HANG_LINES = 60
-INSTALL_LINE = re.compile(
-    r"PackageManager|PackageInstaller|installd|dex2oat|adbd|defcontainer",
-    re.IGNORECASE,
+HANG_WIDTH = 400
+# The tag of a `logcat -v threadtime` line, and the tags that tell of installs.
+THREADTIME_TAG = re.compile(
+    r"\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} +\d+ +\d+ [VDIWEFAS] ([^:]*?) *:(?: |$)"
+)
+INSTALL_TAGS = frozenset(
+    (
+        "PackageManager",
+        "PackageManager.DexOptimizer",
+        "PackageManagerShellCommand",
+        "PackageManagerService",
+        "PackageInstaller",
+        "PackageInstallerSession",
+        "installd",
+        "dex2oat",
+        "adbd",
+        "DefContainer",
+        # Printed the stack of an install's EIO on the emulator.
+        "FastPrintWriter",
+    )
 )
 # What the record must say of the game begun on the old build.
 NO_RUN_ID, COUNTED, CHANGED = "no run id", "counted", "versions changed"
@@ -280,23 +297,36 @@ def saved_files():
 def hung_install_report():
     """What the device says while an install hangs, to stderr. Reads only, each
     bounded by HANG_SECONDS. Never raises: the install's error must stand."""
+    # Of each section's lines, two are for its title and why it is unreadable.
+    room = HANG_LINES - 2
+
+    def clean(text):
+        return "".join(c if c.isprintable() else " " for c in text)[:HANG_WIDTH]
 
     def recent(lines):
-        return [line for line in lines if INSTALL_LINE.search(line)][-HANG_LINES:]
+        tagged = ((THREADTIME_TAG.match(line), line) for line in lines)
+        return [s for tag, s in tagged if tag and tag[1] in INSTALL_TAGS][-room:]
 
     def sessions(lines):
-        # Only from the sessions on, never the rest of the dump.
-        for start, line in enumerate(lines):
-            if "install sessions:" in line:
-                return lines[start : start + HANG_LINES]
-        return []
+        # The active ones only: the historical are of earlier installs.
+        block, depth = [], None
+        for line in lines:
+            indent = len(line) - len(line.lstrip())
+            if depth is None:
+                if line.strip() == "Active install sessions:":
+                    block, depth = [line], indent
+            elif line.strip():
+                if indent <= depth:
+                    break
+                block.append(line)
+        return block[:room]
 
     def version(lines):
         wanted = ("versionCode=", "firstInstallTime=", "lastUpdateTime=")
-        return [s for s in lines if any(w in s for w in wanted)][:HANG_LINES]
+        return [s for s in lines if any(w in s for w in wanted)][:room]
 
     def first(lines):
-        return lines[:HANG_LINES]
+        return lines[:room]
 
     for title, pick, command in (
         ("adb state", first, ("get-state",)),
@@ -311,14 +341,15 @@ def hung_install_report():
         try:
             output, trouble = smoke._read(*command, timeout=HANG_SECONDS)
             lines = pick(output.decode(errors="replace").splitlines())
-            lines = [line[:400] for line in lines] or ["(none)"]
+            lines = lines or ["(none)"]
             if trouble:
                 lines.append(f"unreadable: {trouble}")
-            text = "\n".join([f"--- INSTALL-HANG {title} ---", *lines])
+            body = [clean(line) for line in lines]
+            text = "\n".join([f"--- INSTALL-HANG {title} ---", *body])
             print(text, file=sys.stderr, flush=True)
         except Exception as error:  # A report must not replace the failure.
             with contextlib.suppress(Exception):
-                print(f"INSTALL-HANG {title}: {error!r}", file=sys.stderr)
+                print(clean(f"INSTALL-HANG {title}: {error!r}"), file=sys.stderr)
 
 
 def install(apk, *options):

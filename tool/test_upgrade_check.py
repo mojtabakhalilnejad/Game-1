@@ -609,6 +609,10 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(upgrade.same_step(self.route, stop, self.route), stop)
 
 
+def logged(tag, message):
+    return f"12-31 02:16:15.161  1623  1651 W {tag}: {message}"
+
+
 class HungInstallTest(unittest.TestCase):
     """install() over a fake subprocess.run, through the real adb()."""
 
@@ -623,8 +627,8 @@ class HungInstallTest(unittest.TestCase):
     ]
 
     def install(self, answer, install=None):
-        """(calls, stderr, error). answer(command) is bytes, an exit code or an
-        exception, for the report's commands; install is for the install."""
+        """(calls, stderr, error). answer(command) is bytes, an exit code, a result or
+        an exception, for the report's commands; install is for the install."""
         calls, printed, error = [], io.StringIO(), None
 
         def ran(line, timeout, **_):
@@ -638,6 +642,8 @@ class HungInstallTest(unittest.TestCase):
                 said = answer(command)
             if isinstance(said, BaseException):
                 raise said
+            if isinstance(said, subprocess.CompletedProcess):
+                return said
             if isinstance(said, int):
                 return subprocess.CompletedProcess(line, said, b"", b"broken")
             return subprocess.CompletedProcess(line, 0, said, b"")
@@ -656,7 +662,8 @@ class HungInstallTest(unittest.TestCase):
     def test_a_hang_is_reported_and_fails_with_the_same_error(self):
         answers = {
             "get-state": b"device\n",
-            "logcat": b"1 I PackageManager: scanning\n1 I flutter : other\n",
+            "logcat": f"{logged('PackageManager', 'scanning')}\n"
+            f"{logged('flutter ', 'other')}\n".encode(),
             "installs": b"noise\n  Active install sessions:\n    Session 7:\n",
             smoke.PACKAGE: b"  secret\n  versionCode=4005 minSdk=24\n"
             b"  lastUpdateTime=2026-12-30 01:00:00\n",
@@ -709,6 +716,10 @@ class HungInstallTest(unittest.TestCase):
             contextlib.redirect_stderr(printed),
         ):
             self.assertEqual(upgrade.main(argv), 1)
+        # Every command of the report got no answer.
+        self.assertEqual(
+            printed.getvalue().count("unreadable: no answer in"), len(self.REPORT)
+        )
         self.assertEqual(
             printed.getvalue().splitlines()[-1],
             f"FAILED: upgrade check: {self.ERROR}",
@@ -724,16 +735,101 @@ class HungInstallTest(unittest.TestCase):
                 self.assertEqual(error is not None, fails)
 
     def test_each_answer_is_limited(self):
-        many = "".join(f"installd line {n} {'x' * 900}\n" for n in range(500))
-        answer = ("Active install sessions:\n" + many).replace(
-            "installd", "installd versionCode="
+        tail = "versionCode= " + "x" * 900
+        many = ["Active install sessions:"]
+        many += [f"  {logged('installd', n)} {tail}" for n in range(500)]
+        many += [logged("installd", f"{n} {tail}") for n in range(500)]
+        answer = "\n".join(many).encode()
+        # An exit code, so each section also has its line of why.
+        for said in (answer, subprocess.CompletedProcess([], 1, answer, b"e\n" * 500)):
+            with self.subTest(failed=said is not answer):
+                _, printed, _ = self.install(lambda _: said)
+                self.assert_bounded(printed)
+                self.assertIn(f"W installd: 499 {tail[:20]}", printed)
+
+    def assert_bounded(self, printed):
+        sections = []
+        for line in printed.split("\n")[:-1]:
+            self.assertLessEqual(len(line), 400)
+            self.assertTrue(line.isprintable(), repr(line))
+            if "INSTALL-HANG" in line:
+                sections.append([])
+            sections[-1].append(line)
+        self.assertEqual(len(sections), len(self.REPORT))
+        self.assertLessEqual(max(map(len, sections)), upgrade.HANG_LINES)
+
+    def test_why_a_command_failed_is_one_short_clean_line(self):
+        long = "no\x1b[31m\r\n\x00\tadb\u2028" * 200
+
+        class Loud(Exception):
+            def __repr__(self):
+                return long
+
+        for fault, start in (
+            (OSError(long), "unreadable: no [31m"),
+            (subprocess.CompletedProcess([], 1, b"", long.encode()), "unreadable: "),
+            (Loud(), "INSTALL-HANG adb state: no [31m"),
+        ):
+            with self.subTest(start=start):
+                _, printed, error = self.install(lambda _: fault)
+                self.assertEqual(str(error), self.ERROR)
+                self.assert_bounded(printed)
+                self.assertEqual(
+                    sum(s.startswith(start[:12]) for s in printed.split("\n")),
+                    len(self.REPORT),
+                )
+                self.assertIn(start, printed)
+
+    def test_only_lines_with_a_tag_about_installing_are_printed(self):
+        wanted = [
+            "12-31 02:16:15.161  1623  1651 W PackageManager: Package a desires b",
+            "12-31 02:16:15.162  1623  1651 I PackageManager.DexOptimizer: "
+            "Running dexopt",
+            logged("FastPrintWriter", "PackageManagerService.onShellCommand"),
+            logged("adbd    ", "padded"),
+            *(logged(tag, "told") for tag in sorted(upgrade.INSTALL_TAGS)),
+        ]
+        unwanted = [
+            logged("flutter ", "PackageManager installd dex2oat adbd"),
+            logged("Game    ", "x PackageManager: y"),
+            logged("NotPackageManager", "a"),
+            logged("PackageManagerX", "b"),
+            "PackageManager: no time or tag",
+            "--------- beginning of PackageManager",
+        ]
+        log = "\n".join(unwanted + wanted).encode()
+        _, printed, _ = self.install(
+            lambda command: log if command[0] == "logcat" else b""
         )
-        _, said, _ = self.install(lambda _: answer.encode())
-        lines = said.splitlines()
-        self.assertLessEqual(
-            len(lines), len(self.REPORT) * (upgrade.HANG_LINES + 1)
-        )
-        self.assertLessEqual(max(map(len, lines)), 400)
+        section = printed.split("about installing ---\n")[1]
+        section = section.split("--- INSTALL-HANG")[0]
+        self.assertEqual(section.splitlines(), wanted)
+
+    def test_only_the_active_sessions_are_printed(self):
+        for pad in ("", "  "):
+            active = [
+                "Active install sessions:",
+                "  Session 7:",
+                "    stageDir=/data/app/vmdl7.tmp",
+            ]
+            dump = [
+                "noise",
+                *active,
+                "  ",
+                "Historical install sessions:",
+                "  Session 3:",
+                "Legacy install sessions:",
+                "  {}",
+            ]
+            answer = "".join(f"{pad}{line}\n" for line in dump).encode()
+            with self.subTest(pad=pad):
+                _, printed, _ = self.install(
+                    lambda command: answer if command[-1] == "installs" else b""
+                )
+                section = printed.split("install sessions ---\n")[1]
+                section = section.split("--- INSTALL-HANG")[0].splitlines()
+                # The last line is why the command is unreadable, if it is.
+                self.assertEqual(section, [pad + line for line in active])
 
 
 class ReopenTest(screens.PlayerCase):
