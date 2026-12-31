@@ -474,7 +474,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("\n  declined,\n", results)
 
     def impl(self):
-        return (ROOT / "app/android/app/src/adtest/kotlin/ir/gameone/game_app/"
+        return (ROOT / "app/android/app/src/ads/kotlin/ir/gameone/game_app/"
                 "StoreAdsImpl.kt").read_text(encoding="utf-8")
 
     def test_the_log_line_is_the_native_sides(self):

@@ -54,7 +54,7 @@ AD_TEST = "آزمایش تبلیغ"
 ACCEPT = "موافقم و تبلیغ را نشان بده"
 DECLINE = "فعلاً نه"
 RESULT = re.compile(r"AdResult: (\w+)")
-# app/android/app/src/adtest/.../StoreAdsImpl.kt (checked by the test).
+# app/android/app/src/ads/.../StoreAdsImpl.kt (checked by the test).
 CONFIGURE_TAG, CONFIGURE_TEXT = "GameAds", "configuring the ad SDK"
 AD_ACTIVITY = "com.adivery.sdk.networks.adivery.AdActivity"
 IDLE_SECONDS = 30
