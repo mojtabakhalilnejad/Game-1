@@ -91,6 +91,7 @@ jobs:
           tool/install_flutter.sh "$FLUTTER_DIR"
           echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter config --no-analytics && flutter --version
+      - run: tool/install_ndk.sh
       # The script and options a private repository uses, for one ABI.
       - name: Check the private cases mechanism and its APK
         run: |
@@ -132,6 +133,7 @@ jobs:
         run: |
           tool/install_flutter.sh "$FLUTTER_DIR"
           echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - run: tool/install_ndk.sh
       - name: Print toolchain versions
         run: |
           flutter config --no-analytics

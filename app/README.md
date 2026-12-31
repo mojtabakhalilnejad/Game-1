@@ -85,6 +85,7 @@ and accusation puzzles.
 Flutter 3.50.4 (Dart 3.14.4), JDK 17.0.16+8 (Temurin), Gradle 9.5.0,
 Android Gradle Plugin 9.3.1, Kotlin 2.4.20, compile and target SDK 36,
 build tools 36.0.0, NDK 28.2.13676358, minimum Android 7.0 (API 24).
+CI installs the NDK first with `tool/install_ndk.sh`, which checks the download.
 `tool/install_flutter.sh DIR` installs the pinned Flutter on Linux.
 
 ## Run, test, build
