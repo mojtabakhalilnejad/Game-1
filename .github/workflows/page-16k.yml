@@ -73,7 +73,7 @@ jobs:
           bytes=$(stat -c %s "$apk")
           echo "$(basename "$apk"): $bytes bytes"
           if [ "$bytes" -gt 20000000 ]; then echo "over 20 MB"; exit 1; fi
-          python3 tool/check_apk_billing.py "$apk"
+          python3 tool/check_apk_billing.py --ad-sdk "$apk"
           python3 tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "$apk"
           python3 tool/check_apk_launcher.py "$FLAVOR" "$apk"
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio \

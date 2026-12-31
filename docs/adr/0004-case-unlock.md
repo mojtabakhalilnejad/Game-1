@@ -89,8 +89,11 @@ the SDK holds for bazaar and myket too.
   answer. Native code holds this for the life of the process, over a recreated
   activity or engine. An ad that fails to show gives no other sure sign: the next
   ones stay "unavailable" until the app is closed.
-- A `closed` counts only when the ad screen opened by that `show` is finished, or
-  finishes within 3 s; otherwise it is ignored and nothing unlocks.
+- A late or repeated close of an earlier ad cannot be told apart. So every close
+  the listener of this `show` hears is collected until 1 s after its ad screen is
+  finished, and decided once: rewarded only if all say so. A screen that never
+  finishes unlocks nothing. One case stays: if the genuine close is never heard,
+  an earlier `true` stands for it (the videos must still have completed).
 - Once the player agreed, the ad part stays active until the app is closed. The
   consent sheet says so; declining later in the same run shows no new ad but does
   not stop the SDK.
