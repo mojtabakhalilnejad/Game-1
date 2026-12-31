@@ -12,6 +12,13 @@ Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
 --cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
 key. Both are compared before anything is signed.
 
+Every case inside both APKs must be recorded as published, with exactly these
+files, in scenarios/<case>/published.json of this copy of the repository
+(docs/scenario-authoring.md, "Published versions"). Both APKs must hold the same
+cases, those packages/bundled_cases lists and no other, and its access.json as it
+is here. No option skips this. The copy is trusted as it is (the ZIP of the build
+commit): this is no proof that a record was reviewed or merged.
+
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
 
@@ -34,11 +41,17 @@ import sys
 import tempfile
 import zipfile
 
+import check_access
 import check_apk_billing
+import check_apk_cases
 import check_apk_manifest
 import check_apk_native
+import private_cases
 import sign_mock
 from sign_mock import Failed, keytool
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools/validator"))
+import published  # noqa: E402
 
 # The certificate of the mock key, which CI holds. It never signs a store build.
 MOCK_CERT = sign_mock.MOCK_CERT
@@ -51,6 +64,11 @@ KEY_ALIAS = "release"
 PASSWORD_ENV = "SIGN_RELEASE_STOREPASS"
 PAGE_KB = "16"
 CHECKSUM_LINE = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{64})[ \t]+\*?(\S+\.apk)")
+# The cases of the copy of the repository this script is in. Tests replace it.
+SCENARIOS = published.SCENARIOS
+# The package that lists the cases; it is not one and holds only this file.
+CASE_LIST, ACCESS = "bundled_cases", "access.json"
+SAME_RUN = "take both APKs from the same run, and the script from the ZIP of its commit"
 
 
 def apk_name(abi, flavor):
@@ -138,6 +156,189 @@ def check_certificate(keystore, alias, password, expected, folder):
         raise Failed("this is an Android debug key. Never use it for a store")
     if digest != expected:
         raise Failed(f"the key's certificate is {digest}, expected {expected}")
+
+
+def apk_cases(apk):
+    """({package: {path: bytes}} of the cases in [apk], its access.json or None).
+    A case package is one named case_* or holding any case.json."""
+    packages = {}
+    with zipfile.ZipFile(apk) as archive:
+        for name, package, rest, info in check_apk_cases.package_entries(archive):
+            files = packages.setdefault(package, {})
+            if rest in files:
+                raise Failed(f"{apk.name}: twice in the APK: {name}")
+            files[rest] = info
+        listing = packages.pop(CASE_LIST, {})
+        extra = sorted(listing.keys() - {ACCESS})
+        if extra:
+            raise Failed(f"{apk.name}: {CASE_LIST} holds more than {ACCESS}: {extra}")
+        access = archive.read(listing[ACCESS]) if ACCESS in listing else None
+        cases = {
+            package: {path: archive.read(info) for path, info in files.items()}
+            for package, files in sorted(packages.items())
+            if package.startswith("case_")
+            or any(path.endswith("case.json") for path in files)
+        }
+        return cases, access
+
+
+def case_folders():
+    """{pubspec name: folder} of the cases under SCENARIOS."""
+    found = {}
+    for folder in sorted(SCENARIOS.iterdir()):
+        if folder.is_symlink() or not (folder / "pubspec.yaml").is_file():
+            continue
+        name = check_apk_cases.package_name(folder)
+        if found.setdefault(name, folder) != folder:
+            raise Failed(f"two cases under {SCENARIOS} are named {name}")
+    return found
+
+
+def publication_problem(folder, files):
+    """Why the case with these APK [files] may not be released, or None. Its
+    last record in [folder] must be for its version, with exactly these files."""
+    what = f"case {folder.name}"
+    again = "merge, then build again and sign the new build"
+    try:
+        if "case.json" not in files:
+            return f"{what}: its package has no case.json"
+        case = published.parse_json(files["case.json"], "case.json")
+        try:
+            version = case["case"]["version"]
+        except (KeyError, TypeError):
+            return f"{what}: case.json in the APK has no version"
+        number = published.version_of(version)
+        what += f", version {version}"
+        records = published.read_register(folder)
+        if not records:
+            return f"{what} is not recorded as published: record it, {again}"
+        last = records[-1]
+        if last["version"] != version:
+            if published.version_of(last["version"]) < number:
+                todo = f"record {version}, {again}"
+            else:
+                todo = "this build is older: sign a build of the current main"
+            return f"{what}: the last record is version {last['version']}; {todo}"
+    except published.Refused as error:
+        return f"{what}: {error}. Correct it, record the version, {again}"
+    before = last["files"]
+    now = {path: published.sha256(data) for path, data in files.items()}
+    differs = [
+        f"{path!a} "
+        + ("is not in the record" if path not in before else
+           "is not in the APK" if path not in now else "changed")
+        for path in sorted(before.keys() | now.keys())
+        if before.get(path) != now.get(path)
+    ]  # fmt: skip
+    if differs:
+        return (
+            f"{what}: not the files that were recorded ({', '.join(differs)}). A "
+            f"published version never changes: raise case.version, merge, record it, {again}"
+        )
+    return None
+
+
+def listed_cases():
+    """The case packages this copy bundles: the dependencies of bundled_cases."""
+    pubspec = SCENARIOS.parent / "packages" / CASE_LIST / "pubspec.yaml"
+    try:
+        data = private_cases.read_yaml(pubspec)
+    except private_cases.Failed as error:
+        raise Failed(str(error))
+    dependencies = data.get("dependencies")
+    if not (
+        data.get("name") == CASE_LIST
+        and isinstance(dependencies, dict)
+        and data.get("flutter") == {"assets": [ACCESS]}
+    ):
+        raise Failed(
+            f"{pubspec}: it must be {CASE_LIST}, list the cases as dependencies and "
+            f"declare {ACCESS} as its only asset"
+        )
+    return set(dependencies)
+
+
+def access_problem(access, cases):
+    """Why [access], the access.json of an APK, may not be released, or None.
+    [cases] are its cases, already checked against their records."""
+    name = f"packages/{CASE_LIST}/{ACCESS}"
+    source = SCENARIOS.parent / name
+    if access is None:
+        return f"there is no {CASE_LIST}/{ACCESS} in it: {SAME_RUN}"
+    if not source.is_file() or access != source.read_bytes():
+        return f"its {ACCESS} is not {name} of this copy: {SAME_RUN}"
+    try:
+        ids = {
+            published.parse_json(files["case.json"], "case.json")["case"]["id"]
+            for files in cases.values()
+        }
+        # The rules of the build (tool/check_access.py).
+        check_access.locked_cases(source, ids)
+    except (ValueError, KeyError, TypeError, RecursionError,
+            published.Refused) as error:  # fmt: skip
+        return f"{name} is not valid: {error}. Correct it, merge, then build again"
+    return None
+
+
+def check_published(apk, cases, access):
+    """Fails unless [cases] are those this copy bundles, each recorded as
+    published as it is, and [access] is its access.json."""
+    if not cases:
+        raise Failed(f"{apk.name}: no case in it: take the APKs of the CI run")
+    folders, listed, problems = case_folders(), listed_cases(), []
+    for package, files in cases.items():
+        if package not in folders:
+            problems.append(
+                f"case package {package!a} is no case under scenarios/ of this copy: "
+                "take the script from the ZIP of the build commit (private cases "
+                "are not supported yet)"
+            )
+        elif package not in listed:
+            problems.append(
+                f"case package {package!a} is in it, but packages/{CASE_LIST} of this "
+                f"copy does not list it: {SAME_RUN}"
+            )
+        elif problem := publication_problem(folders[package], files):
+            problems.append(problem)
+    problems += [
+        f"case package {package!a} is missing: packages/{CASE_LIST} of this copy "
+        f"lists it: {SAME_RUN}"
+        for package in sorted(listed - cases.keys())
+    ]
+    if not problems and (problem := access_problem(access, cases)):
+        problems.append(problem)
+    if problems:
+        raise Failed(f"{apk.name}: {'; '.join(problems)}")
+
+
+def check_releasable(apks):
+    """Fails unless the two [apks] hold the same cases and access.json, file for
+    file, and each may be released (check_published)."""
+    held = {apk: apk_cases(apk) for apk in apks}
+    first, second = (
+        {
+            f"{package}/{path}": published.sha256(data)
+            for package, files in [*cases.items(), (CASE_LIST, {ACCESS: access})]
+            for path, data in files.items()
+            if data is not None
+        }
+        for cases, access in held.values()
+    )
+    one, other = (apk.name for apk in held)
+    differs = [
+        f"{path!a} "
+        + (f"is only in {one}" if path not in second else
+           f"is only in {other}" if path not in first else "differs")
+        for path in sorted(first.keys() | second.keys())
+        if first.get(path) != second.get(path)
+    ]  # fmt: skip
+    if differs:
+        raise Failed(
+            f"{one} and {other} do not hold the same cases ({', '.join(differs)}): "
+            f"{SAME_RUN}"
+        )
+    for apk, (cases, access) in held.items():
+        check_published(apk, cases, access)
 
 
 def check_input(apk, abi, args):
@@ -290,6 +491,7 @@ def sign(args):
         for abi, apk in apks.items():
             versions[abi] = check_input(apk, abi, args)
         check_versions(versions)
+        check_releasable(apks.values())
 
         password = None
         if args.password_stdin:

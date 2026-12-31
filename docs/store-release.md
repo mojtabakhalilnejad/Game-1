@@ -69,6 +69,8 @@ run on a real device unless it says so.
 | Screenshots without spoilers | Owner | waiting for owner |
 | Bazaar's answer on adding purchases later ([Panel](#panel)) | Owner | waiting for owner |
 | Signing script and [its guide](release-signing.md) | Engineer | done |
+| Each case's version [recorded as published](scenario-authoring.md#published-versions) and merged, **before** the release build (the signing script refuses otherwise) | Engineer | not done |
+| `main` is protected on GitHub: pull requests only, checks required, no force push. **It is not protected today**, so a direct push can bypass every check, the one for published versions too | Owner | waiting for owner |
 | Release key, two backups, one tested | Owner | waiting for owner |
 | `arm64-v8a` package of the release commit, signed | Owner | waiting for owner |
 | `armeabi-v7a` package of the release commit, signed | Owner | waiting for owner |
