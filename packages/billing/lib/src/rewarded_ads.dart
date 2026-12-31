@@ -5,8 +5,11 @@ enum AdResult {
   /// Watched to the end. The only result that unlocks anything.
   earned,
 
-  /// Closed early.
+  /// Closed early, or given up while it was fetched.
   dismissed,
+
+  /// The player did not agree to the ad; the provider was not asked for one.
+  declined,
 
   /// No ad could be had: offline, no fill, or no provider.
   unavailable,

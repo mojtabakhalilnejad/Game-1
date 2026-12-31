@@ -39,8 +39,15 @@ class FakeNative {
   int _loading = 0;
 
   /// Sends an event for the attempt last asked to load.
+  /// A `closed` says of an ad with no video, unless [extra] says more.
   Future<void> send(String method, [Map<String, Object?> extra = const {}]) =>
-      raw(method, {'attempt': _loading, ...extra});
+      raw(method, {
+        'attempt': _loading,
+        if (method == 'closed') ...noVideo,
+        ...extra,
+      });
+
+  static const noVideo = {'unchecked': false, 'players': 0, 'completed': 0};
 
   Future<void> raw(String method, Object? arguments) async {
     await _messenger.handlePlatformMessage(

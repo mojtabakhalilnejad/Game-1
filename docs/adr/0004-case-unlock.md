@@ -67,6 +67,22 @@ have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
 - It fetches the next ad by itself after one is closed and retries after a failure,
   after pauses that grow to 20 s, until the app ends. There is no public switch for
   that.
+- The SDK reports a rewarded ad as loaded while its video is still downloading. A
+  video it cannot open makes its error listener replace the view inside
+  `surfaceCreated`, on which `SurfaceView` before API 26 crashes. Its video layout
+  is given our `VideoView` subclass (a public `LayoutInflater` factory, set on the
+  SDK's ad screen alone), which posts that listener. A probe in the adtest build
+  checks it with a missing file (`tool/emulator_adtest.py`).
+- Whether the ad was watched is decided by the SDK's web page, served by Adivery,
+  so its `rewarded` alone unlocks nothing: every video of the ad must also have
+  completed, by completion or by the SDK's own "at most a second left", without an
+  error. If the ad screen was not seen or had a video view that is not ours,
+  nothing unlocks. An ad with no video unlocks on the SDK's word alone. This
+  depends on how SDK 4.10.1 is built: check it again at every update.
+- The SDK hands an event to the newest listener of the placement, whichever ad it is
+  about. So after `show` there is no new attempt until that ad was shown and closed,
+  or was never started. An ad that fails to show gives no other sure sign: the next
+  ones stay "unavailable" until the app starts again.
 
 Open before any store build: consent wording and the installed-app list, the crash
 reporter, the privacy notice and store text, the Myket and Bazaar rules, and real

@@ -140,6 +140,7 @@ abstract final class Strings {
   static const adShowing = 'در حال نمایش تبلیغ…';
   static const caseUnlocked = 'پرونده باز شد.';
   static const adDismissed = 'تبلیغ تا آخر دیده نشد؛ پرونده هنوز قفل است.';
+  static const adDeclined = 'رضایت داده نشد؛ پرونده همچنان قفل است';
   static const adUnavailable =
       'الان تبلیغی در دسترس نیست. اینترنت را بررسی کنید و دوباره تلاش کنید.';
   static const adFailed =
@@ -164,12 +165,14 @@ abstract final class Strings {
   static const adConsentOperator = 'اپراتور شبکه';
   static const adConsentStore = 'فروشگاهی که برنامه از آن نصب شده است';
   static const adConsentGame = 'نسخهٔ بازی و زمان نصب آن';
-  static const adConsentNetwork =
-      'نشانی اینترنتی (IP) و گزارش خطاهای بخش تبلیغ';
+  static const adConsentNetwork = 'موقعیت تقریبی از روی نشانی اینترنتی (IP)';
+  static const adConsentEvents = 'رویدادهای تبلیغ و گزارش خطاهای بخش تبلیغ';
   static const adConsentNotSent =
       'خود بازی چیزی دربارهٔ نام یا پیشرفت شما نمی‌فرستد.';
   static const adConsentOffline =
       'پس از باز شدن قفل، پرونده بدون اینترنت اجرا می‌شود.';
+  static const adPrivacyLabel = 'سیاست حریم خصوصی Adivery:';
+  static const adPrivacyUrl = 'https://docs.adivery.ir/privacy-policy';
   static const adConsentAccept = 'موافقم و تبلیغ را نشان بده';
   static const adConsentDecline = 'فعلاً نه';
   static const adFetching = 'در حال دریافت تبلیغ…';

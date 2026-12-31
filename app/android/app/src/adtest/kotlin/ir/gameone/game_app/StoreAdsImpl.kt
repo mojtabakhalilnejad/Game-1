@@ -19,9 +19,15 @@ import com.adivery.sdk.AdiveryListener
  * - It fetches the next ad by itself after one is closed, and tries again after
  *   a failure (pauses grow to 20 s). There is no public switch for that. Events that come with no
  *   current attempt are dropped here.
- * - One placement listener per placement: a new attempt replaces the old one,
- *   and each listener carries the number of its own attempt.
- * - `log` is called only for a failed load or show of an ad.
+ * - One listener per placement, looked up when an event happens: a new attempt
+ *   replaces it and then hears the events of older ads too, under its own
+ *   number. So the Dart side starts no new attempt while an ad it asked to
+ *   show may still come or be open (app/lib/access/adivery_ads.dart).
+ * - `log` is called only for a failed load or show of an ad, and does not say
+ *   which.
+ * - A rewarded ad counts as loaded while its video is still downloading, and
+ *   its web page decides `isRewarded` whether or not the video played. See
+ *   [WatchedVideoView] and [AdScreenWatch].
  */
 class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : StoreAds {
     private val main = Handler(Looper.getMainLooper())
@@ -40,6 +46,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
                 val flags = application.applicationInfo.flags
                 Adivery.setLoggingEnabled(flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
                 Adivery.configure(application, AdTestIds.APP)
+                application.registerActivityLifecycleCallbacks(AdScreenWatch)
                 configured = true
             }
             this.attempt = attempt
@@ -61,6 +68,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         if (this.attempt != attempt || !loaded || asked) return false
         if (!Adivery.isLoaded(AdTestIds.REWARDED)) return false
         asked = true
+        AdScreenWatch.reset()
         Adivery.showAd(AdTestIds.REWARDED)
         return true
     }
@@ -105,12 +113,15 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         override fun onRewardedAdClosed(placementId: String, isRewarded: Boolean) =
             later(placementId, of) {
                 forget()
-                send("closed", mapOf("attempt" to of, "rewarded" to isRewarded))
+                val facts = AdScreenWatch.facts()
+                Log.i(TAG, "ad closed: rewarded=$isRewarded $facts")
+                send("closed", mapOf("attempt" to of, "rewarded" to isRewarded) + facts)
             }
 
         override fun log(placementId: String, reason: String) =
             later(placementId, of) {
-                forget()
+                // After `show`, the ad may still open: keep listening.
+                if (!asked) forget()
                 send("error", mapOf("attempt" to of, "reason" to reason))
             }
     }

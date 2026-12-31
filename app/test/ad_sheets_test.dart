@@ -87,10 +87,43 @@ void main() {
       expect(consent, findsOneWidget);
       await leave();
       expect(consent, findsNothing);
-      expect(find.text(Strings.adDismissed), findsOneWidget);
+      expect(find.text(Strings.adDeclined), findsOneWidget);
+      expect(find.text(Strings.adDismissed), findsNothing);
       expect(startButton, findsNothing);
     }
     expect(native.calls, isEmpty);
+  });
+
+  testWidgets('the card speaks of an ad only after consent', (tester) async {
+    await start(tester);
+    await ask(tester);
+    expect(find.text(Strings.adShowing), findsNothing);
+    expect(unlockButton, findsOneWidget);
+    await press(tester, accept);
+    expect(find.text(Strings.adShowing), findsOneWidget);
+    await press(tester, find.text(Strings.cancel));
+  });
+
+  testWidgets('the policy address is on the sheet, left to right', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await start(tester, width: 320, scale: 1.3);
+    await ask(tester);
+    // In sight at once, without scrolling.
+    final address = find.byType(SelectableText);
+    final shown = tester.widget<SelectableText>(address);
+    expect(shown.data, 'https://docs.adivery.ir/privacy-policy');
+    expect(shown.textDirection, TextDirection.ltr);
+    expect(address.hitTestable(), findsOneWidget);
+    expect(find.text(Strings.adPrivacyLabel), findsOneWidget);
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    for (final choice in [accept, decline]) {
+      expect(choice.hitTestable(), findsOneWidget);
+    }
+    await press(tester, decline);
+    handle.dispose();
   });
 
   testWidgets('asked every time; an early or double tap is safe', (
@@ -200,6 +233,8 @@ void main() {
         matchesGoldenFile('goldens/screens/$name.png'),
       );
       await ask(tester);
+      // The scrollbar fades in.
+      await tester.pumpAndSettle();
       await golden('ad_consent_${width.round()}');
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       await press(tester, accept);
@@ -234,7 +269,7 @@ void main() {
 
     await run();
     await press(tester, decline);
-    await says('dismissed');
+    await says('declined');
     await run();
     expect(find.textContaining('AdResult'), findsNothing);
     await press(tester, accept);
@@ -252,7 +287,7 @@ void main() {
     await press(tester, accept);
     await event(tester, 'loaded');
     await event(tester, 'shown');
-    await event(tester, 'error');
+    await tester.pump(const Duration(minutes: 5));
     await says('failed');
     expect(tester.takeException(), isNull);
     handle.dispose();

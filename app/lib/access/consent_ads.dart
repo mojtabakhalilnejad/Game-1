@@ -28,16 +28,26 @@ class ConsentAds implements RewardedAds {
   /// Of the app that shows the sheets; `GameApp` sets it.
   static GlobalKey<NavigatorState>? navigator;
 
+  /// True while the consent sheet is open: no ad is on its way yet.
+  static final asking = ValueNotifier(false);
+
   bool _busy = false;
 
-  /// Declining is [AdResult.dismissed], and [ads] is not touched.
+  /// Declining is [AdResult.declined], and [ads] is not touched.
   @override
   Future<AdResult> show() async {
     final state = navigator?.currentState;
     if (_busy || state == null) return AdResult.unavailable;
     _busy = true;
     try {
-      if (!await askAdConsent(state)) return AdResult.dismissed;
+      final bool agreed;
+      asking.value = true;
+      try {
+        agreed = await askAdConsent(state);
+      } finally {
+        asking.value = false;
+      }
+      if (!agreed) return AdResult.declined;
       final result = ads.show();
       _showFetching(state);
       return await result;

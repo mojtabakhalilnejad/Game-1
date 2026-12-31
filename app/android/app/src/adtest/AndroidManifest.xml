@@ -24,5 +24,10 @@
         <activity
             android:name="com.adivery.sdk.networks.adivery.DeepLinkActivity"
             tools:node="remove" />
+        <!-- The video view's regression test (tool/emulator_adtest.py). -->
+        <activity
+            android:name=".AdVideoProbeActivity"
+            android:exported="false"
+            android:process=":probe" />
     </application>
 </manifest>

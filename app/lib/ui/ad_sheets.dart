@@ -49,6 +49,7 @@ class _ConsentSheetState extends State<_ConsentSheet> {
   /// The second tap of a double tap on the button that opened the sheet must
   /// not agree to anything.
   Timer? _guard;
+  final _scroll = ScrollController();
 
   @override
   void initState() {
@@ -59,6 +60,7 @@ class _ConsentSheetState extends State<_ConsentSheet> {
   @override
   void dispose() {
     _guard?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -78,51 +80,74 @@ class _ConsentSheetState extends State<_ConsentSheet> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: Spacing.sm,
           children: [
-            // The text scrolls; both choices stay on screen.
+            // The text scrolls, with its bar in sight when it has to; both
+            // choices stay on screen.
             Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: Spacing.sm,
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: const Text(
-                        Strings.adConsentTitle,
-                        style: TextStyles.title,
+              child: Scrollbar(
+                controller: _scroll,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  // Room for the bar, which is on the left here.
+                  padding: const EdgeInsetsDirectional.only(end: Spacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: Spacing.sm,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: const Text(
+                          Strings.adConsentTitle,
+                          style: TextStyles.title,
+                        ),
                       ),
-                    ),
-                    const Text(Strings.adConsentIntro, style: TextStyles.small),
-                    for (final item in const [
-                      Strings.adConsentApps,
-                      Strings.adConsentModel,
-                      Strings.adConsentScreen,
-                      Strings.adConsentOperator,
-                      Strings.adConsentStore,
-                      Strings.adConsentGame,
-                      Strings.adConsentNetwork,
-                    ])
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: Spacing.sm,
-                        children: [
-                          const ExcludeSemantics(
-                            child: Text('•', style: TextStyles.small),
-                          ),
-                          Expanded(child: Text(item, style: TextStyles.small)),
-                        ],
+                      const Text(
+                        Strings.adConsentIntro,
+                        style: TextStyles.small,
                       ),
-                    const Text(
-                      Strings.adConsentNotSent,
-                      style: TextStyles.small,
-                    ),
-                    const Text(
-                      Strings.adConsentOffline,
-                      style: TextStyles.small,
-                    ),
-                  ],
+                      for (final item in const [
+                        Strings.adConsentApps,
+                        Strings.adConsentModel,
+                        Strings.adConsentScreen,
+                        Strings.adConsentOperator,
+                        Strings.adConsentStore,
+                        Strings.adConsentGame,
+                        Strings.adConsentNetwork,
+                        Strings.adConsentEvents,
+                      ])
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: Spacing.sm,
+                          children: [
+                            const ExcludeSemantics(
+                              child: Text('•', style: TextStyles.small),
+                            ),
+                            Expanded(
+                              child: Text(item, style: TextStyles.small),
+                            ),
+                          ],
+                        ),
+                      const Text(
+                        Strings.adConsentNotSent,
+                        style: TextStyles.small,
+                      ),
+                      const Text(
+                        Strings.adConsentOffline,
+                        style: TextStyles.small,
+                      ),
+                    ],
+                  ),
                 ),
               ),
+            ),
+            // No link opener: the address can be read and copied. Outside the
+            // scrolling text, so that it is always in sight.
+            const Text(Strings.adPrivacyLabel, style: TextStyles.small),
+            const SelectableText(
+              Strings.adPrivacyUrl,
+              textDirection: TextDirection.ltr,
+              textAlign: TextAlign.right,
+              style: TextStyles.small,
             ),
             FilledButton(
               onPressed: () => _answer(true),

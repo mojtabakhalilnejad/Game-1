@@ -9,12 +9,20 @@ emulator verified by emulator_smoke.use_emulator().
 1. Installs, starts and waits. The SDK must not have started: no log line of
    the flavor's configure, no file of the SDK in the app's data and not one
    byte sent by the app.
-2. With the network off, asks for the ad and accepts. The app must say
+2. With the network on, opens the consent sheet and presses decline, then
+   opens it again and presses Back. Each time the app must say
+   "AdResult: declined" and the SDK must still not have started.
+
+3. Runs AdVideoProbeActivity, the regression test of the SDK's video view with
+   a file that is not there, without an ad or the SDK configured: its error
+   listener must run and nothing may crash. Below API 26 it first runs the same
+   with the framework's own view, which must crash, or the test proves nothing.
+4. With the network off, asks for the ad and accepts. The app must say
    "AdResult: unavailable" and live on. The configure line must now be there,
-   which shows that step 1 looked for the right thing.
-3. With the network on, asks once more and prints what happened. A test ad may
-   not be served where the emulator is, so no outcome fails the run; a crash
-   does, as everywhere.
+   which shows that the earlier steps looked for the right thing.
+5. With the network on, asks once more and prints what happened, and whether
+   the video played, failed or completed. A test ad may not be served where the
+   emulator is, so no outcome fails the run; a crash does, as everywhere.
 
 The network is turned on again at the end. The app's data may hold what the SDK
 sent for; DIR gets screenshots and the log, not the data.
@@ -35,11 +43,26 @@ from emulator_smoke import SmokeFailure
 # result line of app/lib/proof/ad_test_panel.dart.
 AD_TEST = "آزمایش تبلیغ"
 ACCEPT = "موافقم و تبلیغ را نشان بده"
+DECLINE = "فعلاً نه"
 RESULT = re.compile(r"AdResult: (\w+)")
 # app/android/app/src/adtest/.../StoreAdsImpl.kt (checked by the test).
 CONFIGURE_TAG, CONFIGURE_TEXT = "GameAds", "configuring the ad SDK"
 AD_ACTIVITY = "com.adivery.sdk.networks.adivery.AdActivity"
 IDLE_SECONDS = 30
+# The first Android whose SurfaceView survives being removed inside
+# surfaceCreated; below it the probe's control must crash.
+SAFE_SURFACE_API = 26
+# app/android/app/src/adtest/.../AdVideoProbeActivity.kt (checked by the test).
+PROBE = "ir.gameone.game_app.AdVideoProbeActivity"
+PROBE_WATCHED = "probe: watched view true"
+PROBE_REPLACED = "probe: the error listener replaced the view"
+# AdScreenWatch.kt and StoreAdsImpl.kt (checked by the test).
+VIDEO_FAILED = "ad video: failed"
+VIDEO_LINES = ("ad video:", "ad closed:")
+CRASH = "IWindowSession"
+PROBE_SECONDS = 60
+VIDEO_SECONDS = 60
+SETTLE_SECONDS = 5
 # Longer than the 30 s the app waits for an ad to load.
 RESULT_SECONDS = 90
 NETWORK_SECONDS = 60
@@ -53,6 +76,31 @@ def configured(log):
         if match and match[3] == CONFIGURE_TAG and match[4].strip() == CONFIGURE_TEXT:
             return True
     return False
+
+
+def ad_messages(log):
+    """The messages of the flavor's own log tag."""
+    found = []
+    for line in log.splitlines():
+        match = smoke.LOG_LINE.match(line)
+        if match and match[3] == CONFIGURE_TAG:
+            found.append(match[4].strip())
+    return found
+
+
+def probe_crashes(log, package):
+    """How often the probe's process crashed, and whether any such crash was
+    the SurfaceView's."""
+    ids, ours = set(), False
+    for line in log.splitlines():
+        match = smoke.LOG_LINE.match(line)
+        if not match or match[3] != "AndroidRuntime":
+            continue
+        if match[4].startswith(f"Process: {package}:probe,"):
+            ids.add(match[1])
+        elif match[1] in ids and CRASH in match[4]:
+            ours = True
+    return len(ids), ours
 
 
 def sdk_files(listing, package):
@@ -131,13 +179,47 @@ def sent_now(package):
     return sent_bytes(smoke.shell("cat", TRAFFIC), uid)
 
 
-def ask(phone):
-    """From the home screen to the accepted consent sheet."""
+def api_level():
+    answer = smoke.shell("getprop", "ro.build.version.sdk").strip()
+    if not answer.isdigit():
+        raise SmokeFailure(f"no API level of the device: {answer[:100]!r}")
+    return int(answer)
+
+
+def open_consent(phone):
+    """From the home screen to the consent sheet; the accept button's place."""
     phone.tap(phone.wait_for(AD_TEST))
     accept = phone.wait_for(ACCEPT)
     # The sheet ignores a tap that comes at once.
     time.sleep(1)
-    phone.tap(accept)
+    return accept
+
+
+def ask(phone):
+    """From the home screen to the accepted consent sheet."""
+    phone.tap(open_consent(phone))
+
+
+def decline(phone):
+    open_consent(phone)
+    phone.tap(phone.wait_for(DECLINE))
+
+
+def back(phone):
+    open_consent(phone)
+    smoke.shell("input", "keyevent", "4")
+
+
+def still_off(phone, package, when):
+    """Raises if the SDK has started, by any of the three signs."""
+    said = configured(phone.read_log())
+    files, sent = files_now(package), sent_now(package)
+    if said or files or sent:
+        raise SmokeFailure(
+            f"the ad SDK ran {when}: configure line {said}, files {files}, "
+            f"{sent} bytes sent"
+        )
+    print(f"ADTEST| {when}: no configure, no SDK file, 0 bytes sent")
 
 
 def wait_for_result(phone, ad_screen=False):
@@ -158,6 +240,70 @@ def wait_for_result(phone, ad_screen=False):
         time.sleep(2)
 
 
+def start_probe(phone, bare):
+    smoke.shell("am", "force-stop", phone.package)
+    extra = ("--ez", "bare", "true") if bare else ()
+    smoke.shell("am", "start", "-n", f"{phone.package}/{PROBE}", *extra)
+
+
+def wait_until(done, seconds):
+    """Whether done() became true in time."""
+    deadline = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+    return True
+
+
+def probe(phone, package, level):
+    """The video view's regression test, with no ad."""
+    if level < SAFE_SURFACE_API:
+        start_probe(phone, bare=True)
+        if not wait_until(
+            lambda: probe_crashes(phone.read_log(), package)[1], PROBE_SECONDS
+        ):
+            raise SmokeFailure(
+                "the probe with the framework's view did not crash as the SDK did: "
+                "it cannot show that ours prevents it"
+            )
+        print("ADTEST| probe, framework's view: crashed, as expected")
+    before = probe_crashes(phone.read_log(), package)[0]
+    seen = ad_messages(phone.read_log()).count(PROBE_REPLACED)
+    start_probe(phone, bare=False)
+    ran = wait_until(
+        lambda: ad_messages(phone.read_log()).count(PROBE_REPLACED) > seen
+        or probe_crashes(phone.read_log(), package)[0] > before,
+        PROBE_SECONDS,
+    )
+    # A crash of the removed SurfaceView comes right after the listener.
+    time.sleep(SETTLE_SECONDS)
+    log = phone.read_log()
+    if probe_crashes(log, package)[0] > before:
+        raise SmokeFailure("the probe with our video view crashed")
+    messages = ad_messages(log)
+    if not ran or PROBE_WATCHED not in messages or not any(
+        message.startswith(VIDEO_FAILED) for message in messages
+    ):
+        raise SmokeFailure(f"the probe did not run through our view: {messages}")
+    print("ADTEST| probe, our view: the file failed, the listener ran, no crash")
+
+
+def watch_video(phone, before):
+    """Prints what the video of a shown ad did; [before] is how many messages
+    there were when it was asked for."""
+    ended = (VIDEO_FAILED, "ad video: completed")
+
+    def new():
+        return ad_messages(phone.read_log())[before:]
+
+    wait_until(lambda: any(m.startswith(ended) for m in new()), VIDEO_SECONDS)
+    time.sleep(SETTLE_SECONDS)
+    phone.check_alive()
+    lines = [m for m in new() if m.startswith(VIDEO_LINES)]
+    print(f"ADTEST| video: {lines or 'no line: no video, or not our view'}")
+
+
 def drive(phone, apk):
     package = phone.package
     for name in ("window_animation", "transition_animation", "animator_duration"):
@@ -176,13 +322,26 @@ def drive(phone, apk):
     time.sleep(IDLE_SECONDS)
     phone.check_alive()
     phone.screenshot("adtest-home.png")
-    files, sent = files_now(package), sent_now(package)
-    if configured(phone.read_log()) or files or sent:
-        raise SmokeFailure(
-            "the ad SDK ran before it was asked for: configure line "
-            f"{configured(phone.read_log())}, files {files}, {sent} bytes sent"
-        )
-    print("ADTEST| before asking: no configure, no SDK file, 0 bytes sent")
+    still_off(phone, package, "before it was asked for")
+
+    # With the network on: offline, zero bytes would show nothing.
+    set_network(True)
+    for name, refuse in (("decline", decline), ("back", back)):
+        refuse(phone)
+        result = wait_for_result(phone)
+        phone.screenshot(f"adtest-{name}.png")
+        if result != "declined":
+            raise SmokeFailure(f"after {name} the app said {result}, not declined")
+        time.sleep(IDLE_SECONDS)
+        phone.check_alive()
+        still_off(phone, package, f"after {name}")
+
+    probe(phone, package, api_level())
+    still_off(phone, package, "after the probe")
+    # A crash dialog of the probe goes with its package.
+    phone.force_stop()
+    phone.new_launch()
+    smoke.start_app(phone, "the start after the probe")
 
     set_network(False)
     ask(phone)
@@ -196,6 +355,7 @@ def drive(phone, apk):
     print(f"ADTEST| network off: SDK files now {files_now(package)}")
 
     set_network(True)
+    before = len(ad_messages(phone.read_log()))
     try:
         ask(phone)
         outcome = wait_for_result(phone, ad_screen=True)
@@ -205,6 +365,8 @@ def drive(phone, apk):
     phone.screenshot("adtest-online.png")
     print(f"ADTEST| network on (not gating): {outcome}; "
           f"{sent_now(package)} bytes sent")
+    if outcome == "ad shown":
+        watch_video(phone, before)
 
 
 def main(argv=None):
