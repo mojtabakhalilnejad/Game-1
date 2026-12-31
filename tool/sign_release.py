@@ -12,6 +12,10 @@ Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
 --cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
 key. Both are compared before anything is signed.
 
+Every case inside both APKs must be recorded as published, with exactly these
+files, in scenarios/<case>/published.json of this copy of the repository
+(docs/scenario-authoring.md, "Published versions"). No option skips this.
+
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
 
@@ -35,10 +39,14 @@ import tempfile
 import zipfile
 
 import check_apk_billing
+import check_apk_cases
 import check_apk_manifest
 import check_apk_native
 import sign_mock
 from sign_mock import Failed, keytool
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools/validator"))
+import published  # noqa: E402
 
 # The certificate of the mock key, which CI holds. It never signs a store build.
 MOCK_CERT = sign_mock.MOCK_CERT
@@ -51,6 +59,10 @@ KEY_ALIAS = "release"
 PASSWORD_ENV = "SIGN_RELEASE_STOREPASS"
 PAGE_KB = "16"
 CHECKSUM_LINE = re.compile(r"(?<![0-9a-fA-F])([0-9a-fA-F]{64})[ \t]+\*?(\S+\.apk)")
+# The cases of the copy of the repository this script is in. Tests replace it.
+SCENARIOS = published.SCENARIOS
+# The package that lists the cases; it is not one and holds only this file.
+CASE_LIST, ACCESS = "bundled_cases", "access.json"
 
 
 def apk_name(abi, flavor):
@@ -140,6 +152,102 @@ def check_certificate(keystore, alias, password, expected, folder):
         raise Failed(f"the key's certificate is {digest}, expected {expected}")
 
 
+def apk_cases(apk):
+    """{package: {path: bytes}} of the cases in [apk]: the packages named case_*
+    or holding any case.json."""
+    packages = {}
+    with zipfile.ZipFile(apk) as archive:
+        for name, package, rest, info in check_apk_cases.package_entries(archive):
+            files = packages.setdefault(package, {})
+            if rest in files:
+                raise Failed(f"{apk.name}: twice in the APK: {name}")
+            files[rest] = info
+        extra = sorted(packages.pop(CASE_LIST, {}).keys() - {ACCESS})
+        if extra:
+            raise Failed(f"{apk.name}: {CASE_LIST} holds more than {ACCESS}: {extra}")
+        return {
+            package: {path: archive.read(info) for path, info in files.items()}
+            for package, files in sorted(packages.items())
+            if package.startswith("case_")
+            or any(path.endswith("case.json") for path in files)
+        }
+
+
+def case_folders():
+    """{pubspec name: folder} of the cases under SCENARIOS."""
+    found = {}
+    for folder in sorted(SCENARIOS.iterdir()):
+        if folder.is_symlink() or not (folder / "pubspec.yaml").is_file():
+            continue
+        name = check_apk_cases.package_name(folder)
+        if found.setdefault(name, folder) != folder:
+            raise Failed(f"two cases under {SCENARIOS} are named {name}")
+    return found
+
+
+def publication_problem(folder, files):
+    """Why the case with these APK [files] may not be released, or None. Its
+    last record in [folder] must be for its version, with exactly these files."""
+    what = f"case {folder.name}"
+    again = "merge, then build again and sign the new build"
+    try:
+        if "case.json" not in files:
+            return f"{what}: its package has no case.json"
+        case = published.parse_json(files["case.json"], "case.json")
+        try:
+            version = case["case"]["version"]
+        except (KeyError, TypeError):
+            return f"{what}: case.json in the APK has no version"
+        number = published.version_of(version)
+        what += f", version {version}"
+        records = published.read_register(folder)
+        if not records:
+            return f"{what} is not recorded as published: record it, {again}"
+        last = records[-1]
+        if last["version"] != version:
+            if published.version_of(last["version"]) < number:
+                todo = f"record {version}, {again}"
+            else:
+                todo = "this build is older: sign a build of the current main"
+            return f"{what}: the last record is version {last['version']}; {todo}"
+    except published.Refused as error:
+        return f"{what}: {error}. Correct it, record the version, {again}"
+    before = last["files"]
+    now = {path: published.sha256(data) for path, data in files.items()}
+    differs = [
+        f"{path!a} "
+        + ("is not in the record" if path not in before else
+           "is not in the APK" if path not in now else "changed")
+        for path in sorted(before.keys() | now.keys())
+        if before.get(path) != now.get(path)
+    ]  # fmt: skip
+    if differs:
+        return (
+            f"{what}: not the files that were recorded ({', '.join(differs)}). A "
+            f"published version never changes: raise case.version, merge, record it, {again}"
+        )
+    return None
+
+
+def check_published(apk):
+    """Fails unless every case in [apk] is recorded as published, as it is."""
+    cases = apk_cases(apk)
+    if not cases:
+        raise Failed(f"{apk.name}: no case in it: take the APKs of the CI run")
+    folders, problems = case_folders(), []
+    for package, files in cases.items():
+        if package not in folders:
+            problems.append(
+                f"case package {package!a} is no case under scenarios/ of this copy: "
+                "take the script from the ZIP of the build commit (private cases "
+                "are not supported yet)"
+            )
+        elif problem := publication_problem(folders[package], files):
+            problems.append(problem)
+    if problems:
+        raise Failed(f"{apk.name}: {'; '.join(problems)}")
+
+
 def check_input(apk, abi, args):
     """(versionCode, versionName) of a store APK that may be signed."""
     sign_mock.check_code(apk, abi)
@@ -153,6 +261,7 @@ def check_input(apk, abi, args):
     )
     if problems:
         raise Failed(f"{apk.name}: {'; '.join(problems)}")
+    check_published(apk)
     return code, version
 
 

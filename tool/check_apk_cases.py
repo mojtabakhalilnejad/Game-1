@@ -25,17 +25,33 @@ import zipfile
 PACKAGES = "assets/flutter_assets/packages/"
 
 
-def expected(folder):
-    """APK entry -> source file, for the case in [folder]."""
+def package_name(folder):
+    """The pubspec name of the case in [folder]."""
     pubspec = (folder / "pubspec.yaml").read_text(encoding="utf-8")
     name = re.search(r"^name: +(\w+) *$", pubspec, re.MULTILINE)
     if not name:
         raise ValueError(f"{folder}/pubspec.yaml has no name")
+    return name[1]
+
+
+def package_entries(apk):
+    """(name, package, path inside it, info) of every package asset in [apk]."""
+    for info in apk.infolist():
+        # Flutter percent-encodes asset paths.
+        name = urllib.parse.unquote(info.filename)
+        if name.startswith(PACKAGES) and not info.is_dir():
+            package, _, rest = name[len(PACKAGES):].partition("/")
+            yield name, package, rest, info
+
+
+def expected(folder):
+    """APK entry -> source file, for the case in [folder]."""
+    name = package_name(folder)
     case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     files = ["case.json",
              *(f"locales/{locale}.json" for locale in case["case"]["locales"]),
              *(a["path"] for a in case["assets"] if a["status"] != "planned")]
-    return {f"{PACKAGES}{name[1]}/{file}": folder / file for file in files}
+    return {f"{PACKAGES}{name}/{file}": folder / file for file in files}
 
 
 def check(files, path):
@@ -43,12 +59,7 @@ def check(files, path):
     problems, found = [], set()
     packages = {entry[len(PACKAGES):].split("/")[0] for entry in files}
     with zipfile.ZipFile(path) as apk:
-        for info in apk.infolist():
-            # Flutter percent-encodes asset paths.
-            name = urllib.parse.unquote(info.filename)
-            if not name.startswith(PACKAGES) or info.is_dir():
-                continue
-            package, _, rest = name[len(PACKAGES):].partition("/")
+        for name, package, rest, info in package_entries(apk):
             if not (package in packages or package == "bundled_cases"
                     or package.startswith("case_") or rest.endswith("case.json")):
                 continue

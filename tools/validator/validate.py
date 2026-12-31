@@ -25,9 +25,8 @@ import warnings
 from collections import Counter, deque
 from pathlib import Path, PurePosixPath
 
-from jsonschema import Draft202012Validator, validators
-from jsonschema.exceptions import ValidationError, best_match
-from PIL import Image
+# jsonschema and Pillow are imported where they are used: published.py and
+# tool/sign_release.py, which the owner runs, need only the standard library.
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schema" / "scenario.schema.json"
 DEFAULT_CAP = 200_000
@@ -256,12 +255,11 @@ def ecma_pattern(validator, pattern, instance, schema):
     Python's `$` also matches before a final newline, and `\\d` matches the
     digits of every script.
     """
+    from jsonschema.exceptions import ValidationError
+
     source = pattern[:-1] + r"\Z" if pattern.endswith("$") else pattern
     if validator.is_type(instance, "string") and not re.search(source, instance, re.ASCII):
         yield ValidationError(f"{instance!r} does not match {pattern!r}")
-
-
-SchemaValidator = validators.extend(Draft202012Validator, {"pattern": ecma_pattern})
 
 
 @functools.cache
@@ -270,8 +268,11 @@ def load_schema():
 
 
 def check_schema(case, report):
+    from jsonschema import Draft202012Validator, validators
+    from jsonschema.exceptions import best_match
+
     schema = load_schema()
-    validator = SchemaValidator(schema)
+    validator = validators.extend(Draft202012Validator, {"pattern": ecma_pattern})(schema)
     for error in validator.iter_errors(case):
         errors = [error]
         # For nodes and puzzles, report against the variant named by "type".
@@ -489,6 +490,8 @@ def webp_header(head):
 
 def check_image(file, head, path, where, report):
     """Decode every pixel of a still picture, after checking its size."""
+    from PIL import Image
+
     def too_large(size):
         report.add("ASSET_DIMENSIONS", where,
                    f"'{path}' is {size}; no side may exceed {MAX_IMAGE_SIDE} pixels")

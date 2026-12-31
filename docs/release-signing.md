@@ -66,6 +66,13 @@ will never ask for them. The mock key of the test builds
 
 ## 4. Get the files of one build
 
+**First the record, then the build.** Before a version of the game goes out, the
+exact case in it is written down as published
+([published versions](scenario-authoring.md#published-versions)). That record must
+be merged **before** the build you download: ask the team to confirm it. The
+signing script refuses a build whose case is not recorded, and there is no way
+around it.
+
 Use the run for the commit that was reviewed for release.
 
 1. On GitHub, signed in: **Actions**, **android**, that green run.
@@ -154,7 +161,9 @@ by Android's signing tool once per file. Nothing shows while you type. A line
 command line, prints it or saves it.
 
 If it says `FAIL`, nothing was written to `SIGNED`. Send us that message (it
-holds no password).
+holds no password). If it says a case `is not recorded as published` or is not
+what was recorded, the record has to be made and merged, and then you download
+and sign the files of a **new** build.
 
 ## 6. Send back
 

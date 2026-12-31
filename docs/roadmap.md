@@ -49,7 +49,7 @@ Before first publication:
 - The app has run on a device or emulator with 16 KB memory pages.
 - The release signing key is made and backed up outside this repository, separate from any test key.
 - The debug symbols of every published build are kept for as long as that version is in use, stored outside CI and labelled with the commit SHA, the flavor and the ABI. CI deletes its own copy after 90 days, and without the symbols a crash report cannot be read. The owner keeps them with `tool/keep_symbols.py` ([how](release-signing.md#keep-the-debug-symbols)).
-- CI rule: a published case version is immutable. The check is in CI and compares the bytes of `case.json`, the locales and the media with `published.json` ([how](scenario-authoring.md#published-versions)). It protects nothing until a version is recorded on release day.
+- CI rule: a published case version is immutable. The check is in CI and compares the bytes of `case.json`, the locales and the media with `published.json` ([how](scenario-authoring.md#published-versions)). It protects nothing until a version is recorded on release day; the signing script (`tool/sign_release.py`) refuses a store APK whose cases are not recorded.
 - Text keys and media named by old histories stay available, or get a history migration. CI keeps the text keys and asset ids of every recorded version; a new version may still replace the file behind an asset id. No history migration exists.
 - Upgrade check: old saves are replayed on the new package.
 

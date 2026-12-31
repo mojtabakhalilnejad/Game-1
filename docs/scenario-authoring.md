@@ -74,7 +74,9 @@ CI passes the base of a pull request, or the commit before a push to `main`.
 On release day:
 1. Merge the final content, with its new `case.version`. Content and its record cannot go in the same change.
 2. On a new branch, run `python3 tools/validator/validate.py --release scenarios/<case>`, then `python3 tools/validator/published.py record scenarios/<case>`. It refuses a version that is already recorded and a case folder with anything uncommitted.
-3. Commit `published.json`, open a pull request, and build the published package from content with that fingerprint.
+3. Commit `published.json`, open a pull request and merge it. Only then build: the published package is the build of a commit that holds the record.
+
+`tool/sign_release.py` enforces this: it signs a store APK only if every case in it is under `scenarios/`, and the last record there is for the case's version in the APK, with exactly the files in the APK. No option skips the check. It cannot sign a private case yet.
 
 Records are only added. A record that reached `main` cannot be corrected: publish a higher version instead. Keeping an id does not prove that an old save still loads; that is the upgrade check.
 
