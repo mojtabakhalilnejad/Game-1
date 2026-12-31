@@ -8,6 +8,7 @@
 | Engine unit tests | Conditions, effects, puzzles, hints | Every pull request | 1 |
 | Playthrough replays | Every ending of every case from recorded actions | Every pull request | 1 |
 | Save tests | Kill after each action, damaged file, old versions | Every pull request | 1 |
+| Upgrade check | Kept save sets of earlier case versions on the current package, see [upgrade check](../scenario-authoring.md#upgrade-check) | Every pull request | 1 |
 | Golden and widget tests | RTL, mixed text, 320 to 480 dp, 130% text | Every pull request | 1 |
 | Emulator run | Install, play, interrupt, resume, offline | Each milestone | 1 |
 | Purchase simulation | Success, cancel, failure, pending, duplicate, refund, restore | Each milestone | 3 |

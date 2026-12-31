@@ -163,7 +163,7 @@ jobs:
           # size compatibility mode; API 35 does not report it.
           compat='not reported by API 35'
           if [ "$API" != 35 ]; then
-            compat=$(adb shell dumpsys package ir.gameone.game_app \
+            compat=$(adb shell dumpsys package ir.baazistudio.lastvisit \
               | grep -oE 'pageSizeCompat=[[:alnum:]]+' | sort -u | tr '\n' ' ') || true
             echo "dumpsys package: ${compat:-no pageSizeCompat line}"
             test "$compat" = 'pageSizeCompat=0 '

@@ -5,6 +5,7 @@ on:
       - "packages/engine/**"
       - "packages/billing/**"
       - "scenarios/**"
+      - "saves/**"
       - "schema/**"
       - "tools/validator/**"
       - ".github/workflows/engine.yml"
@@ -14,6 +15,7 @@ on:
       - "packages/engine/**"
       - "packages/billing/**"
       - "scenarios/**"
+      - "saves/**"
       - "schema/**"
       - "tools/validator/**"
       - ".github/workflows/engine.yml"
@@ -22,7 +24,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: packages/engine

@@ -147,7 +147,7 @@ for e in {APPS}/* {APPS}/.[!.]*; do
   if [ -e "$e" ]; then du -s -k "$e"; fi
 done'''
 # The names of our own folders there start like this (every flavor).
-OUR_APPS = "ir.gameone.game_app"
+OUR_APPS = ("ir.gameone.game_app", smoke.PACKAGES["bazaar"])
 # One `adb shell` command for what may still hold space: the entries of
 # /data/app (du lines), then the deleted files there that are open (F) or mapped
 # (M) as "pid inode bytes path", each with the process name (N). FD-OK, MAPS-OK
@@ -182,7 +182,7 @@ DF_HEADER = "Filesystem 1K-blocks Used Available Use% Mounted on".split()
 preexisting = None
 def package_of(flavor):
     # bazaar and myket share one application id.
-    return smoke.PACKAGE if flavor == "mock" else "ir.gameone.game_app"
+    return smoke.PACKAGE if flavor == "mock" else smoke.PACKAGES[flavor]
 
 
 def probes():

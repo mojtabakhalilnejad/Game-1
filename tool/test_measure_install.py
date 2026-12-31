@@ -120,7 +120,7 @@ class ParseTest(VerifiedCase):
                     measure.du(DATA)
 
     def test_pm_path(self):
-        folder = "/data/app/ir.gameone.game_app-Ab_c-d=="
+        folder = "/data/app/ir.baazistudio.lastvisit-Ab_c-d=="
         answer = f"package:{folder}/base.apk\n"
         self.assertEqual(measure.apk_folder(answer), folder)
         for bad in ("", answer + answer, f"{folder}/base.apk", "Error: no package"):
@@ -156,7 +156,7 @@ class ParseTest(VerifiedCase):
         self.assertEqual(measure.package_of("mock"), measure.smoke.PACKAGE)
 
 
-CODE = "/data/app/ir.gameone.game_app-1"
+CODE = "/data/app/ir.baazistudio.lastvisit-1"
 # `find CODE -type f`: the libraries stay in the APK, or are unpacked. The first
 # also has empty lib/ and lib/x86_64/ folders, which -type f leaves out.
 FIND_BASELINE = f"{CODE}/base.apk\n{CODE}/oat/x86_64/base.odex\n"
@@ -486,7 +486,7 @@ class NewOnlyTest(VerifiedCase):
     OTHERS = "8\t/data/app/SmokeTest\n"
 
     def test_entries_from_before_the_first_install_are_listed_once(self):
-        listing = f"{self.OTHERS}4\t/data/app/ir.gameone.game_app-1\nEND\n"
+        listing = f"{self.OTHERS}4\t/data/app/ir.baazistudio.lastvisit-1\nEND\n"
         printed = io.StringIO()
         with (
             mock.patch.object(measure.subprocess, "run", return_value=done(listing)),
@@ -995,14 +995,14 @@ class RetryTest(VerifiedCase):
                 ("df", "-k", "/data"),
                 ("cat", "/proc/mounts"),
                 ("getprop", "ro.build.version.sdk"),
-                ("pm", "path", "ir.gameone.game_app"),
+                ("pm", "path", "ir.baazistudio.lastvisit"),
                 ("du", "-s", "-k", DATA),
                 (f"if [ -e {measure.STOP} ]; then echo present; else echo absent; fi",),
                 ("rm", "-f", measure.STOP),
                 ("pm", "install", measure.REMOTE_APK),
-                ("am", "start", "-W", "ir.gameone.game_app"),
+                ("am", "start", "-W", "ir.baazistudio.lastvisit"),
                 ("am", "force-stop", "other.app"),
-                ("am", "force-stop", "ir.gameone.game_app", "x"),
+                ("am", "force-stop", "ir.baazistudio.lastvisit", "x"),
                 ("touch", "/data/x"),
                 ("sync; reboot",),
             ),

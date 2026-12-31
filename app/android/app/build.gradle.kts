@@ -83,12 +83,16 @@ android {
             if (privateTest) applicationIdSuffix = ".mock.privatetest"
             manifestPlaceholders["storeFlavor"] = name
         }
+        // The published id of the store flavors, one for both. The namespace and
+        // the id of the test builds are not it.
         create("bazaar") {
             dimension = "store"
+            applicationId = "ir.baazistudio.lastvisit"
             manifestPlaceholders["storeFlavor"] = name
         }
         create("myket") {
             dimension = "store"
+            applicationId = "ir.baazistudio.lastvisit"
             manifestPlaceholders["storeFlavor"] = name
         }
         create("adtest") {

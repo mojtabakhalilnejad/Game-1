@@ -107,7 +107,7 @@ with zipfile.ZipFile(sys.argv[-1]) as apk:
     marked = apk.read("flavor").decode() if "flavor" in apk.namelist() else None
 abi, flavor = pathlib.Path(sys.argv[-1]).name[len("app-"):-len("-release.apk")].rsplit("-", 1)
 ids = {"mock": "ir.gameone.game_app.mock"}
-package = config.get("package", ids.get(flavor, "ir.gameone.game_app"))
+package = config.get("package", ids.get(flavor, "ir.baazistudio.lastvisit"))
 if "xmltree" in sys.argv:
     android = "http://schemas.android.com/apk/res/android:"
     sha = config.get("commit", "0123456789abcdef0123456789abcdef01234567")
@@ -272,7 +272,7 @@ class SignTest(Fakes):
 
     def test_identity_is_checked_before_the_key_is_touched(self):
         for reason, config, env in (
-            ("package", {"package": "ir.gameone.game_app"}, {}),
+            ("package", {"package": "ir.baazistudio.lastvisit"}, {}),
             ("package", {"package": "ir.gameone.game_app.mock.privatetest"}, {}),
             ("versionCode", {"number": 6}, {}),
             ("BUILD_NUMBER", {}, {"BUILD_NUMBER": ""}),
@@ -462,7 +462,7 @@ class StoreFlavorTest(Fakes):
             self.assertEqual(list(self.work.iterdir()), [])
 
     def test_a_store_apk_named_as_mock_is_refused(self):
-        self.configure(package="ir.gameone.game_app")
+        self.configure(package="ir.baazistudio.lastvisit")
         code, said = self.main("sign")
         self.assertEqual(code, 1)
         self.assertIn("package", said)
@@ -664,7 +664,7 @@ class VerifyTest(Fakes):
         self.assertEqual(self.main("sign")[0], 0)
         for reason, config in (
             ("versionCode", {"number": 6}),
-            ("package", {"package": "ir.gameone.game_app"}),
+            ("package", {"package": "ir.baazistudio.lastvisit"}),
         ):
             self.configure(**config)
             self.fails_verify(reason)

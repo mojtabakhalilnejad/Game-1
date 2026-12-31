@@ -1,28 +1,38 @@
 #!/usr/bin/env python3
 """Keeps published case versions unchanged.
 
-Usage: published.py check [--base REV] [SCENARIOS_DIR]
-       published.py record CASE_DIR
+Usage: published.py check [--base REV] [--saves DIR] [SCENARIOS_DIR]
+       published.py record [--saves DIR] CASE_DIR
 
 CASE_DIR/published.json is the register of published versions. A record holds
 the SHA-256 of the bytes of every content file, one fingerprint over that list,
 and every id a save, a history or a result can refer to. Content is case.json
 and everything under locales/ and assets/.
 
-check fails if the current version is the last record and its content differs
-from that record, if it is neither the last record nor higher than it (going
-back to an earlier record is not allowed), or if an id of any registered
-version is gone or has another kind. With --base it also fails if a record of
-that git revision is not kept as it was, at the same place, or if a case has
-more than one new record, a new record for another version than the current
-one, or a new record whose files are not the content that revision holds:
-content is merged first and recorded in a later change.
+A record also holds the SHA-256 of the version's save set, the file
+SAVES_DIR/<case folder>/<version>.saves.gz that packages/engine/bin/save_set.dart
+writes and the upgrade check restores. SAVES_DIR is by default `saves` beside
+the scenarios folder.
 
-record appends the current, committed version. It writes only the register.
+check fails if the save set of a record is missing, changed or not one of that
+case and version, or if SAVES_DIR holds a file that is neither the set of a
+record nor of a current version. It fails if the current version is the last
+record and its content differs from that record, if it is neither the last
+record nor higher than it (going back to an earlier record is not allowed), or
+if an id of any registered version is gone or has another kind. With --base it
+also fails if a record of that git revision is not kept as it was, at the same
+place, or if a case has more than one new record, a new record for another
+version than the current one, or a new record whose files or save set are not
+those that revision holds: content and save set are merged first and recorded
+in a later change.
+
+record appends the current, committed version and its committed save set. It
+writes only the register.
 
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -30,6 +40,7 @@ import re
 import stat
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -40,6 +51,7 @@ FORMAT = 1
 CONTENT_FILE = "case.json"
 CONTENT_FOLDERS = ("locales", "assets")
 SCENARIOS = Path(__file__).resolve().parents[2] / "scenarios"
+SAVE_SUFFIX = ".saves.gz"
 # The kinds of a record's ids. A kind with a type in it makes a change of type
 # a change of kind. Text keys are kept per locale, as 'text:<locale>'.
 KINDS = re.compile(
@@ -203,8 +215,8 @@ def parse_register(data, name):
     for i, record in enumerate(register["versions"]):
         where = f"record {i + 1}"
         require(isinstance(record, dict)
-                and record.keys() == {"version", "fingerprint", "files", "ids"},
-                f"{where} must hold exactly version, fingerprint, files and ids")
+                and record.keys() == {"version", "fingerprint", "files", "ids", "saves"},
+                f"{where} must hold exactly version, fingerprint, files, ids and saves")
         number = version_of(record["version"])
         where = f"version {record['version']}"
         require(number not in seen, f"{where} is recorded twice")
@@ -220,6 +232,8 @@ def parse_register(data, name):
                     f"{where}: the hash of '{path}' is not a SHA-256")
         require(record["fingerprint"] == fingerprint(files),
                 f"{where}: the fingerprint does not match its file list")
+        require(isinstance(record["saves"], str) and HASH.fullmatch(record["saves"]),
+                f"{where}: the hash of the save set is not a SHA-256")
         ids = record["ids"]
         require(isinstance(ids, dict), f"{where}: 'ids' must be an object")
         for kind, names in ids.items():
@@ -241,19 +255,99 @@ def read_register(folder):
     return parse_register(path.read_bytes(), REGISTER)
 
 
+# ---------------------------------------------------------------- save sets
+
+def set_path(saves, name, version):
+    return saves / name / f"{version}{SAVE_SUFFIX}"
+
+
+def read_set(path, case, version, nodes):
+    """The SHA-256 of the save set at [path], which must hold saves of version
+    [version] of [case] that together pass every node of [nodes]. Whether they
+    restore is for the upgrade check."""
+    what = f"the save set {path.parent.name}/{path.name}"
+
+    def require(ok, why):
+        if not ok:
+            raise Refused(f"{what} {why}")
+
+    require(os.path.lexists(path), "is missing")
+    require(not path.parent.is_symlink() and stat.S_ISREG(os.lstat(path).st_mode),
+            "is not a regular file")
+    data = path.read_bytes()
+    try:
+        lines = gzip.decompress(data).split(b"\n")
+    except (OSError, EOFError, zlib.error):
+        raise Refused(f"{what} is not a gzip file") from None
+    require(len(lines) > 1 and lines.pop() == b"", "holds no whole lines of saves")
+    passed = set()
+    for number, line in enumerate(lines, 1):
+        _, _, save = line.partition(b"\t")
+        # The checksum is the last field, over the object without it.
+        body, mark, checksum = save.rpartition(b',"crc32":"')
+        require(mark and checksum == b'%08x"}' % zlib.crc32(body + b"}"),
+                f"has no whole save on line {number}")
+        try:
+            envelope = json.loads(save)
+            found = (envelope["case_id"], envelope["case_version"],
+                     envelope["state"]["case_version"])
+            passed.update(envelope["state"]["visited"])
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise Refused(f"{what} has no save on line {number}") from None
+        require(found == (case, version, version),
+                f"has a save of another case or version on line {number}")
+    if missed := sorted(set(nodes) - passed):
+        raise Refused(f"{what} has no save that passes node '{missed[0]}'")
+    return sha256(data)
+
+
+def check_record_set(saves, name, record):
+    """A list of problems of the save set of [record] of case folder [name]."""
+    version, ids = record["version"], record["ids"]
+    path = set_path(saves, name, version)
+    nodes = [n for kind, names in ids.items() if kind.startswith("node_") for n in names]
+    try:
+        if os.path.lexists(path) and not path.is_symlink() and path.is_file() \
+                and sha256(path.read_bytes()) != record["saves"]:
+            return [f"the save set of published version {version} was changed; "
+                    "a published set is never written again"]
+        read_set(path, ids.get("case", [None])[0], version, nodes)
+    except Refused as error:
+        return [f"published version {version}: {error}"]
+    return []
+
+
+def check_strays(saves, folder, records):
+    """A list of the files of SAVES_DIR/<case> that no version needs."""
+    kept = saves / folder.name
+    if not os.path.lexists(kept):
+        return []
+    if kept.is_symlink() or not kept.is_dir():
+        return [f"saves: '{folder.name}' is not a folder"]
+    names = {f"{record['version']}{SAVE_SUFFIX}" for record in records}
+    try:
+        names.add(f"{read_case(read_content(folder))[0]}{SAVE_SUFFIX}")
+    except Refused as error:
+        return [str(error)]
+    return [f"saves: '{f.name}' is the set of no published and not of the current version; "
+            "delete it" for f in sorted(kept.iterdir()) if f.name not in names]
+
+
 # ---------------------------------------------------------------- checks
 
-def check_case(folder):
+def check_case(folder, saves):
     """A list of problems of the case in [folder] against its own register."""
     try:
         records = read_register(folder)
         content = read_content(folder)
+        problems = check_strays(saves, folder, records)
         if not records:
-            return []
+            return problems
         version, ids = read_case(content)
     except Refused as error:
         return [str(error)]
-    problems = []
+    for record in records:
+        problems += check_record_set(saves, folder.name, record)
     last = records[-1]
     if version == last["version"]:
         before = last["files"]
@@ -264,7 +358,7 @@ def check_case(folder):
                         "removed" if path not in now else "changed")
                 problems.append(f"version {version} is published, but '{path}' was {what}; "
                                 "raise case.version")
-        if not problems and last["ids"] != ids:
+        if not any("is published, but" in p for p in problems) and last["ids"] != ids:
             problems.append(f"version {version}: the recorded ids are not those of its content")
     elif any(r["version"] == version for r in records):
         problems.append(f"version {version} was published before {last['version']}; "
@@ -335,7 +429,7 @@ def read_base(scenarios, base):
                 raise Refused(f"{path} is not a regular file")
             registers[parts[0]] = parse_register(git(scenarios, "cat-file", "blob", ident),
                                                  path)
-        return registers, files
+        return registers, files, commit
     except Refused as error:
         raise Refused(f"cannot read the base '{base}': {error}") from None
 
@@ -353,7 +447,7 @@ def base_hashes(scenarios, name, files):
     return found
 
 
-def check_added(scenarios, name, added, files):
+def check_added(scenarios, saves, name, added, files, commit):
     """A list of problems of the records [added] to case [name] since the base."""
     if len(added) > 1:
         return [f"{len(added)} records were added; a change may add only one"]
@@ -373,12 +467,21 @@ def check_added(scenarios, name, added, files):
     if before != added[0]["files"]:
         return [f"the record of version {version} does not match the content of the base; "
                 "merge the content first and record it in a later change"]
+    path = set_path(saves, name, version)
+    try:
+        below = os.path.relpath(path, scenarios)
+        kept = sha256(git(scenarios, "cat-file", "blob", f"{commit}:./{below}"))
+    except Refused:
+        kept = None
+    if kept != added[0]["saves"]:
+        return [f"the record of version {version} does not name the save set of the base; "
+                "merge the set with the content and record it in a later change"]
     return []
 
 
-def check_history(scenarios, base):
+def check_history(scenarios, saves, base):
     """A list of problems: records of [base] not kept, or wrongly added since."""
-    registers, files = read_base(scenarios, base)
+    registers, files, commit = read_base(scenarios, base)
     present = {f.name for f in scenarios.iterdir() if f.is_dir() and not f.is_symlink()}
     problems = []
     for name in sorted(present | {n for n, old in registers.items() if old}):
@@ -401,13 +504,19 @@ def check_history(scenarios, base):
             else:
                 if new[len(old):]:
                     problems += [f"{name}: {p}" for p in
-                                 check_added(scenarios, name, new[len(old):], files)]
+                                 check_added(scenarios, saves, name, new[len(old):],
+                                             files, commit)]
     return problems
 
 
-def check(scenarios, base=None):
+def saves_of(scenarios, saves):
+    return scenarios.parent / "saves" if saves is None else Path(os.path.abspath(saves))
+
+
+def check(scenarios, base=None, saves=None):
     """A list of problems of every case in [scenarios]."""
-    scenarios = Path(scenarios)
+    scenarios = Path(os.path.abspath(scenarios))
+    saves = saves_of(scenarios, saves)
     if scenarios.is_symlink() or not scenarios.is_dir():
         raise OSError(f"{scenarios} is not a folder")
     problems = []
@@ -415,10 +524,17 @@ def check(scenarios, base=None):
         if folder.is_symlink():
             problems.append(f"{folder.name}: is a symlink")
         elif folder.is_dir():
-            problems += [f"{folder.name}: {p}" for p in check_case(folder)]
+            problems += [f"{folder.name}: {p}" for p in check_case(folder, saves)]
+    if os.path.lexists(saves):
+        if saves.is_symlink() or not saves.is_dir():
+            problems.append(f"{saves.name}: is not a folder")
+        else:
+            problems += [f"saves: '{kept.name}' is not the folder of a case"
+                         for kept in sorted(saves.iterdir())
+                         if not (scenarios / kept.name).is_dir()]
     if base is not None:
         try:
-            problems += check_history(scenarios, base)
+            problems += check_history(scenarios, saves, base)
         except Refused as error:
             problems.append(str(error))
     return problems
@@ -441,9 +557,10 @@ def require_committed(folder, content):
         raise Refused("the files of the case are not the committed bytes")
 
 
-def record(folder):
+def record(folder, saves=None):
     """Appends the current version of [folder] to its register; returns it."""
     folder = Path(os.path.abspath(folder))
+    saves = saves_of(folder.parent, saves)
     if folder.is_symlink() or not folder.is_dir():
         raise OSError(f"{folder} is not a folder")
     records = read_register(folder)
@@ -451,12 +568,21 @@ def record(folder):
     version, ids = read_case(content)
     if any(r["version"] == version for r in records):
         raise Refused(f"version {version} is already recorded")
-    if problems := check_case(folder):
+    if problems := check_case(folder, saves):
         raise Refused("\n".join(problems))
     require_committed(folder, content)
+    path = set_path(saves, folder.name, version)
+    nodes = [n for kind, names in ids.items() if kind.startswith("node_") for n in names]
+    digest = read_set(path, ids["case"][0], version, nodes)
+    try:
+        committed = git(folder, "cat-file", "blob", f"HEAD:./{os.path.relpath(path, folder)}")
+    except Refused:
+        committed = None
+    if committed != path.read_bytes():
+        raise Refused(f"the save set {folder.name}/{path.name} is not committed")
     files = {path: sha256(content[path]) for path in sorted(content)}
     records.append({"version": version, "fingerprint": fingerprint(files),
-                    "files": files, "ids": ids})
+                    "files": files, "ids": ids, "saves": digest})
     text = json.dumps({"format": FORMAT, "versions": records}, ensure_ascii=False, indent=1)
     (folder / REGISTER).write_bytes(f"{text}\n".encode("utf-8"))
     return version
@@ -468,13 +594,16 @@ def main(argv=None):
     checking = commands.add_parser("check")
     checking.add_argument("--base", help="git revision to compare the records with")
     checking.add_argument("scenarios", nargs="?", default=SCENARIOS)
-    commands.add_parser("record").add_argument("case")
+    recording = commands.add_parser("record")
+    recording.add_argument("case")
+    for command in (checking, recording):
+        command.add_argument("--saves", help="folder of the save sets")
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
-            print(f"recorded version {record(args.case)} in {REGISTER}; commit it")
+            print(f"recorded version {record(args.case, args.saves)} in {REGISTER}; commit it")
             return 0
-        problems = check(args.scenarios, args.base)
+        problems = check(args.scenarios, args.base, args.saves)
     except Refused as error:
         print(f"FAIL: {error}")
         return 1

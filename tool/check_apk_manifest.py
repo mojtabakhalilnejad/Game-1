@@ -36,10 +36,13 @@ import sys
 import sign_mock
 
 # applicationId and applicationIdSuffix in app/android/app/build.gradle.kts
-# (checked by the test).
+# (checked by the test). ID is the code's namespace and the base of the test
+# builds' ids; the stores know the app by STORE_ID.
 ID = "ir.gameone.game_app"
+STORE_ID = "ir.baazistudio.lastvisit"
 PACKAGES = {
-    "mock": f"{ID}.mock", "bazaar": ID, "myket": ID, "adtest": f"{ID}.adtest",
+    "mock": f"{ID}.mock", "bazaar": STORE_ID, "myket": STORE_ID,
+    "adtest": f"{ID}.adtest",
 }
 # The mock APK of a private test build, with --private-test only.
 PRIVATE_TEST = f"{ID}.mock.privatetest"
