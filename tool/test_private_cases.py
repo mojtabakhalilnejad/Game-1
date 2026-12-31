@@ -81,6 +81,9 @@ FAKE_TOOL = """#!{python}
 import os, pathlib, shutil, sys
 with open({log!r}, "a") as log:
     log.write(" ".join([{tool!r}, *sys.argv[1:]]) + "\\n")
+if "test/upgrade_saves_test.dart" in sys.argv:
+    with open({log!r}, "a") as log:
+        log.write(f"saves {{os.environ['CASES_DIR']}} {{os.environ['SAVES_DIR']}}\\n")
 if {tool!r} == "git":
     os.execv({git!r}, ["git", *sys.argv[1:]])
 if {tool!r} == "flutter" and sys.argv[1:3] == ["pub", "get"]:
@@ -198,6 +201,18 @@ class TemplateTest(Private):
             (self.private / "engine" / private_cases.OVERRIDES).read_text(),
             private_cases.OVERRIDE_TEXT,
         )
+
+    def test_private_save_sets_are_replayed(self):
+        code, output, calls = self.run_script()
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("upgrade_saves_test", calls)
+        self.make_tree_clean()
+        self.write("saves/example/1.0.0.saves.gz", "a stand-in")
+        code, output, calls = self.run_script()
+        self.assertEqual(code, 0, output)
+        self.assertIn("flutter test --no-pub test/upgrade_saves_test.dart", calls)
+        private = self.private
+        self.assertIn(f"saves {private / 'cases'} {private / 'saves'}\n", calls)
 
     def test_the_lock_is_still_checked_after_pub_get(self):
         code, output, calls = self.run_script(extra=("path", "../../extra"))

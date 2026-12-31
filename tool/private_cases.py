@@ -5,8 +5,10 @@ Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
                         [--build-number NUMBER]
 
 PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
-checked out in PRIVATE_DIR/engine at the commit named in engine.sha. The private
-side is data only: anything else is refused before any tool reads it. Needs git,
+checked out in PRIVATE_DIR/engine at the commit named in engine.sha. If there are
+save sets in PRIVATE_DIR/saves, they are restored on the current cases
+(app/test/upgrade_saves_test.dart). The private side is data only: anything else
+is refused before any tool reads it. Needs git,
 flutter and dart on PATH and tools/validator/requirements.txt installed.
 The APK of --apk is a private test build, with the id
 ir.gameone.game_app.mock.privatetest: it installs next to the public mock app.
@@ -407,6 +409,13 @@ def verify(private, apk=False, platform=None, number=None):
         app,
         {**env, "EXPECTED_CASE_IDS": ",".join(ids)},
     )
+    saves = private / "saves"
+    if any(saves.glob("*/*.saves.gz")):
+        run(
+            ["flutter", "test", "--no-pub", "test/upgrade_saves_test.dart"],
+            app,
+            {**env, "CASES_DIR": str(private / "cases"), "SAVES_DIR": str(saves)},
+        )
 
     if apk:
         run(

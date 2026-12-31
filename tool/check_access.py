@@ -72,6 +72,16 @@ def real_ad_flavors(root):
     return set(re.findall(r"'(\w+)'", found[0]))
 
 
+def check_provider(flavor, locked, root):
+    """ValueError unless [flavor] may lock [locked] with the ads of [root]."""
+    real = real_ad_flavors(root)
+    if not real <= set(STORE_FLAVORS):
+        raise ValueError(f"only store flavors can have a real provider: {sorted(real)}")
+    if flavor not in TEST_FLAVORS and locked and flavor not in real:
+        raise ValueError(f"{flavor} locks {', '.join(locked)} "
+                         "and has no real ad provider")
+
+
 def check(flavor, root):
     """Returns the locked ids; ValueError with the reason if not allowed."""
     listed = root / "packages/bundled_cases"
@@ -85,9 +95,6 @@ def check(flavor, root):
         ids = {private_cases.case_id(listed / d["path"])
                for d in pubspec["dependencies"].values()}
         locked = locked_cases(access, ids)
-    real = real_ad_flavors(root)
-    if not real <= set(STORE_FLAVORS):
-        raise ValueError(f"only store flavors can have a real provider: {sorted(real)}")
     for source in sorted((root / "app/lib").rglob("*.dart")):
         text = source.read_text(encoding="utf-8")
         name = source.relative_to(root).as_posix()
@@ -99,9 +106,7 @@ def check(flavor, root):
             if re.search(r"stand_in_ad|StandInAds|rewardedAds\(\s*mock\s*:", text):
                 raise ValueError(f"{name}: the stand-in ad is for the mock "
                                  f"choice in {ADS} only")
-    if flavor not in TEST_FLAVORS and locked and flavor not in real:
-        raise ValueError(f"{flavor} locks {', '.join(locked)} "
-                         "and has no real ad provider")
+    check_provider(flavor, locked, root)
     return locked
 
 
