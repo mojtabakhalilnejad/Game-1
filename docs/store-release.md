@@ -73,7 +73,7 @@ run on a real device unless it says so.
 | `arm64-v8a` package of the release commit, signed | Owner | waiting for owner |
 | `armeabi-v7a` package of the release commit, signed | Owner | waiting for owner |
 | `release-checksums.txt` and certificate fingerprint recorded | Owner | waiting for owner |
-| Debug symbols of that run kept outside CI | Owner | waiting for owner |
+| Debug symbols of that run [kept](release-signing.md#keep-the-debug-symbols) outside CI, private and backed up | Owner | waiting for owner |
 | Save test on the store flavor (work 4) | Engineer, owner's phone | waiting for test |
 | [2 GB Android 7 or 8 phone](testing/release-devices.md) (ADR 0001 check 2) | Owner borrows one | waiting for test |
 | [16 KB pages](testing/release-devices.md), run on an emulator (`page-16k`), for the release commit | Engineer | passed at `a93cb77b`; repeat for the release commit |

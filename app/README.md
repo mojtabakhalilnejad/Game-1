@@ -205,7 +205,9 @@ phone's processor:
 (`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
 `x86_64`.) GitHub deletes the artifact after 90 days at most. Before any store
 release, keep a permanent copy of its symbols, labelled with the commit SHA,
-flavor and ABI (see the release conditions in `docs/roadmap.md`).
+flavor and ABI (see the release conditions in `docs/roadmap.md`), with
+`tool/keep_symbols.py`
+([how](../docs/release-signing.md#keep-the-debug-symbols)).
 
 R8 and resource shrinking are on (the Flutter default for release builds).
 
