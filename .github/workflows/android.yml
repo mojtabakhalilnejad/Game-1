@@ -361,6 +361,11 @@ jobs:
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"
           exit "$too_big"
+      # The plain Kotlin of the flavor (src/testAdtest). The build above made
+      # the wrapper and the settings Gradle needs.
+      - name: Test the native ad rules
+        run: ./gradlew :app:testAdtestDebugUnitTest
+        working-directory: app/android
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           # Not apk-*: the emulator and signing jobs must not take these.
@@ -401,7 +406,7 @@ jobs:
         timeout-minutes: 20
         run: tool/start_emulator.sh "${{ matrix.api }}" emulator-out/emulator.log
       - name: Check the ad SDK stays off until asked for
-        timeout-minutes: 14
+        timeout-minutes: 18
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_adtest.py --apk apks/app-x86_64-adtest-release.apk \

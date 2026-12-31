@@ -21,8 +21,11 @@ import com.adivery.sdk.AdiveryListener
  *   current attempt are dropped here.
  * - One listener per placement, looked up when an event happens: a new attempt
  *   replaces it and then hears the events of older ads too, under its own
- *   number. So the Dart side starts no new attempt while an ad it asked to
- *   show may still come or be open (app/lib/access/adivery_ads.dart).
+ *   number. So while an ad that was asked to show may still come or be open,
+ *   nothing new is loaded: here for the life of the process ([AdQuarantine]),
+ *   and in app/lib/access/adivery_ads.dart.
+ * - A video that fails may bring no "shown" of the SDK's, so the ad screen
+ *   coming to the front is reported as `shown` too.
  * - `log` is called only for a failed load or show of an ad, and does not say
  *   which.
  * - A rewarded ad counts as loaded while its video is still downloading, and
@@ -37,6 +40,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
 
     override fun load(activity: Activity, attempt: Int): Boolean {
         if (activity.isFinishing || activity.isDestroyed) return false
+        if (AdScreenWatch.quarantine.active) return false
         // The application, never the activity: the SDK keeps what it is given.
         val application = activity.application
         try {
@@ -69,6 +73,10 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         if (!Adivery.isLoaded(AdTestIds.REWARDED)) return false
         asked = true
         AdScreenWatch.reset()
+        AdScreenWatch.quarantine.showAsked()
+        AdScreenWatch.onScreen = {
+            main.post { if (this.attempt == attempt) send("shown", mapOf("attempt" to attempt)) }
+        }
         Adivery.showAd(AdTestIds.REWARDED)
         return true
     }
@@ -79,13 +87,13 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
 
     override fun destroy() {
         forget()
-        main.removeCallbacksAndMessages(null)
     }
 
     private fun forget() {
         attempt = null
-        // Not the listener of a newer activity.
-        if (configured && owner === this) {
+        // Not the listener of a newer activity, and not while an asked ad's close
+        // is still to be heard.
+        if (configured && owner === this && !AdScreenWatch.quarantine.active) {
             Adivery.removePlacementListener(AdTestIds.REWARDED)
             owner = null
         }
@@ -110,13 +118,18 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         override fun onRewardedAdShown(placementId: String) =
             later(placementId, of) { send("shown", mapOf("attempt" to of)) }
 
-        override fun onRewardedAdClosed(placementId: String, isRewarded: Boolean) =
-            later(placementId, of) {
+        override fun onRewardedAdClosed(placementId: String, isRewarded: Boolean) {
+            if (placementId != AdTestIds.REWARDED) return
+            main.post {
+                // Also for an activity that is gone.
+                AdScreenWatch.quarantine.closed()
+                if (attempt != of) return@post
                 forget()
                 val facts = AdScreenWatch.facts()
                 Log.i(TAG, "ad closed: rewarded=$isRewarded $facts")
                 send("closed", mapOf("attempt" to of, "rewarded" to isRewarded) + facts)
             }
+        }
 
         override fun log(placementId: String, reason: String) =
             later(placementId, of) {

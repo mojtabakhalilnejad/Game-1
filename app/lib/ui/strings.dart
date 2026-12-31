@@ -173,6 +173,9 @@ abstract final class Strings {
       'پس از باز شدن قفل، پرونده بدون اینترنت اجرا می‌شود.';
   static const adPrivacyLabel = 'سیاست حریم خصوصی Adivery:';
   static const adPrivacyUrl = 'https://docs.adivery.ir/privacy-policy';
+  static const adConsentStays =
+      'پس از موافقت، بخش تبلیغ تا بستن برنامه فعال می‌ماند و تبلیغ بعدی را خودش '
+      'دریافت می‌کند، حتی اگر بعد در همین اجرا رد کنید.';
   static const adConsentAccept = 'موافقم و تبلیغ را نشان بده';
   static const adConsentDecline = 'فعلاً نه';
   static const adFetching = 'در حال دریافت تبلیغ…';

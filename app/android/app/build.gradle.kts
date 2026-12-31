@@ -146,6 +146,8 @@ flutter {
 // kotlin-stdlib-jdk7/8 come with them.
 dependencies {
     "adtestImplementation"("com.adivery:sdk:4.10.1")
+    // src/testAdtest: the plain Kotlin of the ad test build, on the JVM.
+    testImplementation("junit:junit:4.13.2")
 }
 
 val adSdkPins: Map<String, String> = mapOf(

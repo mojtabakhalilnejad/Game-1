@@ -117,6 +117,7 @@ void main() {
     expect(shown.textDirection, TextDirection.ltr);
     expect(address.hitTestable(), findsOneWidget);
     expect(find.text(Strings.adPrivacyLabel), findsOneWidget);
+    expect(find.text(Strings.adConsentStays), findsOneWidget);
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     for (final choice in [accept, decline]) {

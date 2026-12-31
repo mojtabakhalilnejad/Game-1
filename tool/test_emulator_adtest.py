@@ -94,13 +94,14 @@ class DriveTest(unittest.TestCase):
     """The judgement of drive(), with the device left out."""
 
     def run_drive(self, results, files=(), sent=0, early=False, api="27",
-                  starts=(), after=("declined", "declined"), broken=False):
+                  starts=(), after=("declined", "declined"), broken=False,
+                  later="declined"):
         """[results] follow the two refusals, whose results are [after]. The
         SDK starts at "ask", or also at a step named in [starts]."""
         self.asked = early
         self.network = []
         self.steps = []
-        answers = iter([*after, *results])
+        answers = iter([*after, *results[:1], later, *results[1:]])
 
         def step(name, starting):
             def run(phone, *more):
@@ -120,7 +121,8 @@ class DriveTest(unittest.TestCase):
         with mock.patch.multiple(
             adtest, ask=step("ask", True), decline=step("decline", False),
             back=step("back", False), wait_for_result=wait,
-            probe=step("probe", False), watch_video=step("video", False),
+            probe=step("probe", False), follow_ad=step("video", False),
+            ad_in_front=lambda: False,
             set_network=self.network.append,
             files_now=lambda package: [] if not self.asked else list(files),
             sent_now=lambda package: sent, IDLE_SECONDS=0,
@@ -136,11 +138,31 @@ class DriveTest(unittest.TestCase):
         for api in ("24", "27"):
             self.run_drive(["unavailable", "earned"], api=api)
             self.assertEqual(self.network, [True, False, True])
-            self.assertEqual(self.steps, ["decline", "back", "probe", "ask", "ask"])
+            self.assertEqual(self.steps, ["decline", "back", "probe", "ask", "decline", "ask"])
 
     def test_a_shown_ad_is_watched(self):
         self.run_drive(["unavailable", "ad shown"])
         self.assertEqual(self.steps[-1], "video")
+
+    def test_declining_after_consent_must_say_declined(self):
+        for said in ("earned", "unavailable", "dismissed"):
+            with self.assertRaisesRegex(smoke.SmokeFailure, "after consent"):
+                self.run_drive(["unavailable", "earned"], later=said)
+
+    def test_declining_after_consent_shows_no_ad(self):
+        phone = mock.Mock(read_log=mock.Mock(side_effect=[
+            "", logged("GameAds ", "ad video: playing")]))
+        with mock.patch.multiple(
+            adtest, decline=lambda phone: None, wait_for_result=lambda p: "declined",
+            sent_now=lambda package: 5, ad_in_front=lambda: False, IDLE_SECONDS=0,
+        ), self.assertRaisesRegex(smoke.SmokeFailure, "yet an ad"):
+            adtest.decline_after_consent(phone, PACKAGE)
+        with mock.patch.multiple(
+            adtest, decline=lambda phone: None, wait_for_result=lambda p: "declined",
+            sent_now=lambda package: 5, ad_in_front=lambda: True, IDLE_SECONDS=0,
+        ), self.assertRaisesRegex(smoke.SmokeFailure, "yet an ad"):
+            adtest.decline_after_consent(
+                mock.Mock(read_log=lambda: ""), PACKAGE)
 
     def test_a_failed_probe_fails(self):
         with self.assertRaisesRegex(smoke.SmokeFailure, "the probe"):
@@ -203,11 +225,18 @@ CRASHED = [
     logged("AndroidRuntime", f"Process: {PACKAGE}:probe, PID: 200", level="E"),
     logged("AndroidRuntime", "\tat android.view.IWindowSession$Stub$Proxy", level="E"),
 ]
-REPLACED = [
-    logged("GameAds ", adtest.PROBE_WATCHED, pid=300),
-    logged("GameAds ", "ad video: failed (1, 0)", pid=300),
-    logged("GameAds ", adtest.PROBE_REPLACED, pid=300),
-]
+AT_OPEN = adtest.VIDEO_AT_OPEN + " missing"
+RUNS = {
+    "open": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: failed (1, 0)",
+             adtest.PROBE_REPLACED],
+    "late": [adtest.PROBE_WATCHED, AT_OPEN, adtest.PROBE_LAST_PART,
+             "ad video: file ready after 6000 ms", "ad video: completed",
+             adtest.PROBE_COMPLETED],
+    "never": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: file never ready",
+              adtest.NOT_READY, adtest.PROBE_REPLACED],
+    "leave": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: left before", adtest.NOT_READY,
+              adtest.PROBE_REPLACED],
+}
 
 
 class ProbeTest(unittest.TestCase):
@@ -220,28 +249,44 @@ class ProbeTest(unittest.TestCase):
             adtest.probe_crashes("\n".join(elsewhere), PACKAGE), (1, False)
         )
 
-    def run_probe(self, level, bare=CRASHED, watched=REPLACED):
-        self.log, self.starts = [], []
+    def test_order(self):
+        self.assertTrue(adtest.in_order(["a1", "b", "c"], ("a", "c")))
+        self.assertFalse(adtest.in_order(["c", "a"], ("a", "c")))
+        self.assertFalse(adtest.in_order(["a"], ("a", "a")))
 
-        def start(phone, bare_):
-            self.starts.append(bare_)
-            self.log += bare if bare_ else watched
+    def run_probe(self, level, bare=CRASHED, changed=None):
+        """probe() over a fake device whose modes log RUNS, or [changed]."""
+        self.log, self.starts, self.keys = [], [], []
+        runs = {**RUNS, **(changed or {})}
+        order = iter(["open", "late", "never", "leave"])
+
+        def start(phone, mode):
+            self.starts.append(mode)
+            if mode == "bare":
+                self.log += bare
+            else:
+                self.log += [
+                    line if line.startswith("12-") else logged("GameAds ", line)
+                    for line in runs[next(order)]
+                ]
 
         phone = mock.Mock(read_log=lambda: "\n".join(self.log))
         with mock.patch.multiple(
-            adtest, start_probe=lambda phone, bare: start(phone, bare),
-            PROBE_SECONDS=0, SETTLE_SECONDS=0,
-        ), mock.patch.object(adtest.time, "sleep"), mock.patch("builtins.print"):
+            adtest, start_probe=start, PROBE_SECONDS=0, SETTLE_SECONDS=0,
+        ), mock.patch.object(adtest.time, "sleep"), mock.patch("builtins.print"), \
+                mock.patch.object(adtest.smoke, "shell",
+                                  lambda *a, **k: self.keys.append(a)):
             adtest.probe(phone, PACKAGE, level)
 
     def test_below_api_26_with_its_control(self):
         for level in (24, 25):
             self.run_probe(level)
-            self.assertEqual(self.starts, [True, False])
+            self.assertEqual(self.starts, ["bare", "open", "late", "never", "never"])
+            self.assertEqual(self.keys, [("input", "keyevent", "4")])
 
     def test_from_api_26_without(self):
         self.run_probe(26)
-        self.assertEqual(self.starts, [False])
+        self.assertEqual(self.starts, ["open", "late", "never", "never"])
 
     def test_a_control_that_does_not_crash_fails(self):
         for bare in ([], CRASHED[:1]):
@@ -250,34 +295,104 @@ class ProbeTest(unittest.TestCase):
 
     def test_our_view_crashing_fails(self):
         again = [line.replace("200  200", "400  400") for line in CRASHED]
-        for level in (24, 27):
-            with self.assertRaisesRegex(smoke.SmokeFailure, "our video view crashed"):
-                self.run_probe(level, watched=REPLACED + again)
+        for mode, run in RUNS.items():
+            with self.assertRaisesRegex(smoke.SmokeFailure, f"{mode} crashed"):
+                self.run_probe(27, changed={mode: run + again})
 
-    def test_every_sign_of_our_view_is_needed(self):
-        for missing in range(3):
-            watched = REPLACED[:missing] + REPLACED[missing + 1:]
-            with self.assertRaisesRegex(smoke.SmokeFailure, "did not run through"):
-                self.run_probe(27, watched=watched)
+    def test_every_needed_line_is_needed(self):
+        for mode, run in RUNS.items():
+            for missing in range(len(run)):
+                with self.subTest(mode=mode, missing=run[missing]), \
+                        self.assertRaises(smoke.SmokeFailure):
+                    self.run_probe(
+                        27, changed={mode: run[:missing] + run[missing + 1:]})
+
+    def test_a_barred_line_fails(self):
+        for mode, line in (("open", "ad video: file ready"),
+                           ("late", "ad video: failed (1, 0)"),
+                           ("never", "ad video: completed"),
+                           ("leave", "ad video: file never ready")):
+            with self.subTest(mode), self.assertRaisesRegex(
+                smoke.SmokeFailure, f"{mode} did not go"
+            ):
+                self.run_probe(27, changed={mode: RUNS[mode] + [line]})
 
     def test_the_probe_is_started_by_name(self):
         said = []
         with mock.patch.object(adtest.smoke, "shell", lambda *a: said.append(a)):
-            adtest.start_probe(mock.Mock(package=PACKAGE), True)
-            adtest.start_probe(mock.Mock(package=PACKAGE), False)
-        start = ("am", "start", "-n", f"{PACKAGE}/{adtest.PROBE}")
-        stop = ("am", "force-stop", PACKAGE)
-        self.assertEqual(said, [stop, (*start, "--ez", "bare", "true"), stop, start])
+            adtest.start_probe(mock.Mock(package=PACKAGE), "late")
+        self.assertEqual(said, [
+            ("am", "force-stop", PACKAGE),
+            ("am", "start", "-n", f"{PACKAGE}/{adtest.PROBE}", "--es", "mode", "late"),
+        ])
 
-    def test_the_videos_lines_are_those_of_this_ad(self):
+
+def screen(*nodes):
+    return "<hierarchy>" + "".join(
+        f'<node text="{text}" content-desc="{desc}" resource-id="{name}" '
+        f'bounds="{bounds}"/>' for text, desc, name, bounds in nodes
+    ) + "</hierarchy>"
+
+
+class FollowTest(unittest.TestCase):
+    def test_close_controls(self):
+        box = "[10,20][30,40]"
+        for node in (("×", "", "", box), ("", "بستن", "", box), ("", "Close", "", box),
+                     ("", "", "x:id/ad_close", box)):
+            self.assertEqual(adtest.close_control(screen(node)), (20, 30), node)
+        for node in (("Install", "", "", box), ("Closed offer", "", "", box),
+                     ("×", "", "", "[0,0][0,0]"), ("×", "", "", "")):
+            self.assertIsNone(adtest.close_control(screen(node)), node)
+        self.assertIsNone(adtest.close_control("<broken"))
+
+    def test_the_outcomes_are_told_apart(self):
+        done = ["ad video: completed"]
+        self.assertTrue(adtest.verdict(done, "earned").startswith("completed, earned"))
+        for result in ("dismissed", None):
+            self.assertTrue(
+                adtest.verdict(done, result).startswith("completed, not earned"))
+        self.assertTrue(adtest.verdict(["ad video: failed (1, 0)"], "dismissed")
+                        .startswith("video failed"))
+        self.assertIn("neither", adtest.verdict([], None))
+
+    def follow(self, screens, front=True):
         old = logged("GameAds ", "ad video: failed (1, 0)")
         new = logged("GameAds ", "ad video: completed")
-        phone = mock.Mock(read_log=lambda: f"{old}\n{new}")
+        dumps = iter(screens)
+        phone = mock.Mock(read_log=lambda: f"{old}\n{new}", ui="")
+
+        def dump():
+            phone.ui = next(dumps)
+            return phone.ui
+
+        phone.dump = dump
+        keys = []
         with mock.patch.multiple(
-            adtest, VIDEO_SECONDS=0, SETTLE_SECONDS=0
-        ), mock.patch("builtins.print") as said:
-            adtest.watch_video(phone, 1)
-        said.assert_called_once_with("ADTEST| video: ['ad video: completed']")
+            adtest, VIDEO_SECONDS=0, SETTLE_SECONDS=0, ad_in_front=lambda: front,
+        ), mock.patch.object(adtest.smoke, "shell",
+                             lambda *a: keys.append(a)), \
+                mock.patch("builtins.print") as said:
+            adtest.follow_ad(phone, 1)
+        return phone, keys, [call.args[0] for call in said.call_args_list]
+
+    def test_it_closes_the_end_page_and_reports_the_result(self):
+        close = screen(("×", "", "", "[0,0][10,10]"))
+        earned = node("AdResult: earned")
+        phone, keys, said = self.follow([node("page"), close, earned])
+        self.assertEqual(keys, [("input", "keyevent", "4")])
+        phone.tap.assert_called_once_with((5, 5))
+        self.assertEqual(said, [
+            "ADTEST| video: ['ad video: completed']",
+            "ADTEST| closed with: ['Back', 'close control']",
+            "ADTEST| online outcome: completed, earned (AdResult: earned)",
+        ])
+
+    def test_nothing_is_pressed_on_the_app_behind(self):
+        phone, keys, said = self.follow(
+            [node("x")] * adtest.CLOSE_TRIES, front=False)
+        self.assertEqual(keys, [])
+        phone.tap.assert_not_called()
+        self.assertIn("not earned (AdResult: None)", said[-1])
 
 
 class RefusalsTest(unittest.TestCase):
@@ -320,9 +435,17 @@ class SourcesTest(unittest.TestCase):
         impl = (sources / "StoreAdsImpl.kt").read_text(encoding="utf-8")
         self.assertEqual(adtest.PROBE, "ir.gameone.game_app." + "AdVideoProbeActivity")
         self.assertIn('"probe: watched view ${video is WatchedVideoView}"', probe)
-        self.assertIn(f'"{adtest.PROBE_REPLACED}"', probe)
+        for line in (adtest.PROBE_REPLACED, adtest.PROBE_LAST_PART,
+                     adtest.PROBE_COMPLETED):
+            self.assertIn(f'"{line}"', probe)
+        for mode in ("bare", "open", "late", "never"):
+            self.assertIn(f'"{mode}"', probe)
         self.assertIn(f'"{adtest.VIDEO_FAILED} ($what, $extra)"', watch)
-        self.assertIn('"ad video: completed"', watch)
+        for line in (adtest.VIDEO_COMPLETED, adtest.NOT_READY):
+            self.assertIn(f'"{line}"', watch)
+        for start in (adtest.VIDEO_AT_OPEN, adtest.VIDEO_READY, adtest.VIDEO_NEVER,
+                      adtest.VIDEO_LEFT):
+            self.assertIn(f'"{start}', watch)
         self.assertIn('"ad closed: rewarded=', impl)
         manifest = (ROOT / "app/android/app/src/adtest/AndroidManifest.xml").read_text(
             encoding="utf-8")

@@ -71,8 +71,11 @@ have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
   video it cannot open makes its error listener replace the view inside
   `surfaceCreated`, on which `SurfaceView` before API 26 crashes. Its video layout
   is given our `VideoView` subclass (a public `LayoutInflater` factory, set on the
-  SDK's ad screen alone), which posts that listener. A probe in the adtest build
-  checks it with a missing file (`tool/emulator_adtest.py`).
+  SDK's ad screen alone), which posts that listener. It also opens the video only
+  once the file is whole (an MP4's boxes fill it; else its size is unchanged for
+  12 s), for at most 25 s: a black screen with the SDK's own controls, which Back
+  leaves. After that the video counts as failed. Probes in the adtest build check
+  this with our own two-second video (`tool/emulator_adtest.py`).
 - Whether the ad was watched is decided by the SDK's web page, served by Adivery,
   so its `rewarded` alone unlocks nothing: every video of the ad must also have
   completed, by completion or by the SDK's own "at most a second left", without an
@@ -80,9 +83,14 @@ have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
   nothing unlocks. An ad with no video unlocks on the SDK's word alone. This
   depends on how SDK 4.10.1 is built: check it again at every update.
 - The SDK hands an event to the newest listener of the placement, whichever ad it is
-  about. So after `show` there is no new attempt until that ad was shown and closed,
-  or was never started. An ad that fails to show gives no other sure sign: the next
-  ones stay "unavailable" until the app starts again.
+  about. So after `show` there is no new attempt until that ad was on screen and
+  closed, or native code answered that it did not start it. No answer is not that
+  answer. Native code holds this for the life of the process, over a recreated
+  activity or engine. An ad that fails to show gives no other sure sign: the next
+  ones stay "unavailable" until the app is closed.
+- Once the player agreed, the ad part stays active until the app is closed. The
+  consent sheet says so; declining later in the same run shows no new ad but does
+  not stop the SDK.
 
 Open before any store build: consent wording and the installed-app list, the crash
 reporter, the privacy notice and store text, the Myket and Bazaar rules, and real
