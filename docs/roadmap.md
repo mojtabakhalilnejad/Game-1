@@ -42,7 +42,7 @@ Before Phase 2: a private scenario repository, provided by the Product Owner (AD
 Phase 2: second case with a different structure, validator improvements, authoring guide tested by writing case 2.
 Phase 3: three more cases, billing adapters, verification function, entitlements, private delivery of paid cases, analytics, help and FAQ, release build.
 
-Decided on 30 December 2026: the first store release is case 1 alone, free and offline, on Cafe Bazaar, before Phases 2 and 3 are finished. The list below applies to it.
+The owner decided that the first store release comes before Phase 3 is finished. It goes to Cafe Bazaar and Myket together, with two cases: case 1 free, without ads and offline, and a second case opened by a rewarded ad. The plan and its open points are in [store release](store-release.md). The list below applies to it.
 
 Before first publication:
 - ADR 0001 check 2 is closed on a real 2 GB phone with Android 7 or 8.
