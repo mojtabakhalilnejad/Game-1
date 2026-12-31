@@ -75,8 +75,9 @@ that off.
 
 The script believes the files of the ZIP you downloaded from GitHub (step 5
 below). It cannot check that the record in it was reviewed or merged, so take
-that ZIP only from GitHub, for the reviewed commit, and do not edit anything in
-it.
+that ZIP only from GitHub, for the reviewed commit, and do not edit or rename
+anything in it. It refuses a folder named after another commit, and, if you use
+a git checkout instead, one that is changed or not at that commit.
 
 Use the run for the commit that was reviewed for release.
 
@@ -170,7 +171,38 @@ holds no password). If it says a case `is not recorded as published` or is not
 what was recorded, the record has to be made and merged, and then you download
 and sign the files of a **new** build. If it says the two files do not hold the
 same cases, or that a case or `access.json` is not that of this copy, download
-again: both APKs from the same run, and the script of the same commit.
+again: both APKs from the same run, and the script of the same commit. It also
+says `FAIL` if the save set of a recorded version is missing or different, or if
+`access.json` locks a case while that store has no real ad provider yet.
+
+### A build with private cases
+
+**No store build with private cases exists yet**: it waits for an approved
+provider. The script can already check one, with one more option:
+
+    --private PRIVATE_FOLDER
+
+The folder is laid out as [private cases](private-cases.md) says, plus `saves/`,
+and needs git installed. Its `engine.sha` must be `FULL_COMMIT`, everything in
+`cases/`, `bundled_cases/`, `saves/` and `engine.sha` must be committed, and
+`bundled_cases/access.json` must be there. Each private case has its own
+`published.json` in its folder and its save sets in `saves/`, made in this order,
+each step committed. From `engine/packages/engine`:
+
+    dart run bin/save_set.dart ../../../cases/NAME ../../../saves
+
+then, from the private folder:
+
+    python3 engine/tools/validator/published.py record cases/NAME
+
+The script then names a private case by its id only, and hides the details of an
+error that could name private files. To see them, run these in the private folder,
+never where logs are public:
+
+    python3 engine/tool/private_cases.py .
+    python3 engine/tools/validator/published.py check cases
+
+`private_cases.py` also restores the sets in `saves/` on the current cases.
 
 ## 6. Send back
 

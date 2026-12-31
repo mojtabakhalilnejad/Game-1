@@ -2,6 +2,7 @@
 the real ones and a throwaway key, where they are (CI)."""
 
 import contextlib
+import gzip
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ import unittest
 import urllib.parse
 import warnings
 import zipfile
+import zlib
 from unittest import mock
 
 import sign_release
@@ -41,8 +43,16 @@ ACCESS = f"{PACKAGES}bundled_cases/access.json"
 OPEN = b'{"access_version": 1, "locked": {}}\n'
 
 
+def make_ads(top, real=""):
+    ads = top / "app/lib/access/ads.dart"
+    ads.parent.mkdir(parents=True, exist_ok=True)
+    ads.write_text(f"const Set<String> realAdFlavors = {{{real}}};\n")
+
+
 def make_bundle(top, *packages, access=OPEN):
-    """packages/bundled_cases under [top], listing [packages]."""
+    """packages/bundled_cases under [top], listing [packages], and an ads.dart
+    with no real provider."""
+    make_ads(top)
     folder = top / "packages/bundled_cases"
     folder.mkdir(parents=True, exist_ok=True)
     listed = "".join(f"  {p}:\n    path: ../../scenarios/x\n" for p in packages)
@@ -61,26 +71,51 @@ def in_apk(files, package=CASE):
     }
 
 
-def record(version="1.2.0", files=FILES):
+def set_bytes(case, version, visited=()):
+    """A save set as bin/save_set.dart writes one, with a single save."""
+    save = json.dumps(
+        {
+            "case_id": case,
+            "case_version": version,
+            "state": {"case_version": version, "visited": list(visited)},
+        },
+        separators=(",", ":"),
+    ).encode()
+    line = b'start\t%s,"crc32":"%08x"}\n' % (save[:-1], zlib.crc32(save))
+    return gzip.compress(line, mtime=0)
+
+
+def record(version="1.2.0", files=FILES, case="made-up"):
     digests = {p: hashlib.sha256(d).hexdigest() for p, d in files.items()}
     return {
         "version": version,
         "fingerprint": sign_release.published.fingerprint(digests),
         "files": digests,
-        "ids": {},
-        "saves": "0" * 64,  # signing does not read the save set
+        "ids": {"case": [case]},
+        "saves": hashlib.sha256(set_bytes(case, version)).hexdigest(),
     }
+
+
+def make_set(top, folder, version, data):
+    path = top / "saves" / folder / f"{version}.saves.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
 
 
 def make_case(scenarios, *records, folder=FOLDER, package=CASE):
     """A case folder with a pubspec.yaml and a register, and no content: only
-    what is in the APK counts. records None: no register."""
+    what is in the APK counts. records None: no register. The save set of each
+    record goes to saves/ beside [scenarios]."""
     path = scenarios / folder
     path.mkdir(parents=True, exist_ok=True)
     (path / "pubspec.yaml").write_text(f"name: {package}\n")
     if records != (None,):
         register = {"format": 1, "versions": list(records)}
         (path / "published.json").write_text(json.dumps(register))
+        for r in records:
+            data = set_bytes(r["ids"]["case"][0], r["version"])
+            make_set(scenarios.parent, folder, r["version"], data)
 
 
 FAKE_APKSIGNER = r'''
@@ -544,7 +579,7 @@ class PublicationTest(Fakes):
 
     def second_case(self):
         make_case(
-            self.scenarios, record("0.1.0", SECOND), folder="two", package="case_two"
+            self.scenarios, record("0.1.0", SECOND, "two"), folder="two", package="case_two"
         )
 
     def test_not_recorded(self):
@@ -624,20 +659,20 @@ class PublicationTest(Fakes):
 
     def test_unknown_case_package(self):
         self.both({**in_apk(FILES), **in_apk(FILES, "case_private")})
-        said = self.never_signed("'case_private' is no case under scenarios/")
-        self.assertIn("private cases are not supported yet", said)
+        said = self.never_signed("a case package that is no case under scenarios/")
+        self.assertIn("for a build with private cases, give --private", said)
         # Without a case.json too.
         self.both({**in_apk(FILES), **in_apk({"a.txt": b""}, "case_private")})
-        self.never_signed("'case_private' is no case")
+        self.never_signed("a case package that is no case")
         # A percent-encoded package name is read decoded.
         entry = f"{PACKAGES}case%5Fprivate/a.txt"
         self.both({**in_apk(FILES), entry: b""})
-        self.never_signed("'case_private' is no case")
+        self.never_signed("a case package that is no case")
 
     def test_case_json_in_an_oddly_named_package(self):
         for path in ("case.json", "deep/case.json", "case%2Ejson"):
             self.both({**in_apk(FILES), f"{PACKAGES}extras/{path}": b"{}"})
-            self.never_signed("'extras' is no case")
+            self.never_signed("a case package that is no case")
 
     def test_the_case_list_holds_only_access_json(self):
         self.both({**in_apk(FILES), f"{PACKAGES}bundled_cases/case.json": b"{}"})
@@ -732,6 +767,7 @@ class PublicationTest(Fakes):
 
         locks = access('{"made-up": "rewarded_ad"}')
         make_bundle(self.dir, CASE, access=locks)
+        make_ads(self.dir, "'bazaar'")
         self.both(in_apk(FILES), access=locks)
         self.signs()
         shutil.rmtree(self.out)
@@ -760,7 +796,356 @@ class PublicationTest(Fakes):
     def test_a_linked_case_folder_is_not_one(self):
         (self.scenarios / FOLDER).rename(self.dir / "elsewhere")
         (self.scenarios / FOLDER).symlink_to(self.dir / "elsewhere")
-        self.never_signed("'case_made_up' is no case")
+        self.never_signed("a case package that is no case")
+
+
+    def lock(self):
+        locks = b'{"access_version": 1, "locked": {"made-up": "rewarded_ad"}}'
+        make_bundle(self.dir, CASE, access=locks)
+        self.both(in_apk(FILES), access=locks)
+
+    def test_a_lock_needs_a_real_ad_provider_of_the_flavor(self):
+        self.lock()
+        refusal = "bazaar locks made-up and has no real ad provider"
+        self.never_signed(refusal)
+        make_ads(self.dir, "'myket'")
+        self.never_signed(refusal)
+        make_ads(self.dir, "'mock'")
+        self.never_signed("only store flavors can have a real provider")
+        (self.dir / "app/lib/access/ads.dart").write_text("// none\n")
+        self.never_signed("realAdFlavors cannot be read")
+        make_ads(self.dir, "'bazaar'")
+        self.signs()
+
+    def test_the_save_set_of_every_record(self):
+        path = self.dir / "saves" / FOLDER / "1.2.0.saves.gz"
+        good = path.read_bytes()
+        said = "the save set in the same commit's ZIP does not match the record"
+        path.unlink()
+        self.assertIn("is missing", self.never_signed(said))
+        path.write_bytes(good + b"\0")
+        self.assertIn("was changed", self.never_signed(said))
+        # The hash matches, but it is no set of this case and version.
+        for data, why in (
+            (b"not gzip", "is not a gzip file"),
+            (set_bytes("made-up", "1.1.0"), "another case or version"),
+            (set_bytes("other", "1.2.0"), "another case or version"),
+        ):
+            wrong = {**record(), "saves": hashlib.sha256(data).hexdigest()}
+            make_case(self.scenarios, wrong)
+            path.write_bytes(data)
+            self.assertIn(why, self.never_signed(said))
+        # The nodes the record names must be passed.
+        wrong = record()
+        wrong["ids"]["node_ending"] = ["n_end"]
+        make_case(self.scenarios, wrong)
+        self.assertIn("no save that passes node", self.never_signed(said))
+        # An earlier record's set too.
+        make_case(self.scenarios, record("1.0.0"), record())
+        (path.parent / "1.0.0.saves.gz").unlink()
+        self.never_signed("published version 1.0.0: the save set")
+
+    def test_the_zip_of_another_commit(self):
+        for commit, code in (("f" * 40, 1), (SHA, 0)):
+            top = self.dir / f"game-1-{commit}"
+            make_case(top / "scenarios", record())
+            make_bundle(top, CASE)
+            with mock.patch.object(sign_release, "SCENARIOS", top / "scenarios"):
+                if code:
+                    self.never_signed(f"is the ZIP of commit {commit}")
+                else:
+                    self.signs()
+
+
+class CopyTest(unittest.TestCase):
+    """The git checkout the script is in, when there is one."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.top = pathlib.Path(folder.name)
+        (self.top / "app").mkdir()
+        (self.top / "app/pubspec.lock").write_text("lock\n")
+        (self.top / "ads.dart").write_text("ads\n")
+        self.head = commit_all(self.top)
+        patch = mock.patch.object(sign_release, "SCENARIOS", self.top / "scenarios")
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def refused(self, reason, commit=None, allowed=()):
+        with self.assertRaisesRegex(sign_release.Failed, reason):
+            sign_release.check_copy(commit or self.head, allowed)
+
+    def test_must_be_clean_and_at_the_commit(self):
+        sign_release.check_copy(self.head, ())
+        self.refused("is not at --commit", commit="f" * 40)
+        (self.top / "app/pubspec.lock").write_text("changed\n")
+        self.refused("other changes: app/pubspec.lock")
+        # What private_cases.py leaves behind.
+        sign_release.check_copy(self.head, ("app/pubspec.lock",))
+        (self.top / "ads.dart").write_text("a provider\n")
+        self.refused("ads.dart", allowed=("app/pubspec.lock",))
+        git(self.top, "checkout", "--", ".")
+        (self.top / "new.dart").write_text("")
+        self.refused("new.dart")
+
+
+def git(where, *args):
+    return subprocess.run(
+        ["git", "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.org",
+         "-c", "commit.gpgsign=false", *args],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()  # fmt: skip
+
+
+def commit_all(where):
+    if not (where / ".git").exists():
+        git(where, "init", "-q")
+    git(where, "add", "-A")
+    git(where, "commit", "-qm", "x", "--allow-empty")
+    return git(where, "rev-parse", "HEAD")
+
+
+# Made-up private cases. None of these words may be printed.
+HIDDEN = "hidden-folder"
+HIDDEN_PACKAGE = "case_hidden_folder"
+SECRETS = ("hidden", "n_invented", "invented words", "invented_picture", "t.invented")
+
+
+def private_content(version="0.3.0", node="n_invented"):
+    case = {
+        "case": {"id": "invented-two", "version": version, "access": {}},
+        "characters": [], "evidence": [], "timeline": [], "chapters": [],
+        "threads": [], "endings": [], "flags": [], "assets": [], "puzzles": [],
+        "nodes": [{"id": node, "type": "ending", "text_key": "t.invented"}],
+    }  # fmt: skip
+    return {
+        "case.json": json.dumps(case).encode(),
+        "locales/fa.json": b'{"t.invented": "invented words"}',
+        "assets/invented_picture.webp": b"invented",
+    }
+
+
+class PrivateTest(Fakes):
+    """--private: a build that also holds cases of a private folder."""
+
+    def setUp(self):
+        super().setUp()
+        one = "case_nilan_folio"
+        self.one = {"case.json": b'{"case": {"id": "one", "version": "1.0.0"}}'}
+        make_case(
+            self.scenarios, record("1.0.0", self.one, "one"),
+            folder="nilan-folio", package=one,
+        )  # fmt: skip
+        self.private = self.dir / "private"
+        self.case = self.private / "cases" / HIDDEN
+        self.files = private_content()
+        for path, data in self.files.items():
+            self.put(f"cases/{HIDDEN}/{path}", data)
+        self.put(
+            f"cases/{HIDDEN}/pubspec.yaml",
+            f"name: {HIDDEN_PACKAGE}\npublish_to: none\nenvironment:\n  sdk: ^3.0.0\n"
+            "flutter:\n  assets:\n    - case.json\n    - locales/\n".encode(),
+        )
+        self.put(
+            "bundled_cases/pubspec.yaml",
+            "name: bundled_cases\npublish_to: none\nenvironment:\n  sdk: ^3.0.0\n"
+            f"flutter:\n  assets:\n    - access.json\ndependencies:\n  {one}:\n"
+            "    path: ../engine/scenarios/nilan-folio\n"
+            f"  {HIDDEN_PACKAGE}:\n    path: ../cases/{HIDDEN}\n".encode(),
+        )
+        self.put("bundled_cases/access.json", OPEN)
+        self.put("engine.sha", f"{SHA}\n".encode())
+        self.put(".gitignore", b"/engine/\n")
+        (self.private / "engine").mkdir()
+        self.register()
+        commit_all(self.private)
+        self.hold()
+
+    def put(self, name, data):
+        path = self.private / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def register(self, **changes):
+        """Records the folder's case as published.py would, with its set."""
+        published = sign_release.published
+        version, ids = published.read_case(self.files)
+        data = set_bytes("invented-two", version, ["n_invented"])
+        make_set(self.private, HIDDEN, version, data)
+        digests = {p: published.sha256(d) for p, d in self.files.items()}
+        entry = {
+            "version": version,
+            "fingerprint": published.fingerprint(digests),
+            "files": digests,
+            "ids": ids,
+            "saves": published.sha256(data),
+            **changes,
+        }
+        self.put(
+            f"cases/{HIDDEN}/published.json",
+            json.dumps({"format": 1, "versions": [entry]}).encode(),
+        )
+
+    def hold(self, files=None, access=OPEN, only=None, extra=None):
+        """Both APKs (or [only] one) with case 1, the private case and access."""
+        assets = {
+            **in_apk(self.one, "case_nilan_folio"),
+            **in_apk(self.files if files is None else files, HIDDEN_PACKAGE),
+            **(extra or {}),
+        }
+        if access is not None:
+            assets[ACCESS] = access
+        for abi in (only,) if only else (ARMV7, ARM64):
+            self.apk(abi, assets=assets)
+
+    def quiet(self, said):
+        for word in SECRETS:
+            self.assertNotIn(word, said)
+
+    def signs(self):
+        code, said = self.main(private=self.private)
+        self.assertEqual(code, 0, said)
+        self.quiet(said)
+
+    def never_signed(self, reason):
+        stdin = io.StringIO(PASSWORD + "\n")
+        said = self.refused(reason, stdin=stdin, private=self.private)
+        self.assertEqual(stdin.tell(), 0)
+        self.assertEqual(self.keytool_calls() + self.calls(), [])
+        self.quiet(said)
+        return said
+
+    def test_signs_with_private_cases_and_only_with_the_option(self):
+        said = self.refused("is no case under scenarios/")
+        self.assertIn("give --private", said)
+        self.signs()
+
+    def test_the_engine_pin_is_the_commit(self):
+        self.put("engine.sha", b"f" * 40)
+        commit_all(self.private)
+        self.never_signed("engine.sha of the private folder is not --commit")
+
+    def test_the_folder_is_committed(self):
+        refusal = "the private folder is not as committed"
+        self.put(f"cases/{HIDDEN}/locales/fa.json", b"{}")
+        self.never_signed(refusal)
+        git(self.private, "checkout", "--", ".")
+        # Untracked, though ignored.
+        self.put(".git/info/exclude", b"*.saves.gz\n")
+        make_set(self.private, HIDDEN, "0.2.0", b"x")
+        self.never_signed(refusal)
+        shutil.rmtree(self.private / ".git")
+        self.never_signed("reading the private folder failed")
+
+    def test_the_folder_holds_data_only(self):
+        self.put(f"cases/{HIDDEN}/invented_picture.dart", b"")
+        commit_all(self.private)
+        self.never_signed("reading the private folder failed")
+
+    def test_the_record_of_a_private_case(self):
+        self.put(f"cases/{HIDDEN}/published.json", b'{"format": 1, "versions": []}')
+        commit_all(self.private)
+        self.never_signed("case invented-two, version 0.3.0 is not recorded")
+        self.register()
+        commit_all(self.private)
+        # The APK is older than the newest record.
+        self.register(version="0.4.0")
+        commit_all(self.private)
+        self.never_signed("the last record is version 0.4.0")
+        self.register()
+        commit_all(self.private)
+        self.hold({**self.files, "locales/fa.json": b"{}"})
+        said = self.never_signed("case invented-two, version 0.3.0: not the files that were recorded")
+        self.assertNotIn("locales", said)
+        self.hold({**self.files, "case.json": b'{"case": {"version": "invented words"}}'})
+        self.never_signed("case invented-two: it cannot be checked")
+        self.hold({**self.files, "case.json": b"invented words"})
+        self.never_signed("case invented-two: it cannot be checked")
+
+    def test_the_save_set_of_a_private_case(self):
+        path = self.private / "saves" / HIDDEN / "0.3.0.saves.gz"
+        for data in (None, path.read_bytes() + b"\0"):
+            path.unlink() if data is None else path.write_bytes(data)
+            commit_all(self.private)
+            self.never_signed("case invented-two, version 0.3.0: the save set in the same commit's ZIP")
+        data = set_bytes("invented-two", "0.3.0")  # passes no node
+        self.register(saves=hashlib.sha256(data).hexdigest())
+        path.write_bytes(data)
+        commit_all(self.private)
+        said = self.never_signed("case invented-two, version 0.3.0: the save set")
+        self.assertNotIn("node", said)
+
+    def test_published_check_runs_on_a_private_case(self):
+        # The folder went on to content that lost a published node.
+        self.put(
+            f"cases/{HIDDEN}/case.json", private_content("0.4.0", "n_other")["case.json"]
+        )
+        commit_all(self.private)
+        self.never_signed("case invented-two, version 0.3.0: published.py check fails")
+
+    def test_the_cases_are_exactly_those_of_the_folder(self):
+        for abi in (ARMV7, ARM64):
+            self.apk(abi, assets={**in_apk(self.one, "case_nilan_folio"), ACCESS: OPEN})
+        self.never_signed("case invented-two is missing")
+        for abi in (ARMV7, ARM64):
+            self.apk(abi, assets={**in_apk(self.files, HIDDEN_PACKAGE), ACCESS: OPEN})
+        self.never_signed("case package 'case_nilan_folio' is missing")
+        self.hold(extra=in_apk(FILES))
+        self.never_signed("a case package that the private folder does not list")
+
+    def test_case_one_is_the_record_of_the_public_copy(self):
+        make_case(self.scenarios, folder="nilan-folio", package="case_nilan_folio")
+        self.never_signed("case nilan-folio, version 1.0.0 is not recorded")
+
+    def test_the_apks_differ_without_naming_files(self):
+        self.hold({**self.files, "locales/fa.json": b"{}"}, only=ARM64)
+        self.never_signed("case invented-two differs")
+        self.hold()
+        self.hold(extra=in_apk(FILES, "case_hidden_extra"), only=ARM64)
+        self.never_signed("an unlisted case is only in")
+
+    def test_errors_that_would_quote_private_files_are_withheld(self):
+        entry = f"{PACKAGES}{HIDDEN_PACKAGE}/assets/invented%5Fpicture.webp"
+        self.hold(extra={entry: b""})  # twice once decoded
+        self.never_signed("checking the cases of the APKs failed")
+        # Twice as it stands: the older check names it first.
+        pairs = [*in_apk(self.files, HIDDEN_PACKAGE).items()]
+        self.apk(ARMV7, assets=pairs + pairs)
+        self.never_signed("checking app-armeabi-v7a-bazaar-release.apk failed")
+        self.hold()
+        billing = sign_release.check_apk_billing.check
+        billing.return_value = ["assets/invented_picture.webp holds a store SDK"]
+        self.never_signed("checking app-armeabi-v7a-bazaar-release.apk failed")
+        billing.return_value = []
+        real = sign_release.sign_one
+        with mock.patch.object(
+            sign_release, "sign_one", side_effect=sign_release.Failed("invented words")
+        ):
+            said = self.refused("signing failed", private=self.private)
+        self.quiet(said)
+        self.assertIs(sign_release.sign_one, real)
+
+    def test_access_of_the_private_folder(self):
+        self.hold(access=OPEN.rstrip())
+        self.never_signed("is not the private folder's bundled_cases/access.json")
+        self.hold(access=None)
+        self.never_signed("there is no bundled_cases/access.json")
+        unknown = b'{"access_version": 1, "locked": {"invented words": "rewarded_ad"}}'
+        self.put("bundled_cases/access.json", unknown)
+        commit_all(self.private)
+        self.hold(access=unknown)
+        self.never_signed("bundled_cases/access.json is not valid. Correct it")
+
+    def test_a_private_lock_needs_a_real_ad_provider(self):
+        locks = b'{"access_version": 1, "locked": {"invented-two": "rewarded_ad"}}'
+        self.put("bundled_cases/access.json", locks)
+        commit_all(self.private)
+        self.hold(access=locks)
+        self.never_signed("bazaar locks invented-two and has no real ad provider")
+        make_ads(self.dir, "'bazaar'")
+        self.signs()
 
 
 # A dex header with no strings: passes the billing check.
