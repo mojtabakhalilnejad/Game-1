@@ -609,6 +609,133 @@ class UpgradeTest(unittest.TestCase):
         self.assertEqual(upgrade.same_step(self.route, stop, self.route), stop)
 
 
+class HungInstallTest(unittest.TestCase):
+    """install() over a fake subprocess.run, through the real adb()."""
+
+    SERIAL = "emulator-5554"
+    ERROR = "adb install -r new.apk: no answer in 300 s"
+    REPORT = [
+        ["get-state"],
+        ["logcat", "-d", "-v", "threadtime"],
+        ["shell", "dumpsys", "package", "installs"],
+        ["shell", "dumpsys", "package", smoke.PACKAGE],
+        ["shell", "df", "-k", "/data"],
+    ]
+
+    def install(self, answer, install=None):
+        """(calls, stderr, error). answer(command) is bytes, an exit code or an
+        exception, for the report's commands; install is for the install."""
+        calls, printed, error = [], io.StringIO(), None
+
+        def ran(line, timeout, **_):
+            self.assertEqual(line[:3], ["adb", "-s", self.SERIAL])
+            command = line[3:]
+            calls.append(command)
+            if command[0] == "install":
+                said = install or subprocess.TimeoutExpired(line, timeout)
+            else:
+                self.assertLessEqual(timeout, upgrade.HANG_SECONDS)
+                said = answer(command)
+            if isinstance(said, BaseException):
+                raise said
+            if isinstance(said, int):
+                return subprocess.CompletedProcess(line, said, b"", b"broken")
+            return subprocess.CompletedProcess(line, 0, said, b"")
+
+        with (
+            mock.patch.object(smoke, "_serial", self.SERIAL),
+            mock.patch.object(smoke.subprocess, "run", side_effect=ran),
+            contextlib.redirect_stderr(printed),
+        ):
+            try:
+                upgrade.install("new.apk", "-r")
+            except smoke.SmokeFailure as raised:
+                error = raised
+        return calls, printed.getvalue(), error
+
+    def test_a_hang_is_reported_and_fails_with_the_same_error(self):
+        answers = {
+            "get-state": b"device\n",
+            "logcat": b"1 I PackageManager: scanning\n1 I flutter : other\n",
+            "installs": b"noise\n  Active install sessions:\n    Session 7:\n",
+            smoke.PACKAGE: b"  secret\n  versionCode=4005 minSdk=24\n"
+            b"  lastUpdateTime=2026-12-30 01:00:00\n",
+            "/data": b"/dev/block/vdc 900 100 800 2% /data\n",
+        }
+
+        def answer(command):
+            return answers.get(command[-1], answers.get(command[0]))
+
+        calls, said, error = self.install(answer)
+        self.assertIs(type(error), smoke.TimedOut)
+        self.assertEqual(str(error), self.ERROR)
+        self.assertEqual(calls, [["install", "-r", "new.apk"], *self.REPORT])
+        for text in ("device", "scanning", "Session 7", "versionCode=4005",
+                     "lastUpdateTime=", "800 2% /data"):  # fmt: skip
+            self.assertIn(text, said)
+        for text in ("other", "noise", "secret", "unreadable"):
+            self.assertNotIn(text, said)
+
+    def test_a_report_that_hangs_or_fails_keeps_the_error(self):
+        for fault in (
+            subprocess.TimeoutExpired("adb", 10),
+            1,
+            OSError("no adb"),
+            RuntimeError("unexpected"),
+            b"",
+        ):
+            with self.subTest(fault=fault):
+                calls, said, error = self.install(lambda _: fault)
+                self.assertEqual(str(error), self.ERROR)
+                # Each command still ran, and the install only once.
+                self.assertEqual(calls[1:], self.REPORT)
+                self.assertEqual([c[0] for c in calls].count("install"), 1)
+                self.assertEqual(said.count("INSTALL-HANG"), len(self.REPORT))
+
+    def test_the_failure_of_the_run_is_the_installs(self):
+        def run(_):
+            upgrade.install("new.apk", "-r")
+
+        printed = io.StringIO()
+        argv = ["run", "--old", "a", "--new", "b", "--old-source", "c", "--out", "d"]
+        with (
+            mock.patch.object(upgrade, "run", run),
+            mock.patch.object(smoke, "_serial", self.SERIAL),
+            mock.patch.object(
+                smoke.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired("adb", 1),
+            ),
+            contextlib.redirect_stderr(printed),
+        ):
+            self.assertEqual(upgrade.main(argv), 1)
+        self.assertEqual(
+            printed.getvalue().splitlines()[-1],
+            f"FAILED: upgrade check: {self.ERROR}",
+        )
+        self.assertIn("INSTALL-HANG", printed.getvalue())
+
+    def test_an_answered_install_gives_no_report(self):
+        for said, fails in ((b"Success", False), (b"Failure [X]", True), (1, True)):
+            with self.subTest(said=said):
+                calls, printed, error = self.install(None, install=said)
+                self.assertEqual(calls, [["install", "-r", "new.apk"]])
+                self.assertEqual(printed, "")
+                self.assertEqual(error is not None, fails)
+
+    def test_each_answer_is_limited(self):
+        many = "".join(f"installd line {n} {'x' * 900}\n" for n in range(500))
+        answer = ("Active install sessions:\n" + many).replace(
+            "installd", "installd versionCode="
+        )
+        _, said, _ = self.install(lambda _: answer.encode())
+        lines = said.splitlines()
+        self.assertLessEqual(
+            len(lines), len(self.REPORT) * (upgrade.HANG_LINES + 1)
+        )
+        self.assertLessEqual(max(map(len, lines)), 400)
+
+
 class ReopenTest(screens.PlayerCase):
     def test_an_offer_to_start_again_is_a_lost_save(self):
         home = screens.dump(

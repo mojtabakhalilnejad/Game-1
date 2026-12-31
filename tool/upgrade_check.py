@@ -47,6 +47,9 @@ do not fit (no run ids, same rubric, no hint cost, an unknown results format)
 fails before the device is touched. It can take 35 minutes at its own limits, so
 give its step at least 40.
 
+If an install gives no answer in time, lines marked INSTALL-HANG on stderr say
+what the device reports at that moment; the run then fails as before.
+
 "NOT CHECKED" is not a pass: it means there was nothing to upgrade from.
 
 --rehearsal is for the CI job where both APKs are of one commit, signed with a
@@ -98,6 +101,14 @@ STORIES = ("middle", "finished")
 # one it expects the new build to write.
 OLD_RESULT_FORMATS, NEW_RESULT_FORMAT = (1, 2), 2
 NICKNAME = "upgradecheck"
+# The report on an install that hangs: seconds for each of its commands, and
+# lines printed of each answer.
+HANG_SECONDS = 10
+HANG_LINES = 60
+INSTALL_LINE = re.compile(
+    r"PackageManager|PackageInstaller|installd|dex2oat|adbd|defcontainer",
+    re.IGNORECASE,
+)
 # What the record must say of the game begun on the old build.
 NO_RUN_ID, COUNTED, CHANGED = "no run id", "counted", "versions changed"
 PROFILES = ("profile.json", "profile.backup.json")
@@ -266,8 +277,56 @@ def saved_files():
     return {"files": files, "inode": inode[0]}
 
 
+def hung_install_report():
+    """What the device says while an install hangs, to stderr. Reads only, each
+    bounded by HANG_SECONDS. Never raises: the install's error must stand."""
+
+    def recent(lines):
+        return [line for line in lines if INSTALL_LINE.search(line)][-HANG_LINES:]
+
+    def sessions(lines):
+        # Only from the sessions on, never the rest of the dump.
+        for start, line in enumerate(lines):
+            if "install sessions:" in line:
+                return lines[start : start + HANG_LINES]
+        return []
+
+    def version(lines):
+        wanted = ("versionCode=", "firstInstallTime=", "lastUpdateTime=")
+        return [s for s in lines if any(w in s for w in wanted)][:HANG_LINES]
+
+    def first(lines):
+        return lines[:HANG_LINES]
+
+    for title, pick, command in (
+        ("adb state", first, ("get-state",)),
+        # The log first: it needs no answer from the package manager.
+        ("logcat lines about installing", recent,
+         ("logcat", "-d", "-v", "threadtime")),
+        ("install sessions", sessions, ("shell", "dumpsys", "package", "installs")),
+        ("installed package", version,
+         ("shell", "dumpsys", "package", smoke.PACKAGE)),
+        ("free space", first, ("shell", "df", "-k", "/data")),
+    ):  # fmt: skip
+        try:
+            output, trouble = smoke._read(*command, timeout=HANG_SECONDS)
+            lines = pick(output.decode(errors="replace").splitlines())
+            lines = [line[:400] for line in lines] or ["(none)"]
+            if trouble:
+                lines.append(f"unreadable: {trouble}")
+            text = "\n".join([f"--- INSTALL-HANG {title} ---", *lines])
+            print(text, file=sys.stderr, flush=True)
+        except Exception as error:  # A report must not replace the failure.
+            with contextlib.suppress(Exception):
+                print(f"INSTALL-HANG {title}: {error!r}", file=sys.stderr)
+
+
 def install(apk, *options):
-    said = smoke.adb("install", *options, str(apk), timeout=300)
+    try:
+        said = smoke.adb("install", *options, str(apk), timeout=300)
+    except smoke.TimedOut:
+        hung_install_report()
+        raise  # Never installed again here: the failure stands.
     if "Success" not in said.decode(errors="replace"):
         raise Failed(f"install failed: {said.decode(errors='replace')}")
 
