@@ -9,18 +9,17 @@ import kotlin.Unit;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/**
- * The SDK's own video screen (R0, SDK 4.10.1) over an ad made up here, for
- * {@link AdVideoProbeActivity}: its layout, its listeners and its progress
- * check, with no network and nothing of the SDK configured. Java, as the
- * classes are internal to Kotlin. It breaks, at compile time or in the probe,
- * when the SDK changes.
- */
+// The SDK's own video screen (R0, SDK 4.10.1) over an ad made up here, for
+// AdVideoProbeActivity: its layout, its listeners and its progress check, with
+// no network and nothing of the SDK configured. Java, as the classes are
+// internal to Kotlin. It breaks, at compile time or in the probe, when the SDK
+// changes. No doc comments here: on JDK 17 the Android lint of the release
+// build crashes on those of a Java class that Kotlin uses.
 final class SdkVideoScreen {
-    /** Never fetched: it only names the file the screen opens. */
+    // Never fetched: it only names the file the screen opens.
     private static final String ADDRESS = "https://probe.invalid/video";
 
-    /** Where the SDK expects the video to be. */
+    // Where the SDK expects the video to be.
     final File file;
 
     private final JSONObject config = new JSONObject();
@@ -40,7 +39,7 @@ final class SdkVideoScreen {
         });
     }
 
-    /** What the SDK's activity does with it, in its own order. */
+    // What the SDK's activity does with it, in its own order.
     void create() {
         screen.d();
     }
@@ -57,7 +56,7 @@ final class SdkVideoScreen {
         screen.e();
     }
 
-    /** REWARDED, ERROR or SKIPPED, as the SDK set it. */
+    // REWARDED, ERROR or SKIPPED, as the SDK set it.
     String status() {
         return config.optString("video_status");
     }
