@@ -80,7 +80,7 @@ elif args[:1] == ["push"]:
 elif args[:3] == ["shell", "pm", "install"]:
     print("Success")
 elif args[:3] == ["shell", "pm", "path"]:
-    print("package:/data/app/ir.gameone.game_app-1/base.apk")
+    print("package:/data/app/ir.baazistudio.lastvisit-1/base.apk")
 elif args[:4] == ["shell", "du", "-s", "-k"]:
     print("4\t" + args[4])
 elif args[:2] == ["shell", "find"] and args[-2:] == ["-type", "f"]:
@@ -92,7 +92,7 @@ elif args[:1] == ["shell"] and args[1].startswith("if [ -e "):
 elif args[:1] == ["shell"] and args[1].startswith("ls /data/app "):
     print("END")
 elif args[:1] == ["shell"] and "FD-OK" in args[1]:
-    print("4\t/data/app/ir.gameone.game_app-1\nFD-OK\nMAPS-OK\nEND")
+    print("4\t/data/app/ir.baazistudio.lastvisit-1\nFD-OK\nMAPS-OK\nEND")
 elif args[:1] == ["install"]:
     print("Success")
 elif args[:3] == ["shell", "am", "force-stop"]:

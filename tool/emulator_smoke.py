@@ -58,8 +58,8 @@ import xml.etree.ElementTree as ET
 # (checked by the test). Both store flavors share one.
 PACKAGES = {
     "mock": "ir.gameone.game_app.mock",
-    "bazaar": "ir.gameone.game_app",
-    "myket": "ir.gameone.game_app",
+    "bazaar": "ir.baazistudio.lastvisit",
+    "myket": "ir.baazistudio.lastvisit",
 }
 PACKAGE = PACKAGES["mock"]
 
