@@ -7,6 +7,7 @@ Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
                        (--checksums FILE | --sha256-arm64 HEX --sha256-armv7 HEX)
                        --cert-sha256 HEX
                        [--key-alias NAME] [--password-stdin] [--sdk DIR]
+                       [--private FOLDER]
 
 --commit must be the build commit in the manifest of both APKs, and
 --cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
@@ -16,8 +17,16 @@ Every case inside both APKs must be recorded as published, with exactly these
 files, in scenarios/<case>/published.json of this copy of the repository
 (docs/scenario-authoring.md, "Published versions"). Both APKs must hold the same
 cases, those packages/bundled_cases lists and no other, and its access.json as it
-is here. No option skips this. The copy is trusted as it is (the ZIP of the build
-commit): this is no proof that a record was reviewed or merged.
+is here. Every record needs its save set, saves/<case>/<version>.saves.gz, and a
+store flavor without a real ad provider may lock no case. No option skips this.
+
+This copy of the repository stands for the source of --commit: the ZIP of that
+commit, trusted as it is, or a git checkout, which must be clean and at it. That
+is no proof that a record was reviewed or merged.
+
+--private FOLDER is for a build with private cases (docs/private-cases.md): their
+registers, save sets (FOLDER/saves), case list and access.json come from FOLDER,
+a committed git tree whose engine.sha is --commit. Only their ids are printed.
 
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
@@ -31,6 +40,7 @@ build tools (--sdk or ANDROID_HOME).
 """
 
 import argparse
+import contextlib
 import hashlib
 import os
 import pathlib
@@ -69,6 +79,28 @@ SCENARIOS = published.SCENARIOS
 # The package that lists the cases; it is not one and holds only this file.
 CASE_LIST, ACCESS = "bundled_cases", "access.json"
 SAME_RUN = "take both APKs from the same run, and the script from the ZIP of its commit"
+# What a private folder gives a build; each file of it must be committed.
+PRIVATE_PARTS = ("engine.sha", "cases", CASE_LIST, "saves")
+
+
+class Safe(Failed):
+    """A message that names nothing private."""
+
+
+@contextlib.contextmanager
+def withheld(private, what):
+    """With [private], an error that may quote private files is not shown."""
+    try:
+        yield
+    except Safe:
+        raise
+    except Exception:
+        if not private:
+            raise
+        raise Safe(
+            f"{what} failed. The details are not shown, as they can name private "
+            "files: run tool/private_cases.py and published.py check on the folder"
+        ) from None
 
 
 def apk_name(abi, flavor):
@@ -194,11 +226,17 @@ def case_folders():
     return found
 
 
-def publication_problem(folder, files):
+def publication_problem(folder, files, secret):
     """Why the case with these APK [files] may not be released, or None. Its
-    last record in [folder] must be for its version, with exactly these files."""
-    what = f"case {folder.name}"
+    last record in [folder] must be for its version, with exactly these files,
+    and the save set of every record must be beside it. A [secret] case is named
+    by its id only."""
+    what = f"case {private_cases.case_id(folder) if secret else folder.name}"
     again = "merge, then build again and sign the new build"
+
+    def said(why, detail):
+        return f"{what}: {why}" + ("" if secret else detail)
+
     try:
         if "case.json" not in files:
             return f"{what}: its package has no case.json"
@@ -220,6 +258,8 @@ def publication_problem(folder, files):
                 todo = "this build is older: sign a build of the current main"
             return f"{what}: the last record is version {last['version']}; {todo}"
     except published.Refused as error:
+        if secret:
+            return f"{what}: it cannot be checked"
         return f"{what}: {error}. Correct it, record the version, {again}"
     before = last["files"]
     now = {path: published.sha256(data) for path, data in files.items()}
@@ -231,10 +271,24 @@ def publication_problem(folder, files):
         if before.get(path) != now.get(path)
     ]  # fmt: skip
     if differs:
-        return (
-            f"{what}: not the files that were recorded ({', '.join(differs)}). A "
-            f"published version never changes: raise case.version, merge, record it, {again}"
+        return said(
+            "not the files that were recorded",
+            f" ({', '.join(differs)}). A published version never changes: raise "
+            f"case.version, merge, record it, {again}",
         )
+    saves = published.saves_of(folder.parent, None)
+    if sets := [
+        problem
+        for record in records
+        for problem in published.check_record_set(saves, folder.name, record)
+    ]:
+        return said(
+            "the save set in the same commit's ZIP does not match the record",
+            f": {'; '.join(sets)}",
+        )
+    # CI runs this on the public cases; nothing else does on private ones.
+    if secret and published.check_case(folder, saves):
+        return said("published.py check fails for it: run it on the folder", "")
     return None
 
 
@@ -258,60 +312,143 @@ def listed_cases():
     return set(dependencies)
 
 
-def access_problem(access, cases):
+def check_copy(commit, allowed):
+    """Fails if this copy of the repository is known not to be [commit]. A git
+    checkout must be at it, with no change but to [allowed]; GitHub names the
+    folder of a ZIP after its commit."""
+    top = SCENARIOS.parent
+    named = re.search(r"-([0-9a-f]{40})$", top.name)
+    if named and named[1] != commit:
+        raise Failed(f"{top} is the ZIP of commit {named[1]}, not of --commit")
+    if not os.path.lexists(top / ".git"):
+        return
+    try:
+        if published.git(top, "rev-parse", "HEAD").decode().strip() != commit:
+            raise Failed(f"{top} is not at --commit: use the ZIP of that commit")
+        private_cases.check_tree(top, allowed)
+    except (published.Refused, private_cases.Failed,
+            subprocess.CalledProcessError) as error:  # fmt: skip
+        raise Failed(f"{top} is not the source of --commit: {error}")
+
+
+def check_committed(private):
+    """Fails unless what the build takes from [private] is what its HEAD holds."""
+    committed = {
+        path: ident
+        for path, (_, ident) in published.tree(private, "HEAD").items()
+        if path.split("/")[0] in PRIVATE_PARTS
+    }
+    present = {}
+    for part in PRIVATE_PARTS:
+        path = private / part
+        if path.is_dir() and not path.is_symlink():
+            for name, file in private_cases.data_files(path, f"{part}/").items():
+                if not name.endswith("/"):
+                    present[name] = pathlib.Path(file)
+        elif os.path.lexists(path):
+            present[part] = path
+    # Byte for byte, so ignored files and line end conversion are seen too.
+    if present.keys() != committed.keys() or any(
+        path.is_symlink()
+        or published.git(private, "cat-file", "blob", committed[name])
+        != path.read_bytes()
+        for name, path in present.items()
+    ):
+        raise Safe("the private folder is not as committed: commit it, then sign")
+
+
+def build_sources(private, args):
+    """Where the cases of the build come from: the folder of each case package,
+    the packages the build lists, its access.json and the private packages."""
+    if private is None:
+        source = SCENARIOS.parent / "packages" / CASE_LIST / ACCESS
+        return argparse.Namespace(
+            folders=case_folders(), listed=listed_cases(), access=source,
+            secret=set(), flavor=args.flavor,
+        )  # fmt: skip
+    with withheld(private, "reading the private folder"):
+        cases = private_cases.check_data(private)
+        if (private / "engine.sha").read_text(encoding="utf-8").strip() != args.commit:
+            raise Safe("engine.sha of the private folder is not --commit")
+        check_committed(private)
+        one = private_cases.CASE_ONE[0]
+        folders = {one: case_folders()[one], **cases}
+        return argparse.Namespace(
+            folders=folders, listed=set(folders),
+            access=private / CASE_LIST / ACCESS,
+            secret=set(cases), flavor=args.flavor,
+        )  # fmt: skip
+
+
+def access_problem(access, cases, build):
     """Why [access], the access.json of an APK, may not be released, or None.
     [cases] are its cases, already checked against their records."""
-    name = f"packages/{CASE_LIST}/{ACCESS}"
-    source = SCENARIOS.parent / name
+    source = build.access
+    if build.secret:
+        name, of = f"the private folder's {CASE_LIST}/{ACCESS}", ""
+    else:
+        name, of = f"packages/{CASE_LIST}/{ACCESS}", " of this copy"
     if access is None:
         return f"there is no {CASE_LIST}/{ACCESS} in it: {SAME_RUN}"
     if not source.is_file() or access != source.read_bytes():
-        return f"its {ACCESS} is not {name} of this copy: {SAME_RUN}"
+        return f"its {ACCESS} is not {name}{of}: {SAME_RUN}"
     try:
         ids = {
             published.parse_json(files["case.json"], "case.json")["case"]["id"]
             for files in cases.values()
         }
         # The rules of the build (tool/check_access.py).
-        check_access.locked_cases(source, ids)
+        locked = check_access.locked_cases(source, ids)
     except (ValueError, KeyError, TypeError, RecursionError,
             published.Refused) as error:  # fmt: skip
-        return f"{name} is not valid: {error}. Correct it, merge, then build again"
+        detail = "" if build.secret else f": {error}"
+        return f"{name} is not valid{detail}. Correct it, merge, then build again"
+    try:
+        check_access.check_provider(build.flavor, locked, SCENARIOS.parent)
+    except ValueError as error:
+        return f"{name}: {error}"
     return None
 
 
-def check_published(apk, cases, access):
-    """Fails unless [cases] are those this copy bundles, each recorded as
+def check_published(apk, cases, access, build):
+    """Fails unless [cases] are those the build lists, each recorded as
     published as it is, and [access] is its access.json."""
     if not cases:
-        raise Failed(f"{apk.name}: no case in it: take the APKs of the CI run")
-    folders, listed, problems = case_folders(), listed_cases(), []
+        raise Safe(f"{apk.name}: no case in it: take the APKs of the CI run")
+    folders, listed, problems = build.folders, build.listed, []
     for package, files in cases.items():
-        if package not in folders:
+        if package not in folders and build.secret:
             problems.append(
-                f"case package {package!a} is no case under scenarios/ of this copy: "
-                "take the script from the ZIP of the build commit (private cases "
-                "are not supported yet)"
+                "it holds a case package that the private folder does not list"
+            )
+        elif package not in folders:
+            problems.append(
+                "it holds a case package that is no case under scenarios/ of this copy: "
+                "take the script from the ZIP of the build commit (for a build "
+                "with private cases, give --private)"
             )
         elif package not in listed:
             problems.append(
                 f"case package {package!a} is in it, but packages/{CASE_LIST} of this "
                 f"copy does not list it: {SAME_RUN}"
             )
-        elif problem := publication_problem(folders[package], files):
+        elif problem := publication_problem(
+            folders[package], files, package in build.secret
+        ):
             problems.append(problem)
-    problems += [
-        f"case package {package!a} is missing: packages/{CASE_LIST} of this copy "
-        f"lists it: {SAME_RUN}"
-        for package in sorted(listed - cases.keys())
-    ]
-    if not problems and (problem := access_problem(access, cases)):
+    for package in sorted(listed - cases.keys()):
+        if package in build.secret:
+            what = f"case {private_cases.case_id(folders[package])}"
+        else:
+            what = f"case package {package!a}"
+        problems.append(f"{what} is missing, and {CASE_LIST} lists it: {SAME_RUN}")
+    if not problems and (problem := access_problem(access, cases, build)):
         problems.append(problem)
     if problems:
-        raise Failed(f"{apk.name}: {'; '.join(problems)}")
+        raise Safe(f"{apk.name}: {'; '.join(problems)}")
 
 
-def check_releasable(apks):
+def check_releasable(apks, build):
     """Fails unless the two [apks] hold the same cases and access.json, file for
     file, and each may be released (check_published)."""
     held = {apk: apk_cases(apk) for apk in apks}
@@ -325,20 +462,30 @@ def check_releasable(apks):
         for cases, access in held.values()
     )
     one, other = (apk.name for apk in held)
-    differs = [
-        f"{path!a} "
+
+    def shown(path):
+        package = path.split("/")[0]
+        if package in build.secret:
+            return f"case {private_cases.case_id(build.folders[package])}"
+        if package == CASE_LIST or package in build.folders.keys() - build.secret:
+            return f"{path!a}"
+        # Unknown, so perhaps private: nothing below the package.
+        return "an unlisted case"
+
+    differs = dict.fromkeys(
+        f"{shown(path)} "
         + (f"is only in {one}" if path not in second else
            f"is only in {other}" if path not in first else "differs")
         for path in sorted(first.keys() | second.keys())
         if first.get(path) != second.get(path)
-    ]  # fmt: skip
+    )  # fmt: skip
     if differs:
-        raise Failed(
+        raise Safe(
             f"{one} and {other} do not hold the same cases ({', '.join(differs)}): "
             f"{SAME_RUN}"
         )
     for apk, (cases, access) in held.items():
-        check_published(apk, cases, access)
+        check_published(apk, cases, access, build)
 
 
 def check_input(apk, abi, args):
@@ -346,10 +493,12 @@ def check_input(apk, abi, args):
     sign_mock.check_code(apk, abi)
     package, code, version = sign_mock.badging(apk)
     if package != args.package:
-        raise Failed(f"{apk.name}: package {package}, not {args.package}")
+        raise Safe(f"{apk.name}: package {package}, not {args.package}")
+    # The manifest holds nothing of a case.
+    if problems := check_apk_manifest.check(args.flavor, apk, args.commit):
+        raise Safe(f"{apk.name}: {'; '.join(problems)}")
     problems = (
-        check_apk_manifest.check(args.flavor, apk, args.commit)
-        + check_apk_billing.check(str(apk))
+        check_apk_billing.check(str(apk))
         + check_apk_native.check(str(apk), "compressed")
     )
     if problems:
@@ -466,7 +615,10 @@ def sign(args):
     for name in ("apksigner", "aapt2", "zipalign"):
         sign_mock.build_tool(name)
     keytool()
+    private = pathlib.Path(args.private).resolve() if args.private else None
     keystore = check_keystore(args.keystore)
+    # tool/private_cases.py leaves the lock file of its checkout changed.
+    check_copy(args.commit, (private_cases.LOCK,) if private else ())
     out = pathlib.Path(args.out).resolve()
     if os.path.lexists(out):
         raise Failed(f"{out} already exists: nothing is overwritten, name a new one")
@@ -491,10 +643,13 @@ def sign(args):
             shutil.copyfile(original, apks[abi])
             if sha256(apks[abi]) != wanted[abi]:
                 raise Failed(f"{name}: SHA-256 is not the one you gave. Download again")
+        build = build_sources(private, args)
         for abi, apk in apks.items():
-            versions[abi] = check_input(apk, abi, args)
+            with withheld(private, f"checking {apk.name}"):
+                versions[abi] = check_input(apk, abi, args)
         check_versions(versions)
-        check_releasable(apks.values())
+        with withheld(private, "checking the cases of the APKs"):
+            check_releasable(apks.values(), build)
 
         password = None
         if args.password_stdin:
@@ -503,32 +658,33 @@ def sign(args):
                 raise Failed("--password-stdin: no password on standard input")
         check_certificate(keystore, args.key_alias, password, expected, folder)
         rows = []
-        for abi, apk in apks.items():
-            ready = apk
-            if not aligned(apk):
-                ready = inputs / f"aligned-{apk.name}"
-                sign_mock.run(
-                    [sign_mock.build_tool("zipalign"), "-P", PAGE_KB, "4",
-                     str(apk), str(ready)]
-                )  # fmt: skip
-            target = signed / apk.name
-            print(f"Signing {apk.name}", flush=True)
-            sign_one(ready, target, keystore, args.key_alias, password)
-            certificate = check_output(target, apk, expected)
-            if rows and certificate != rows[0]["certificate"]:
-                raise Failed("the two APKs have different certificates")
-            code, version = versions[abi]
-            rows.append(
-                {
-                    "file": apk.name,
-                    "bytes": target.stat().st_size,
-                    "code": code,
-                    "version": version,
-                    "before": wanted[abi],
-                    "after": sha256(target),
-                    "certificate": certificate,
-                }
-            )
+        with withheld(private, "signing"):
+            for abi, apk in apks.items():
+                ready = apk
+                if not aligned(apk):
+                    ready = inputs / f"aligned-{apk.name}"
+                    sign_mock.run(
+                        [sign_mock.build_tool("zipalign"), "-P", PAGE_KB, "4",
+                         str(apk), str(ready)]
+                    )  # fmt: skip
+                target = signed / apk.name
+                print(f"Signing {apk.name}", flush=True)
+                sign_one(ready, target, keystore, args.key_alias, password)
+                certificate = check_output(target, apk, expected)
+                if rows and certificate != rows[0]["certificate"]:
+                    raise Failed("the two APKs have different certificates")
+                code, version = versions[abi]
+                rows.append(
+                    {
+                        "file": apk.name,
+                        "bytes": target.stat().st_size,
+                        "code": code,
+                        "version": version,
+                        "before": wanted[abi],
+                        "after": sha256(target),
+                        "certificate": certificate,
+                    }
+                )
         text = report(rows, args)
         (signed / "release-checksums.txt").write_text(text, encoding="utf-8")
         if os.path.lexists(out):
@@ -554,6 +710,7 @@ def parser():
     found.add_argument("--key-alias", default=KEY_ALIAS)
     found.add_argument("--password-stdin", action="store_true")
     found.add_argument("--sdk")
+    found.add_argument("--private")
     return found
 
 
