@@ -658,9 +658,12 @@ def sign(args):
         raise Failed("--password-stdin would show what you type: leave it out")
     if not args.password_stdin and not sys.stdin.isatty():
         raise Failed("no terminal to ask for the password (on Windows use PowerShell)")
+    if not private:
+        out.parent.mkdir(parents=True, exist_ok=True)
     # With private cases nothing made here is for other users.
     with private_output.owner_only() if private else contextlib.nullcontext():
-        out.parent.mkdir(parents=True, exist_ok=True)
+        if private:
+            private_output.check(out, args.private_folder_checked)
         return sign_into(args, out, private, keystore, wanted, expected)
 
 

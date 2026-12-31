@@ -6,7 +6,8 @@ On macOS and Linux the folder gets mode 0700 and everything in it 0700 or 0600,
 whatever the umask. On Windows nothing is protected and the access list is not
 read: the owner has to say that they checked it (--private-folder-checked).
 
-Refused: an existing path; a symlink on the way (but one of root directly in /,
+Refused: an existing path; a parent that does not exist, as somebody else could
+make it first in a folder like /tmp; a symlink on the way (but one of root directly in /,
 as macOS has /tmp and /var); a parent that others may write to, even the user's
 own, unless it is sticky like /tmp; a parent of another user but root: both could
 swap the folder; a git folder; a folder named as a synced or
@@ -67,7 +68,8 @@ def real_path(given):
 
 
 def check(out, checked=False):
-    """The resolved [out], or Refused. [checked] is the owner's word on who can
+    """The resolved [out], or Refused; also to be asked again right before
+    anything is made in its parent. [checked] is the owner's word on who can
     read it, which only Windows needs."""
     if windows() and not checked:
         raise Refused(
@@ -100,6 +102,10 @@ def check(out, checked=False):
             if found.st_mode & 0o022 and not found.st_mode & stat.S_ISVTX:
                 raise Refused(f"others can write to {folder} and replace what is "
                               f"in it: chmod go-w {folder}, or name another folder")
+    # Last, so that a parent that would be refused anyway is not made for this.
+    if not resolved.parent.is_dir():
+        raise Refused(f"{resolved.parent} is not a folder: make it first, for you "
+                      "alone (mkdir -p -m 700)")
     return resolved
 
 

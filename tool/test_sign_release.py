@@ -967,6 +967,7 @@ class PrivateTest(Fakes):
 
     def setUp(self):
         super().setUp()
+        self.out.parent.mkdir()  # sign_release.py makes none for private cases
         make_ads(self.dir, "'bazaar'")
         one = "case_nilan_folio"
         self.one = {"case.json": b'{"case": {"id": "one", "version": "1.0.0"}}'}
@@ -1103,6 +1104,21 @@ class PrivateTest(Fakes):
         self.assertEqual(code, 1, said)
         self.assertIn("appeared meanwhile", said)
         self.assertEqual(list(out.iterdir()), [])
+
+    def test_the_place_is_checked_again_before_anything_is_made(self):
+        check, asked = sign_release.private_output.check, []
+
+        def changed(*args):
+            asked.append(args)
+            if len(asked) == 2:
+                raise sign_release.private_output.Refused("changed meanwhile")
+            return check(*args)
+
+        with mock.patch.object(sign_release.private_output, "check", changed):
+            code, said = self.signed_out(self.dir / "place-out")
+        self.assertEqual(code, 1, said)
+        self.assertIn("changed meanwhile", said)
+        self.assertEqual(self.keytool_calls() + self.calls(), [])
 
     def test_on_windows_only_with_the_owners_word(self):
         out = self.dir / "win-out"

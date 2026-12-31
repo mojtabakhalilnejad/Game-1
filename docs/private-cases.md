@@ -79,7 +79,8 @@ The APKs, checksums and symbols of a build with private cases are for you alone,
 from `--store` here and from `sign_release.py --private`.
 
 - **macOS and Linux:** the script makes the `--out` folder `0700` and its files
-  `0600`, whatever your umask. It refuses an existing `--out`, a symlink on the
+  `0600`, whatever your umask. It refuses an existing `--out`, a
+  parent that does not exist yet (make it first, `mkdir -p -m 700`), a symlink on the
   way (the system's own `/tmp` and `/var` of macOS are fine), a parent
   that others may write to (even your own: `chmod go-w` fixes it; a sticky one
   like `/tmp` is fine) or that belongs to another user, any git folder, and folders

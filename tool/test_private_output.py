@@ -103,7 +103,20 @@ class PublishTest(Folder):
 
 class CheckTest(Folder):
     def test_a_new_folder_passes(self):
-        self.assertEqual(private_output.check(self.dir / "a/out"), self.dir / "a/out")
+        self.assertEqual(private_output.check(self.dir / "out"), self.dir / "out")
+
+    def test_the_parent_exists_already(self):
+        # In a sticky folder anybody could make it first.
+        sticky = self.dir / "sticky"
+        sticky.mkdir()
+        sticky.chmod(0o1777)
+        for out in ("missing/out", "missing/deep/out"):
+            self.refused(sticky / out, "make it first")
+        self.assertEqual(list(sticky.iterdir()), [])
+        (sticky / "file").write_text("x")
+        self.refused(sticky / "file/out", "make it first")
+        (sticky / "mine").mkdir(mode=0o700)
+        private_output.check(sticky / "mine/out")
 
     @unittest.skipUnless(POSIX, "symlinks")
     def test_symlinks_and_dot_dot(self):
@@ -155,6 +168,7 @@ class CheckTest(Folder):
                 self.refused(self.dir / part / "out", "synced or shared")
                 self.refused(self.dir / part, "synced or shared")
         for part in ("shared", "dropped", "publications"):
+            (self.dir / part).mkdir()
             private_output.check(self.dir / part / "out")
 
     @unittest.skipUnless(POSIX, "Unix permissions")

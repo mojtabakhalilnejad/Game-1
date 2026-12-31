@@ -489,7 +489,7 @@ def compare_stores(built, flavor, other):
                          f"from the {second} build")
 
 
-def build_store(private, app, cases, flavor, number, commit, out, compare):
+def build_store(private, app, cases, flavor, number, commit, out, compare, checked):
     """Builds, checks and writes [out]; nothing is there unless all passed."""
     engine = private / "engine"
     outputs = app / "build/app/outputs/flutter-apk"
@@ -543,7 +543,8 @@ def build_store(private, app, cases, flavor, number, commit, out, compare):
     if compare:
         compare_stores(outputs, flavor, pathlib.Path(compare))
     with private_output.owner_only():
-        out.parent.mkdir(parents=True, exist_ok=True)
+        # Again: the build took minutes.
+        check_out(private, out, checked)
         with tempfile.TemporaryDirectory(prefix=".store-", dir=out.parent) as folder:
             made = pathlib.Path(folder, "made")
             (made / "symbols").mkdir(parents=True)
@@ -636,7 +637,8 @@ def verify(private, apk=False, platform=None, number=None, store=None, out=None,
             check_apks(private, app, bundled, 1 if platform else 3, pin)
         if store:
             check_tree(engine, allowed, packages)
-            build_store(private, app, bundled, store, number, pin, out, compare)
+            build_store(private, app, bundled, store, number, pin, out, compare,
+                        checked)
         check_tree(engine, allowed, packages)
     finally:
         if store:

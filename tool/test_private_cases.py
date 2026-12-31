@@ -112,6 +112,8 @@ if {tool!r} == "flutter" and sys.argv[1] == "build" and flavor != "mock":
             apk.truncate(int(os.environ["APK_BYTES"]))
         if name != os.environ.get("NO_SYMBOLS"):
             (where / f"app.android-{{name}}.symbols").write_text(name)
+    if os.environ.get("OPEN_FOLDER"):
+        os.chmod(os.environ["OPEN_FOLDER"], 0o777)
     if os.environ.get("EXTRA_APK"):
         (out / "app-x86_64-extra.apk").write_text("x")
 elif {tool!r} == "flutter" and sys.argv[1] == "build":
@@ -516,6 +518,14 @@ class StoreTest(Private):
     def test_every_apk_has_its_symbols(self):
         self.refused("expected 2 symbol files, found 1", built=True,
                      extra_env={"NO_SYMBOLS": "arm64"})
+
+    def test_the_place_is_checked_again_after_the_build(self):
+        parent = self.temporary / "parent"
+        parent.mkdir()
+        self.out = parent / "out"
+        self.refused("others can write", built=True,
+                     extra_env={"OPEN_FOLDER": str(parent)})
+        self.assertEqual(list(parent.iterdir()), [])
 
     def test_compare_runs_before_anything_is_written(self):
         other = self.temporary / "other"
