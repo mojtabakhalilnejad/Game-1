@@ -9,7 +9,8 @@ import com.adivery.sdk.Adivery
 import com.adivery.sdk.AdiveryListener
 
 /**
- * Adivery's rewarded ad, SDK 4.10.1, with its test ids. No user id is set.
+ * Adivery's rewarded ad, SDK 4.10.1, with the build's ids ([AdIds]). No user id
+ * is set. With the placeholder ids nothing of the SDK runs.
  *
  * Nothing of the SDK runs before the first [load]. What the SDK does there, as
  * read in its code:
@@ -39,6 +40,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
     private var asked = false
 
     override fun load(activity: Activity, attempt: Int): Boolean {
+        if (!AdIds.usable) return false
         if (activity.isFinishing || activity.isDestroyed) return false
         if (AdScreenWatch.quarantine.active) return false
         // The application, never the activity: the SDK keeps what it is given.
@@ -49,7 +51,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
                 Log.i(TAG, "configuring the ad SDK")
                 val flags = application.applicationInfo.flags
                 Adivery.setLoggingEnabled(flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
-                Adivery.configure(application, AdTestIds.APP)
+                Adivery.configure(application, AdIds.APP)
                 application.registerActivityLifecycleCallbacks(AdScreenWatch)
                 configured = true
             }
@@ -57,9 +59,9 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
             loaded = false
             asked = false
             owner = this
-            Adivery.addPlacementListener(AdTestIds.REWARDED, Listener(attempt))
-            Adivery.prepareRewardedAd(application, AdTestIds.REWARDED)
-            if (Adivery.isLoaded(AdTestIds.REWARDED)) main.post { reportLoaded(attempt) }
+            Adivery.addPlacementListener(AdIds.REWARDED, Listener(attempt))
+            Adivery.prepareRewardedAd(application, AdIds.REWARDED)
+            if (Adivery.isLoaded(AdIds.REWARDED)) main.post { reportLoaded(attempt) }
         } catch (error: Exception) {
             Log.w(TAG, "the ad SDK failed to start a load", error)
             forget()
@@ -70,14 +72,14 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
 
     override fun show(attempt: Int): Boolean {
         if (this.attempt != attempt || !loaded || asked) return false
-        if (!Adivery.isLoaded(AdTestIds.REWARDED)) return false
+        if (!Adivery.isLoaded(AdIds.REWARDED)) return false
         asked = true
         AdScreenWatch.reset()
         AdScreenWatch.quarantine.showAsked()
         AdScreenWatch.onScreen = {
             main.post { if (this.attempt == attempt) send("shown", mapOf("attempt" to attempt)) }
         }
-        Adivery.showAd(AdTestIds.REWARDED)
+        Adivery.showAd(AdIds.REWARDED)
         return true
     }
 
@@ -94,7 +96,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         // Not the listener of a newer activity, and not while an asked ad's close
         // is still to be heard.
         if (configured && owner === this && !AdScreenWatch.quarantine.active) {
-            Adivery.removePlacementListener(AdTestIds.REWARDED)
+            Adivery.removePlacementListener(AdIds.REWARDED)
             owner = null
         }
     }
@@ -107,7 +109,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
 
     /** Posts [event] for attempt [of], if it is still the current one then. */
     private fun later(placement: String, of: Int, event: () -> Unit) {
-        if (placement != AdTestIds.REWARDED) return
+        if (placement != AdIds.REWARDED) return
         main.post { if (attempt == of) event() }
     }
 
@@ -119,7 +121,7 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
             later(placementId, of) { send("shown", mapOf("attempt" to of)) }
 
         override fun onRewardedAdClosed(placementId: String, isRewarded: Boolean) {
-            if (placementId != AdTestIds.REWARDED) return
+            if (placementId != AdIds.REWARDED) return
             main.post {
                 // Also for an activity that is gone.
                 AdScreenWatch.quarantine.closed()

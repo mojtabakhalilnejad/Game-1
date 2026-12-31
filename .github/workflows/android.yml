@@ -178,7 +178,9 @@ jobs:
             # For the record: native libraries, unpacked and as stored.
             unzip -v "$apk" 'lib/*'
           done
-          python3 tool/check_apk_billing.py "${apks[@]}"
+          # The ad SDK of a store flavor names the two store apps.
+          billing=(); if [ "$FLAVOR" != mock ]; then billing=(--ad-sdk); fi
+          python3 tool/check_apk_billing.py "${billing[@]}" "${apks[@]}"
           # Id, permissions, build commit and no debug or test flag, in the
           # merged manifest.
           python3 tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "${apks[@]}"
@@ -190,7 +192,8 @@ jobs:
           # The stand-in ad screen is in the mock APKs (the positive control)
           # and in no store APK.
           python3 tool/check_apk_stand_in.py "$FLAVOR" "${apks[@]}"
-          # No ad SDK and no test id of it: only the adtest job's APKs have them.
+          # mock: no ad SDK. bazaar and myket: the SDK and the placeholder ids,
+          # which never reach it and which signing refuses; no test id or probe.
           python3 tool/check_apk_ads.py "$FLAVOR" "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
@@ -248,7 +251,8 @@ jobs:
           mkdir -p build/rehearsal
           cp build/app/outputs/flutter-apk/app-*-"$FLAVOR"-release.apk build/rehearsal/
           # The upload below is public too, so the same content checks.
-          python3 ../tool/check_apk_billing.py build/rehearsal/*.apk
+          billing=(); if [ "$FLAVOR" != mock ]; then billing=(--ad-sdk); fi
+          python3 ../tool/check_apk_billing.py "${billing[@]}" build/rehearsal/*.apk
           python3 ../tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" build/rehearsal/*.apk
           python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
             --access ../packages/bundled_cases/access.json build/rehearsal/*.apk
@@ -277,7 +281,8 @@ jobs:
           apk=build/baseline/app-x86_64-$FLAVOR-release.apk
           cp "build/app/outputs/flutter-apk/app-x86_64-$FLAVOR-release.apk" "$apk"
           echo "Baseline: $(stat -c %s "$apk") bytes"
-          python3 ../tool/check_apk_billing.py "$apk"
+          billing=(); if [ "$FLAVOR" != mock ]; then billing=(--ad-sdk); fi
+          python3 ../tool/check_apk_billing.py "${billing[@]}" "$apk"
           python3 ../tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "$apk"
           python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
             --access ../packages/bundled_cases/access.json "$apk"
@@ -350,7 +355,7 @@ jobs:
             unzip -v "$apk" 'lib/*'
           done
           # The SDK names the two store apps; no billing class or name beyond.
-          python3 tool/check_apk_billing.py --adtest "${apks[@]}"
+          python3 tool/check_apk_billing.py --ad-sdk "${apks[@]}"
           python3 tool/check_apk_manifest.py adtest --commit "$BUILD_SHA" "${apks[@]}"
           python3 tool/check_apk_launcher.py adtest "${apks[@]}"
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
@@ -426,7 +431,7 @@ jobs:
   emulator:
     needs: apk
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -475,6 +480,16 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_play.py --apk apks/app-x86_64-mock-release.apk \
             --out emulator-play
+      # A store APK holds the ad SDK. Case 1 is free, so playing it must start
+      # nothing of the SDK and send nothing. It restarts adb as root.
+      - name: Play case 1 on a store APK, with the ad SDK off
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 16
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/emulator_play.py --flavor bazaar \
+            --apk apks/app-x86_64-bazaar-release.apk --out emulator-play-store
+          python3 tool/emulator_store_off.py --flavor bazaar --out emulator-play-store
       # Last, because it restarts adb as root and leaves it so.
       - name: Measure install size, install space and cold start
         # Runs after a failed smoke test too: the numbers are still wanted.
@@ -495,7 +510,9 @@ jobs:
         if: always()
         with:
           name: playthrough-api${{ matrix.api }}-${{ env.BUILD_SHA }}
-          path: emulator-play/
+          path: |
+            emulator-play/
+            emulator-play-store/
           if-no-files-found: warn
           retention-days: 14
 

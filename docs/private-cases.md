@@ -14,6 +14,7 @@ bundled_cases/access.json      optional: which cases this build locks
 engine.sha                     the public commit, 40 characters
 cases/<name>/                  pubspec.yaml, case.json, locales/, assets/, published.json
 saves/<case id>/               the save sets of the recorded versions
+ads.properties                 optional: the ad ids of the stores
 .github/workflows/cases.yml    from ci/cases.yml.example
 engine/                        checkout of the public repository, not committed
 ```
@@ -22,6 +23,9 @@ engine/                        checkout of the public repository, not committed
 A private case adds data, never code or build settings. Before it starts any
 tool, the script refuses:
 
+- an `ads.properties` with anything but comments and `bazaar.app=`,
+  `bazaar.rewarded=`, `myket.app=`, `myket.rewarded=` lines: both of a store or
+  neither, two different lower case UUIDs, no Adivery test id;
 - any `pubspec_overrides.yaml` on the private side. The script writes the one
   override itself, to `engine/app/`;
 - in `bundled_cases/`, anything but `pubspec.yaml` and `access.json`; in the
@@ -49,11 +53,16 @@ The `--apk` build is a **private preview** for testing, never a release of paid
 content: how cases are sold and delivered is not decided here.
 
 ## A store build
-For a case that is free to play. Commit `engine.sha`, `cases/`, `bundled_cases/`
+The store versions hold the ad SDK ([ADR 0004](adr/0004-case-unlock.md)). Commit
+`ads.properties` with your own ids if the build is to be signed, and `engine.sha`, `cases/`, `bundled_cases/`
 (with `access.json`, even if it locks nothing) and `saves/` first. Then:
 
     python3 engine/tool/private_cases.py . --store bazaar --build-number 5 --out ../bazaar
     python3 engine/tool/private_cases.py . --store myket --build-number 5 --out ../myket --compare ../bazaar
+
+The ids reach Gradle in the environment and are never printed. Without ids of a
+store its APKs hold a placeholder: the ad SDK never starts, a locked case cannot
+be opened, and signing refuses them.
 
 Each run does every check of the private run, `published.py check` and the store's
 rules for `access.json`, builds the two release APKs (ARM 32 and 64 bit) with the
@@ -61,12 +70,13 @@ command and APK checks of the public CI, and writes them, `sums.txt` and
 `symbols/` to a new folder outside `cases/`, `bundled_cases/`, `engine/` and
 `saves/`. Keep the symbols: they are needed to read a crash report. `--compare`
 refuses a build that does not hold the same id, version codes and case files as
-the other store's. A store that locks a case without a real ad provider is
+the other store's. A store without a real ad provider that locks a case is
 refused before anything is built.
 
 The APKs carry a throwaway signature. Each case must be recorded as below before
 [release signing](release-signing.md#a-build-with-private-cases), which takes the
-output folder and its `sums.txt`. Nothing here publishes anything.
+output folder and its `sums.txt`. It also wants every case but case 1 locked.
+Nothing here publishes anything.
 
 ## Recording a version
 Before a version reaches players, make its save set, then record it, committing
@@ -89,8 +99,9 @@ A recorded version never changes. Every later run replays all the sets in
 No file, or an empty `locked`, locks nothing, so older checkouts work unchanged.
 The script refuses a bad file, an id that is not bundled, another kind and
 locking case 1. A private preview is a mock build, so its "ad" is a
-stand-in screen with two buttons: watched to the end, or closed. No store flavor can lock a case until it has a real
-provider (`tool/check_access.py`).
+stand-in screen with two buttons: watched to the end, or closed. A store flavor
+may lock a case only if it has a real provider (`tool/check_access.py`): bazaar
+and myket do.
 
 ## What the private side may rely on
 | Item | Contract |

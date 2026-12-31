@@ -66,7 +66,7 @@ class CheckApkBillingTest(unittest.TestCase):
             self.assertTrue(self.run_check(make_dex(["La/B;"], [name])), name)
 
     def test_adtest_lets_the_two_store_app_names_through_and_no_more(self):
-        dex = make_dex(["La/B;"], list(checker.ADTEST_NAMES))
+        dex = make_dex(["La/B;"], list(checker.AD_SDK_NAMES))
         self.assertEqual(self.run_check(dex, adtest=True), [])
         self.assertTrue(self.run_check(dex))
         for name in (

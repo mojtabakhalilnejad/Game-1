@@ -429,8 +429,11 @@ class SourcesTest(unittest.TestCase):
         self.assertIn("\n  declined,\n", results)
 
     def test_the_probe_and_the_video_lines_are_the_native_sides(self):
-        sources = ROOT / "app/android/app/src/adtest/kotlin/ir/gameone/game_app"
-        probe = (sources / "AdVideoProbeActivity.kt").read_text(encoding="utf-8")
+        source_sets = ROOT / "app/android/app/src"
+        package = "kotlin/ir/gameone/game_app"
+        probe = (source_sets / "adtest" / package / "AdVideoProbeActivity.kt").read_text(
+            encoding="utf-8")
+        sources = source_sets / "ads" / package
         watch = (sources / "AdScreenWatch.kt").read_text(encoding="utf-8")
         impl = (sources / "StoreAdsImpl.kt").read_text(encoding="utf-8")
         self.assertEqual(adtest.PROBE, "ir.gameone.game_app." + "AdVideoProbeActivity")

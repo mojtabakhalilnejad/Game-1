@@ -6,16 +6,17 @@ Usage: check_apk_manifest.py {mock|bazaar|myket|adtest} [--private-test]
        APK [APK ...]
 
 Fails unless the package id is the flavor's, the app is neither debuggable nor
-testOnly, it requests and declares no permission but the one androidx adds for
-its own receivers (so no INTERNET and no billing), and no value names a store's
-app or SDK (in <queries> or anywhere else; the flavor marker alone excepted).
+testOnly, it requests and declares no permission but those listed here (never
+billing), and no value names a store's app or SDK outside the listed <queries>
+(the flavor marker alone excepted). mock may request and declare only the one
+permission androidx adds for its own receivers (so no INTERNET).
 The flavor marker must be there once and name the flavor asked for: bazaar and
 myket share their package id. The build commit must be there once,
 as 40 lowercase hex digits, and be SHA when --commit gives one: a build without
 --dart-define=GIT_SHA says "unknown" and fails. Output that cannot be read fails.
 
-adtest is the test build of the ad SDK (ADR 0004), no store. It alone must
-request INTERNET and ACCESS_NETWORK_STATE, and no other permission but
+bazaar, myket and adtest (no store: a test build) have the ad SDK (ADR 0004).
+They must request INTERNET and ACCESS_NETWORK_STATE, and no other permission but
 androidx's own (so no AD_ID, location or phone state). Nothing in it may be
 exported but MainActivity and androidx's profile receiver behind DUMP; the
 SDK's uninstall receiver, deep link activity and crash address must be gone;
@@ -56,7 +57,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 # The <meta-data> that the same manifest fills with the name of the Gradle flavor.
 FLAVOR_KEY = f"{ID}.STORE_FLAVOR"
 
-# For adtest only.
+# For the flavors with the ad SDK only.
+AD_SDK = ("bazaar", "myket", "adtest")
 NETWORK = ("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
 COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
 MAIN_ACTIVITY = f"{ID}.MainActivity"
@@ -187,8 +189,8 @@ def queried(elements, above):
     return problems, good
 
 
-def adtest_problems(elements, above):
-    """The rules of adtest alone, but its permissions and <queries>."""
+def ad_sdk_problems(elements, above):
+    """The rules of the flavors with the ad SDK, but permissions and <queries>."""
     problems = []
     names = [(e, a.get(android("name"))) for e, a in elements]
     for permission in NETWORK:
@@ -236,10 +238,10 @@ def problems_in(flavor, text, commit=None, private_test=False):
     package = PRIVATE_TEST if private_test else PACKAGES[flavor]
     allowed = ALLOWED.format(package)
     problems, in_queries = [], set()
-    if flavor == "adtest":
+    if flavor in AD_SDK:
         above = parents(text)
         problems, in_queries = queried(elements, above)
-        problems += adtest_problems(elements, above)
+        problems += ad_sdk_problems(elements, above)
     found = elements[0][1].get("package")
     if found != package:
         problems.append(f"package {found}, not {package}")
@@ -250,7 +252,7 @@ def problems_in(flavor, text, commit=None, private_test=False):
         # Also uses-permission-sdk-23 and any later kind of request.
         if element.startswith("uses-permission"):
             name = attributes.get(android("name"))
-            network = flavor == "adtest" and element == "uses-permission"
+            network = flavor in AD_SDK and element == "uses-permission"
             if name != allowed and not (network and name in NETWORK):
                 problems.append(f"requests permission {name}")
         if element.startswith("permission"):

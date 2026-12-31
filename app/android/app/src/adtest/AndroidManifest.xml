@@ -1,30 +1,7 @@
-<!-- What the Adivery SDK brings and the ad test build does not take (ADR 0004).
-     INTERNET and ACCESS_NETWORK_STATE stay. tool/check_apk_manifest.py pins
-     what the merged manifest may hold. -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission
-        android:name="com.google.android.gms.permission.AD_ID"
-        tools:node="remove" />
+<!-- The ad test build alone: the video view's regression test
+     (tool/emulator_adtest.py). The SDK's removals are in src/ads. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- The SDK reads this before it asks for Google's advertising id. -->
-        <meta-data
-            android:name="com.adivery.sdk.TRACK_ADVERTISING_ID"
-            android:value="false" />
-        <!-- Not read by the SDK's code (its crash reporter takes its address
-             from the server), so removing it does not switch that off. -->
-        <meta-data
-            android:name="com.adivery.sdk.sentry.dsn"
-            tools:node="remove" />
-        <!-- Exported; tells Adivery which apps were removed. -->
-        <receiver
-            android:name="com.adivery.sdk.core.UninstallReceiver"
-            tools:node="remove" />
-        <!-- Exported; opens any address another app or page hands it. -->
-        <activity
-            android:name="com.adivery.sdk.networks.adivery.DeepLinkActivity"
-            tools:node="remove" />
-        <!-- The video view's regression test (tool/emulator_adtest.py). -->
         <activity
             android:name=".AdVideoProbeActivity"
             android:exported="false"

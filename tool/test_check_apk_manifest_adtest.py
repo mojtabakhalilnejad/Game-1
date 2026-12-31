@@ -206,10 +206,40 @@ class AdTestManifestTest(unittest.TestCase):
     def test_the_recorded_manifest_passes(self):
         self.assertEqual(self.problems(RECORDED), [])
 
+    def store(self, flavor, text=RECORDED):
+        """[text] as the manifest of that store: its id and marker, no probe."""
+        text = text.replace("ir.gameone.game_app.adtest", checker.STORE_ID)
+        return text.replace('"adtest" (Raw: "adtest")', f'"{flavor}" (Raw: "{flavor}")')
+
+    def test_the_stores_have_the_same_exact_rules(self):
+        extras = (
+            (named("uses-permission", "com.google.android.gms.permission.AD_ID",
+                   indent=6), "requests permission"),
+            (named("receiver", "a.B", exported("true")), "exported <receiver> a.B"),
+            (named("activity", checker.REMOVED[1], exported("false")),
+             "must be removed"),
+        )
+        for flavor in ("bazaar", "myket"):
+            good = self.store(flavor)
+            self.assertEqual(checker.problems_in(flavor, good, SHA), [])
+            extra_query = named("package", "com.example.other")
+            bad = [(self.add(extra, None), said) for extra, said in extras]
+            bad.append((self.add(extra_query, QUERIES), "not listed"))
+            bad.append((removed_block(RECORDED, f'="{checker.TRACK}"'), "not false"))
+            for name in checker.NETWORK:
+                bad.append((removed_block(RECORDED, f'="{name}"'), "does not request"))
+            for text, said in bad:
+                problems = checker.problems_in(flavor, self.store(flavor, text), SHA)
+                self.assertTrue(any(said in p for p in problems), (said, problems))
+
     def test_it_is_no_other_flavor(self):
+        self.assertIn(
+            "android.permission.INTERNET",
+            " / ".join(checker.problems_in("mock", RECORDED)),
+        )
         for flavor in ("mock", "bazaar", "myket"):
             problems = " / ".join(checker.problems_in(flavor, RECORDED))
-            for expected in ("package", "android.permission.INTERNET", "built as"):
+            for expected in ("package", "built as"):
                 self.assertIn(expected, problems)
 
     def test_both_network_permissions_are_needed_and_no_other(self):
@@ -302,8 +332,12 @@ class AdTestManifestTest(unittest.TestCase):
         gradle = (app / "build.gradle.kts").read_text(encoding="utf-8")
         block = re.search(r'create\("adtest"\) \{(.*?)\n        \}', gradle, re.S)[1]
         self.assertIn('applicationIdSuffix = ".adtest"', block)
-        sdk = re.findall(r'"(\w+)"\("com\.adivery:sdk:([^"]+)"\)', gradle)
-        self.assertEqual(sdk, [("adtestImplementation", "4.10.1")])
+        sdk = re.findall(r'"com\.adivery:sdk:([^"]+)"', gradle)
+        # One declaration, for the three flavors, and the pin of the same file.
+        self.assertEqual(sdk, ["4.10.1", "4.10.1"])
+        self.assertIn('adFlavors.forEach { "${it}Implementation"(', gradle)
+        self.assertIn('val adFlavors = listOf("bazaar", "myket", "adtest")', gradle)
+        self.assertIn("src/ads/AndroidManifest.xml", gradle)
         self.assertIn(
             "61b4ac1cc21b6c6d04ec8c1d1a5f253e06654b5176d5f8eee6743e9233aad57f", gradle
         )
@@ -311,9 +345,14 @@ class AdTestManifestTest(unittest.TestCase):
             p.read_text(encoding="utf-8") for p in (app / "src").rglob("*.kt")
         )
         self.assertNotIn("setUserId", source)
-        for folder in ("main", "mock", "bazaar", "myket"):
+        for folder in ("main", "mock", "stores"):
             for path in (app / "src" / folder).rglob("*.kt"):
                 self.assertNotIn("adivery", path.read_text(encoding="utf-8").lower())
+        # Only adtest has the probe and its video.
+        for folder in ("main", "mock", "ads", "stores"):
+            for path in (app / "src" / folder).rglob("*"):
+                self.assertNotIn("Probe", path.name)
+                self.assertNotEqual(path.suffix, ".mp4")
 
 
 if __name__ == "__main__":

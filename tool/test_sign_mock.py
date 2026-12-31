@@ -119,6 +119,18 @@ if "xmltree" in sys.argv:
                                 ("value", "0x01010024", sha)):
         print('          A: %s%s(%s)="%s" (Raw: "%s")' % (android, name, number, value, value))
     built = marked or flavor
+    # What the ad SDK makes a store build hold (check_apk_manifest.py).
+    if flavor in ("bazaar", "myket"):
+        print('        E: meta-data (line=6)')
+        for name, number, value in (
+            ("name", "0x01010003", "com.adivery.sdk.TRACK_ADVERTISING_ID"),
+            ("value", "0x01010024", "false"),
+        ):
+            print('          A: %s%s(%s)="%s" (Raw: "%s")' % (android, name, number, value, value))
+        for name in ("INTERNET", "ACCESS_NETWORK_STATE"):
+            name = "android.permission." + name
+            print('    E: uses-permission (line=7)')
+            print('      A: %sname(0x01010003)="%s" (Raw: "%s")' % (android, name, name))
     print('        E: meta-data (line=5)')
     for name, number, value in (("name", "0x01010003", "ir.gameone.game_app.STORE_FLAVOR"),
                                 ("value", "0x01010024", built)):
@@ -416,6 +428,15 @@ class StoreFlavorTest(Fakes):
             # A store build does not keep the commit in libapp.so.
             make_apk(self.source / sign_mock.apk_name(abi, flavor),
                      files=[library(abi, "")])  # fmt: skip
+
+    def test_only_a_store_flavor_may_name_the_store_apps(self):
+        """The narrow exception of check_apk_billing.py, never for the mock."""
+        with mock.patch.object(
+            sign_mock.check_apk_billing, "check", return_value=[]
+        ) as check:
+            for flavor, ad_sdk in (("mock", False), ("bazaar", True), ("myket", True)):
+                sign_mock.check_apk_billing_of(pathlib.Path("a.apk"), flavor)
+                check.assert_called_with("a.apk", ad_sdk)
 
     def test_both_store_flavors_in_a_rehearsal(self):
         for flavor in ("bazaar", "myket"):

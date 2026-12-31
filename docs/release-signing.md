@@ -7,6 +7,13 @@ or publishes anything.
 The application id of both stores is `ir.baazistudio.lastvisit`. It cannot be
 changed after the first release.
 
+**Draft state: the ad SDK is in both store versions** ([ADR 0004](adr/0004-case-unlock.md)).
+The script now signs only a build that holds your own ad ids, so only
+[a build with private cases](#a-build-with-private-cases). **It refuses the
+APKs of CI**, which hold a placeholder: sections 4 and 5 below cannot be
+finished with them. `keep_symbols.py` also takes CI's ZIP files only, so it cannot
+keep the symbols of a build made on your computer yet.
+
 ## 1. Install (once)
 
 | What | Version | From |
@@ -173,13 +180,20 @@ and sign the files of a **new** build. If it says the two files do not hold the
 same cases, or that a case or `access.json` is not that of this copy, download
 again: both APKs from the same run, and the script of the same commit. It also
 says `FAIL` if the save set of a recorded version is missing or different, or if
-`access.json` locks a case while that store has no real ad provider yet.
+`access.json` locks a case while that store has no real ad provider. It also
+says `FAIL` if the ad ids of an APK are a placeholder, Adivery's test ids or not
+those of your `ads.properties`.
 
 ### A build with private cases
 
 `private_cases.py --store` ([private cases](private-cases.md#a-store-build)) builds
-one. Its cases must be free to play: a locked case is refused until the store has
-an approved ad provider. Sign its output folder, with `sums.txt` as `--checksums`
+one, for `bazaar` or `myket`. For signing:
+
+- `ads.properties` in the private folder must hold the store's two ids, committed
+  before the build. Adivery gives them to you; they never go into this repository.
+- `access.json` must lock every case but case 1, which is never locked.
+
+Sign its output folder, with `sums.txt` as `--checksums`, `--flavor` of the store
 and one more option:
 
     --private PRIVATE_FOLDER

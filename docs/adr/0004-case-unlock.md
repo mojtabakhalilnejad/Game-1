@@ -6,7 +6,8 @@ Status: proposed.
 The owner decided: case 1 is free without ads; another bundled case can be
 locked and is opened, for good on this phone, by watching one rewarded ad to the
 end. The first step had the contract and a mock only: no SDK, no internet
-permission, no payment. A real SDK is now tried in a test build (below).
+permission, no payment. A real SDK is now tried in a test build, and put in the
+two store flavors as a draft that cannot be signed without real ids (below).
 
 - **What is locked** is `access.json` in `packages/bundled_cases`. It belongs to
   the build, not to a case, so it changes no case version, rubric or save.
@@ -31,8 +32,8 @@ permission, no payment. A real SDK is now tried in a test build (below).
   cases unlocked or played before open, and the others show a problem. That
   includes case 1 on a new install, because the engine has no notion of a free
   case and guessing could unlock a locked one.
-- **Store builds cannot lock** until their flavor has a real provider
-  (`tool/check_access.py`). The mock flavor's provider is a stand-in screen
+- **A store build may lock only if its flavor has a real provider**
+  (`tool/check_access.py`): bazaar and myket, in the draft below. The mock flavor's provider is a stand-in screen
   that says it is not an ad, chosen only in `app/lib/access/ads.dart`; the fake
   provider is for tests.
 
@@ -44,12 +45,12 @@ permission, no payment. A real SDK is now tried in a test build (below).
 - A real ad SDK needs the internet permission, a privacy notice and the owner's
   approval, in a later decision.
 
-## Adivery, in a test build only
+## Adivery, in the test build
 The owner approved Adivery for a test. Flavor `adtest` (`ir.gameone.game_app.adtest`)
 is no store build: debug-signed, Adivery's published test ids, never published
-(`tool/sign_release.py` refuses it), no account and no cost. mock, bazaar and myket
-have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
-`tool/check_apk_manifest.py`). It may lock cases like the mock.
+(`tool/sign_release.py` refuses it), no account and no cost. mock has no ad SDK
+and no internet permission. It may lock cases like the mock. What follows about
+the SDK holds for bazaar and myket too.
 
 - `com.adivery:sdk:4.10.1` directly, not its Flutter plugin, which would be in every
   flavor. Its file and what it adds are pinned by SHA-256 in the Gradle build.
@@ -92,12 +93,28 @@ have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
   consent sheet says so; declining later in the same run shows no new ad but does
   not stop the SDK.
 
-Open before any store build: consent wording and the installed-app list, the crash
-reporter, the privacy notice and store text, the Myket and Bazaar rules, and real
-ids. Store flavors stay without a provider.
+## Adivery, in the store flavors: a draft
+Not approved for release: no real id, no merge, no production build.
 
-## Before a real provider
-For a store flavor nothing is chosen or installed. All of it needs the owner's approval first.
+- bazaar and myket share adtest's SDK, pins, manifest removals and native code
+  (`app/android/app/src/ads/`). Both have INTERNET and ACCESS_NETWORK_STATE. The
+  probe, its video and the test panel stay in adtest.
+- Each store's app id and rewarded placement are build inputs from
+  `ads.properties` of the private folder ([private cases](../private-cases.md)),
+  never part of this repository. Without them the APK holds a placeholder with
+  which nothing of the SDK runs.
+- `tool/sign_release.py` refuses a placeholder, a test id, other ids than the
+  file's, and a private build that does not lock every case but case 1.
+- So the APKs of public CI cannot be signed, also one with case 1 alone.
+- The SDK starts only after the player accepts an ad for a locked case. A build
+  that locks nothing never starts it, but it has the internet permission.
+
+Open before any release: consent wording and the installed-app list, the crash
+reporter, the privacy notice and store text, the Myket and Bazaar rules, real
+ids, and the checks on a real phone.
+
+## Before a release with a real provider
+The draft above is not approval. All of this needs the owner's approval first.
 
 - One network only, pinned to an exact version. No user id, profile data, location
   or phone state goes to it. The merged manifest is checked for every permission.

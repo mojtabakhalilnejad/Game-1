@@ -1,5 +1,5 @@
-/// Adivery's rewarded ad, over a channel to the native side. Only the test
-/// flavor uses it so far. Ask for consent before [AdiveryAds.show]: see
+/// Adivery's rewarded ad, over a channel to the native side, for the flavors
+/// with the SDK (`ads.dart`). Ask for consent before [AdiveryAds.show]: see
 /// `ConsentAds`.
 library;
 

@@ -1,0 +1,29 @@
+<!-- What the Adivery SDK brings and no build takes (ADR 0004), added to
+     bazaar, myket and adtest by build.gradle.kts. INTERNET and
+     ACCESS_NETWORK_STATE stay. tool/check_apk_manifest.py pins what the merged
+     manifest may hold. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission
+        android:name="com.google.android.gms.permission.AD_ID"
+        tools:node="remove" />
+    <application>
+        <!-- The SDK reads this before it asks for Google's advertising id. -->
+        <meta-data
+            android:name="com.adivery.sdk.TRACK_ADVERTISING_ID"
+            android:value="false" />
+        <!-- Not read by the SDK's code (its crash reporter takes its address
+             from the server), so removing it does not switch that off. -->
+        <meta-data
+            android:name="com.adivery.sdk.sentry.dsn"
+            tools:node="remove" />
+        <!-- Exported; tells Adivery which apps were removed. -->
+        <receiver
+            android:name="com.adivery.sdk.core.UninstallReceiver"
+            tools:node="remove" />
+        <!-- Exported; opens any address another app or page hands it. -->
+        <activity
+            android:name="com.adivery.sdk.networks.adivery.DeepLinkActivity"
+            tools:node="remove" />
+    </application>
+</manifest>

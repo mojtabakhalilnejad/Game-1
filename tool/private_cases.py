@@ -26,6 +26,10 @@ tool/sign_release.py --private. --compare names the --out of the other store:
 both must hold the same cases, files and version codes. app/pubspec.lock and the
 override are put back.
 
+PRIVATE_DIR/ads.properties, optional and committed, names the ad ids of each
+store: bazaar.app=ID, bazaar.rewarded=ID and the same for myket. Without them a
+store build holds a placeholder that never reaches the ad SDK. No id is printed.
+
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 
 The output names private cases. Never run this where logs are public.
@@ -41,6 +45,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import check_apk_ads
 
 OVERRIDES = "app/pubspec_overrides.yaml"
 LOCK = "app/pubspec.lock"
@@ -64,14 +70,19 @@ STORE_ABIS = {"armeabi-v7a": "android-arm", "arm64-v8a": "android-arm64"}
 # The APK checks of android.yml on a store flavor (checked by the test), each
 # with its options before the APKs.
 STORE_CHECKS = (
-    ("check_apk_billing.py", ()),
+    ("check_apk_billing.py", ("--ad-sdk",)),
     ("check_apk_manifest.py", ("{flavor}", "--commit", "{commit}")),
     ("check_apk_launcher.py", ("{flavor}",)),
     ("check_apk_cases.py", ("{cases}",)),
     ("check_apk_stand_in.py", ("{flavor}",)),
-    ("check_apk_ads.py", ("{flavor}",)),
+    ("check_apk_ads.py", ("{flavor}", "{ids}")),
     ("check_apk_native.py", ("--libs", "compressed")),
 )
+# The ad ids of the stores, in the private folder; optional (read_ids).
+ADS = "ads.properties"
+# app/android/app/build.gradle.kts takes "app:rewarded" from this (checked by the
+# test).
+ADS_ENV = "GAMEONE_AD_IDS_{}"
 # Bytes of one APK file, as .github/workflows/android.yml.
 DOWNLOAD_LIMIT = 20_000_000
 
@@ -247,6 +258,7 @@ def check_data(private):
         cases[name] = folder
     if not cases:
         raise Failed("no case in cases/")
+    read_ad_ids(private)
 
     listed = private / "bundled_cases"
     files = list(data_files(listed))
@@ -272,6 +284,16 @@ def check_data(private):
         raise Failed(f"bundled_cases must list case 1 and every folder of cases/, "
                      f"each by its path; wrong: {', '.join(wrong)}")
     return cases
+
+
+def read_ad_ids(private):
+    """{flavor: (app, rewarded)} of the private folder's ads.properties."""
+    if not os.path.lexists(private / ADS):
+        return {}
+    try:
+        return check_apk_ads.read_ids(private / ADS)
+    except ValueError as error:
+        raise Failed(str(error)) from None
 
 
 def check_access_file(private, cases):
@@ -467,10 +489,20 @@ def build_store(private, app, cases, flavor, number, commit, out, compare):
     engine = private / "engine"
     outputs = app / "build/app/outputs/flutter-apk"
     symbols = app / "build/symbols"
-    # Nothing of an earlier build may be taken for this one.
-    shutil.rmtree(outputs, ignore_errors=True)
-    shutil.rmtree(symbols, ignore_errors=True)
-    env = {k: v for k, v in os.environ.items() if k != "UNCOMPRESSED_NATIVE_LIBS"}
+    # Nothing of an earlier build may be taken for this one. All of it goes: a
+    # step that Gradle or Flutter holds to be up to date writes no symbols again.
+    for stale in (app / "build", app / ".dart_tool/flutter_build"):
+        shutil.rmtree(stale, ignore_errors=True)
+    # The ids are those of this folder or none: never what the shell had.
+    scrubbed = {"UNCOMPRESSED_NATIVE_LIBS",
+                *(ADS_ENV.format(name.upper()) for name in STORES)}
+    env = {k: v for k, v in os.environ.items() if k not in scrubbed}
+    ids = read_ad_ids(private).get(flavor)
+    if ids:
+        env[ADS_ENV.format(flavor.upper())] = ":".join(ids)
+    else:
+        print(f"{ADS} names no ids of {flavor}: the APKs get the placeholder, "
+              "which sign_release.py refuses")
     run(
         ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", flavor,
          "--split-per-abi", f"--target-platform={','.join(STORE_ABIS.values())}",
@@ -497,6 +529,9 @@ def build_store(private, app, cases, flavor, number, commit, out, compare):
         for option in options:
             if option == "{cases}":
                 arguments += bundled
+            elif option == "{ids}":
+                if (private / ADS).is_file():
+                    arguments += ["--ids", private / ADS]
             else:
                 arguments.append(option.format(flavor=flavor, commit=commit))
         run([sys.executable, engine / "tool" / script, *arguments, *apks], app)

@@ -200,10 +200,10 @@ void main() {
       );
     });
 
-    test('has the fake in the mock flavor only', () {
+    test('has the stand-in in the mock flavor only', () {
       expect(rewardedAds(mock: true), isA<StandInAds>());
       expect(rewardedAds(mock: false), isA<NoRewardedAds>());
-      expect(realAdFlavors, isEmpty);
+      expect(realAdFlavors, {'bazaar', 'myket'});
     });
   });
 }

@@ -334,7 +334,7 @@ def sign(source, out, work, flavor="mock", rehearsal=False):
     apksigner = build_tool("apksigner")
     number, sha = build_number(), build_sha()
     for abi, apk in apks.items():
-        check_apk_billing_of(apk)
+        check_apk_billing_of(apk, flavor)
         check_identity(apk, abi, number, sha, flavor)
     try:
         key = base64.b64decode("".join(encoded.split()), validate=True)
@@ -378,9 +378,10 @@ def sign(source, out, work, flavor="mock", rehearsal=False):
             signal.signal(number, handler)
 
 
-def check_apk_billing_of(apk):
-    """Only an APK without any store's billing SDK is ever signed."""
-    problems = check_apk_billing.check(str(apk))
+def check_apk_billing_of(apk, flavor):
+    """Only an APK without any store's billing SDK is ever signed. The ad SDK of
+    a store flavor names the two store apps (check_apk_billing.py)."""
+    problems = check_apk_billing.check(str(apk), flavor != "mock")
     if problems:
         raise Failed(f"{apk.name}: {'; '.join(problems)}")
 

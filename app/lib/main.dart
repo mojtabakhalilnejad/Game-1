@@ -62,7 +62,7 @@ class MainApp extends StatelessWidget {
       home: HomeScreen(
         load: load,
         footer: adTest
-            ? AdTestPanel(ads: adTestAds)
+            ? AdTestPanel(ads: sdkAds)
             : developerTools
             ? DeveloperEntry(platform: platform)
             : null,

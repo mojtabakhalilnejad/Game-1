@@ -46,6 +46,18 @@ void main() {
     expect(unmockedAds(), isA<NoRewardedAds>());
   });
 
+  test('bazaar, myket and adtest have the SDK, and nothing else does', () {
+    expect(realAdFlavors, {'bazaar', 'myket'});
+    for (final flavor in realAdFlavors) {
+      expect(unmockedAds(adTest: false, flavor: flavor), same(sdkAds));
+    }
+    expect(unmockedAds(adTest: true), same(sdkAds));
+    for (final flavor in ['mock', 'other', null]) {
+      expect(unmockedAds(adTest: false, flavor: flavor), isA<NoRewardedAds>());
+    }
+    expect(native.calls, isEmpty);
+  });
+
   test('loaded, shown, closed with a reward: earned', () async {
     final result = await run(() async {
       expect(ads.fetching.value, isTrue);

@@ -11,6 +11,7 @@ import unittest
 import zipfile
 from unittest import mock
 
+import check_apk_ads
 import private_cases
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -97,6 +98,9 @@ if {tool!r} == "flutter" and sys.argv[1] == "build" and flavor != "mock":
     out.mkdir(parents=True)
     with open({log!r}, "a") as log:
         log.write(f"uncompressed={{os.environ.get('UNCOMPRESSED_NATIVE_LIBS')}}\\n")
+        for store in ("BAZAAR", "MYKET"):
+            ids = os.environ.get(f"GAMEONE_AD_IDS_{{store}}")
+            log.write(f"ids {{store}}={{ids}}\\n")
     where = pathlib.Path(
         next(a for a in sys.argv if a.startswith("--split-debug-info=")).split("=", 1)[1]
     )
@@ -418,6 +422,55 @@ class StoreTest(Private):
         code, output, _ = self.build(store="myket")
         self.assertEqual(code, 0, output)
 
+    IDS = ("11111111-2222-3333-4444-555555555555",
+           "66666666-7777-8888-9999-000000000000")
+
+    def properties(self, *stores, ids=IDS):
+        self.write("ads.properties", "".join(
+            f"{s}.app={ids[0]}\n{s}.rewarded={ids[1]}\n" for s in stores))
+        self.commit(self.private)
+
+    def test_the_ids_go_to_gradle_and_the_check_and_are_never_printed(self):
+        self.properties("bazaar")
+        code, output, calls = self.build(extra_env={
+            "GAMEONE_AD_IDS_BAZAAR": "from:the-shell",
+            "GAMEONE_AD_IDS_MYKET": "from:the-shell",
+        })
+        self.assertEqual(code, 0, output)
+        ran = calls.splitlines()
+        self.assertIn(f"ids BAZAAR={':'.join(self.IDS)}", ran)
+        self.assertIn("ids MYKET=None", ran)
+        (ads,) = [x for x in ran if x.startswith("check_apk_ads.py")]
+        self.assertIn(
+            f"check_apk_ads.py bazaar --ids {self.private / 'ads.properties'} ", ads)
+        self.assertIn("check_apk_billing.py --ad-sdk ", calls)
+        self.assertNotIn("placeholder", output)
+        for value in self.IDS:
+            self.assertNotIn(value, output)
+
+    def test_without_ids_of_the_store_it_is_the_placeholder(self):
+        for stores in ((), ("myket",)):
+            if stores:
+                self.properties(*stores)
+            shutil.rmtree(self.out, ignore_errors=True)
+            code, output, calls = self.build(
+                extra_env={"GAMEONE_AD_IDS_BAZAAR": "from:the-shell"})
+            self.assertEqual(code, 0, output)
+            self.assertIn("ids BAZAAR=None", calls.splitlines())
+            self.assertIn("the APKs get the placeholder", output)
+
+    def test_a_bad_ids_file_stops_before_any_tool(self):
+        for ids, why in (
+            (("NO-AD-ID", self.IDS[1]), "not an id"),
+            ((check_apk_ads.TEST_IDS[0], self.IDS[1]), "a test id"),
+        ):
+            self.properties("bazaar", ids=ids)
+            self.log.unlink(missing_ok=True)
+            code, output, calls = self.build()
+            self.assertEqual((code, calls), (1, ""), output)
+            self.assertIn(why, output)
+            self.assertNotIn(ids[0], output)
+
     def test_the_folder_is_committed_with_its_access_file(self):
         self.write("cases/example/locales/fa.json", '{"a": "b"}')
         self.refused("not as committed")
@@ -443,6 +496,20 @@ class StoreTest(Private):
     def test_exactly_the_two_apks_within_the_limit(self):
         self.refused("over the download limit", built=True, apk_bytes=20_000_001)
         self.refused("expected exactly", built=True, extra_env={"EXTRA_APK": "1"})
+
+    def test_nothing_of_an_earlier_build_is_kept(self):
+        app = self.private / "engine/app"
+        # Ignored by the real repository's .gitignore.
+        exclude = self.private / "engine/.git/info/exclude"
+        exclude.write_text(".dart_tool/\nbuild/\n")
+        stale = [app / "build/app/intermediates/x", app / ".dart_tool/flutter_build/x"]
+        for path in stale:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        code, output, _ = self.build()
+        self.assertEqual(code, 0, output)
+        for path in stale:
+            self.assertFalse(path.exists(), path)
 
     def test_every_apk_has_its_symbols(self):
         self.refused("expected 2 symbol files, found 1", built=True,

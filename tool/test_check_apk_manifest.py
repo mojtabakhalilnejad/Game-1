@@ -11,7 +11,8 @@ import check_apk_manifest as checker
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # aapt2 36.0.0 `dump xmltree --file AndroidManifest.xml` of a bazaar release
-# APK (arm64-v8a), cut after MainActivity's launcher filter.
+# APK (arm64-v8a), cut after MainActivity's launcher filter. The two network
+# permissions and TRACK_ADVERTISING_ID came with the ad SDK.
 RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
   E: manifest (line=2)
     A: http://schemas.android.com/apk/res/android:versionCode(0x0101021b)=2001
@@ -30,6 +31,10 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
                 A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.PROCESS_TEXT" (Raw: "android.intent.action.PROCESS_TEXT")
               E: data (line=21)
                 A: http://schemas.android.com/apk/res/android:mimeType(0x01010026)="text/plain" (Raw: "text/plain")
+      E: uses-permission (line=23)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.INTERNET" (Raw: "android.permission.INTERNET")
+      E: uses-permission (line=24)
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.permission.ACCESS_NETWORK_STATE" (Raw: "android.permission.ACCESS_NETWORK_STATE")
       E: permission (line=25)
         A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
@@ -58,6 +63,9 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.action.MAIN" (Raw: "android.intent.action.MAIN")
                   E: category (line=60)
                     A: http://schemas.android.com/apk/res/android:name(0x01010003)="android.intent.category.LAUNCHER" (Raw: "android.intent.category.LAUNCHER")
+          E: meta-data (line=63)
+            A: http://schemas.android.com/apk/res/android:name(0x01010003)="com.adivery.sdk.TRACK_ADVERTISING_ID" (Raw: "com.adivery.sdk.TRACK_ADVERTISING_ID")
+            A: http://schemas.android.com/apk/res/android:value(0x01010024)=false
           E: meta-data (line=65)
             A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.BUILD_COMMIT" (Raw: "ir.gameone.game_app.BUILD_COMMIT")
             A: http://schemas.android.com/apk/res/android:value(0x01010024)="0123456789abcdef0123456789abcdef01234567" (Raw: "0123456789abcdef0123456789abcdef01234567")
@@ -79,6 +87,22 @@ def marker(flavor):
 # As recorded, before the marker existed: the manifest of an older APK.
 UNMARKED = RECORDED
 RECORDED = UNMARKED + marker("bazaar")
+
+
+def without_sdk(text):
+    """[text] without what the ad SDK adds: what a mock manifest holds."""
+    text = re.sub(r" *E: uses-permission \(line=2[34]\)\n.*\n", "", text)
+    return re.sub(r" *E: meta-data \(line=63\)\n.*\n.*\n", "", text)
+
+
+def as_mock(package=None):
+    """RECORDED as the manifest of a mock APK, by default with the mock id."""
+    package = package or checker.PACKAGES["mock"]
+    return (
+        without_sdk(marked("mock"))
+        .replace(checker.STORE_ID + ".DYNAMIC", package + ".DYNAMIC")
+        .replace(f'"{checker.STORE_ID}"', f'"{package}"')
+    )
 
 
 def marked(flavor, text=None):
@@ -166,33 +190,21 @@ class CheckApkManifestTest(unittest.TestCase):
             self.assertIn('manifestPlaceholders["storeFlavor"] = name', block[1])
 
     def test_the_mock_id_has_its_suffix(self):
-        text = RECORDED.replace("ir.baazistudio.lastvisit.DYNAMIC", "x.DYNAMIC")
-        text = text.replace('"ir.baazistudio.lastvisit"', '"ir.gameone.game_app.mock"')
-        text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
-        text = marked("mock", text)
-        self.assertEqual(checker.problems_in("mock", text), [])
-
-    def mock_apk(self, package):
-        """RECORDED as the manifest of a mock APK with this id."""
-        return (
-            marked("mock")
-            .replace(checker.STORE_ID + ".DYNAMIC", package + ".DYNAMIC")
-            .replace(f'"{checker.STORE_ID}"', f'"{package}"')
-        )
+        self.assertEqual(checker.problems_in("mock", as_mock()), [])
 
     def test_the_private_test_id_passes_only_with_its_option(self):
-        private = self.mock_apk(checker.PRIVATE_TEST)
+        private = as_mock(checker.PRIVATE_TEST)
         self.assertEqual(
             checker.problems_in("mock", private, SHA, private_test=True), []
         )
         for flavor in checker.PACKAGES:
             self.assert_fails(private, "package", flavor=flavor)
         # The option accepts that id alone: not the public mock app.
-        public = self.mock_apk(checker.PACKAGES["mock"])
+        public = as_mock(checker.PACKAGES["mock"])
         self.assertTrue(checker.problems_in("mock", public, private_test=True))
 
     def test_the_private_test_option_of_main(self):
-        private = self.mock_apk(checker.PRIVATE_TEST)
+        private = as_mock(checker.PRIVATE_TEST)
         with contextlib.redirect_stderr(io.StringIO()):
             for argv in (["bazaar", "--private-test", "a.apk"],
                          ["myket", "--private-test", "a.apk"],
@@ -223,20 +235,32 @@ class CheckApkManifestTest(unittest.TestCase):
         )
 
     def test_internet_fails_however_it_is_requested(self):
+        mock_text = as_mock()
         for element in ("uses-permission", "uses-permission-sdk-23"):
+            request = permission_request("android.permission.INTERNET", element)
             self.assert_fails(
-                with_lines(permission_request("android.permission.INTERNET", element)),
-                "requests permission android.permission.INTERNET",
+                mock_text.replace(APP, request + APP),
+                "requests permission android.permission.INTERNET", "mock",
             )
+        # A store flavor has the two network permissions, asked the usual way.
+        self.assert_fails(
+            with_lines(permission_request(
+                "android.permission.INTERNET", "uses-permission-sdk-23")),
+            "requests permission android.permission.INTERNET",
+        )
 
     def test_billing_and_other_permissions_fail(self):
         for name in (
             "com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR",
             "ir.mservices.market.BILLING",
             "com.android.vending.BILLING",
-            "android.permission.ACCESS_NETWORK_STATE",
+            "com.google.android.gms.permission.AD_ID",
         ):
             self.assert_fails(with_lines(permission_request(name)), name)
+        network = "android.permission.ACCESS_NETWORK_STATE"
+        self.assert_fails(
+            as_mock().replace(APP, permission_request(network) + APP), network, "mock"
+        )
 
     def test_a_request_without_a_name_fails(self):
         self.assert_fails(
@@ -289,11 +313,11 @@ class CheckApkManifestTest(unittest.TestCase):
         for space in ("", "http://example.invalid/x:", "android:"):
             plain = f'        A: {space}name="{own}" (Raw: "{own}")\n'
             # It cannot hide the android one ...
-            request = permission_request("android.permission.INTERNET")
+            request = permission_request("android.permission.CAMERA")
             for text in (request + plain, request.replace("\n", f"\n{plain}", 1)):
                 self.assert_fails(
                     with_lines(text),
-                    "requests permission android.permission.INTERNET",
+                    "requests permission android.permission.CAMERA",
                 )
             # ... nor stand in for it.
             self.assert_fails(

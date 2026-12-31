@@ -5,7 +5,8 @@ import android.app.Activity
 /**
  * The only seam between the app and an ad SDK (ADR 0004). Each flavor source
  * set holds one `StoreAdsImpl`, made with the function that sends an event to
- * Dart. Only the adtest flavor has an SDK. All calls are on the main thread.
+ * Dart. bazaar, myket and adtest have an SDK, mock has none. All calls are on the
+ * main thread.
  *
  * An attempt is one rewarded ad, numbered by Dart. The events are `loaded`,
  * `shown`, `closed` (with `rewarded`) and `error` (with `reason`), each with
