@@ -7,8 +7,9 @@ whatever the umask. On Windows nothing is protected and the access list is not
 read: the owner has to say that they checked it (--private-folder-checked).
 
 Refused: an existing path; a symlink on the way (but one of root directly in /,
-as macOS has /tmp and /var); a parent that others may write to, unless it is the
-user's own or sticky like /tmp; a git folder; a folder named as a synced or
+as macOS has /tmp and /var); a parent that others may write to, even the user's
+own, unless it is sticky like /tmp; a parent of another user but root: both could
+swap the folder; a git folder; a folder named as a synced or
 shared one. A folder synced under another name (iCloud's Desktop and Documents,
 a renamed Dropbox) is not recognised.
 """
@@ -25,6 +26,7 @@ SYNCED_NAMES = (
     "mobile documents", "icloud drive", "iclouddrive", "cloudstorage",
     "my drive", "public",
 )
+ROOT_UID = 0
 
 
 class Refused(Exception):
@@ -91,10 +93,13 @@ def check(out, checked=False):
             if not folder.exists():
                 continue
             found = folder.stat()
-            if (found.st_mode & 0o022 and found.st_uid != os.geteuid()
-                    and not found.st_mode & stat.S_ISVTX):
-                raise Refused(f"others can write to {folder}, which is not yours: "
-                              "name a folder of your own")
+            if found.st_uid not in (ROOT_UID, os.geteuid()):
+                raise Refused(f"{folder} belongs to another user, who could "
+                              "replace what is in it: name a folder of your own")
+            # Sticky: nobody can rename or remove what is another's in it.
+            if found.st_mode & 0o022 and not found.st_mode & stat.S_ISVTX:
+                raise Refused(f"others can write to {folder} and replace what is "
+                              f"in it: chmod go-w {folder}, or name another folder")
     return resolved
 
 

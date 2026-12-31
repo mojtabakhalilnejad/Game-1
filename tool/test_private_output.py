@@ -161,18 +161,30 @@ class CheckTest(Folder):
     def test_a_parent_others_write_to(self):
         parent = self.dir / "open"
         parent.mkdir()
-        other = mock.patch.object(os, "geteuid", return_value=os.geteuid() + 1)
-        for mode in (0o777, 0o770, 0o702):
+        # One's own too: writing to it is enough to rename what it holds.
+        for mode in (0o777, 0o770, 0o702, 0o720):
             parent.chmod(mode)
-            with other:
-                self.refused(parent / "out", "others can write")
-                self.refused(parent / "a/out", "others can write")
-            # One's own.
+            self.refused(parent / "out", "others can write")
+            self.refused(parent / "a/out", "others can write")
+        # Sticky, as /tmp; and closed.
+        for mode in (0o1777, 0o755, 0o700):
+            parent.chmod(mode)
             private_output.check(parent / "out")
-        # Sticky, as /tmp.
-        parent.chmod(0o1777)
-        with other:
-            private_output.check(parent / "out")
+
+    @unittest.skipUnless(POSIX, "Unix permissions")
+    def test_a_parent_of_another_user(self):
+        parent = self.dir / "other"
+        parent.mkdir(mode=0o755)
+        owner = parent.stat().st_uid
+        with mock.patch.object(private_output, "ROOT_UID", owner):
+            with mock.patch.object(os, "geteuid", return_value=owner + 1):
+                private_output.check(parent / "out")
+        # Sticky does not bind the owner of the folder.
+        for mode in (0o755, 0o1777):
+            parent.chmod(mode)
+            with mock.patch.object(private_output, "ROOT_UID", -1), \
+                    mock.patch.object(os, "geteuid", return_value=owner + 1):
+                self.refused(parent / "out", "belongs to another user")
 
     def test_windows_needs_the_owners_word(self):
         with mock.patch.object(private_output, "windows", return_value=True):

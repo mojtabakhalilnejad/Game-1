@@ -80,8 +80,9 @@ from `--store` here and from `sign_release.py --private`.
 
 - **macOS and Linux:** the script makes the `--out` folder `0700` and its files
   `0600`, whatever your umask. It refuses an existing `--out`, a symlink on the
-  way (the system's own `/tmp` and `/var` of macOS are fine), a parent that
-  others may write to unless it is yours or sticky, any git folder, and folders
+  way (the system's own `/tmp` and `/var` of macOS are fine), a parent
+  that others may write to (even your own: `chmod go-w` fixes it; a sticky one
+  like `/tmp` is fine) or that belongs to another user, any git folder, and folders
   named Dropbox, OneDrive, Google Drive, iCloud Drive, Mobile Documents,
   CloudStorage, My Drive, Public or `/Users/Shared`. It **cannot recognise** a
   folder synced under another name, such as Desktop or Documents with iCloud:
