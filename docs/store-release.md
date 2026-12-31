@@ -76,7 +76,7 @@ run on a real device unless it says so.
 | Debug symbols of that run kept outside CI | Owner | waiting for owner |
 | Save test on the store flavor (work 4) | Engineer, owner's phone | waiting for test |
 | [2 GB Android 7 or 8 phone](testing/release-devices.md) (ADR 0001 check 2) | Owner borrows one | waiting for test |
-| [16 KB pages](testing/release-devices.md), run on a system | Engineer | waiting for test |
+| [16 KB pages](testing/release-devices.md), run on an emulator (`page-16k`), for the release commit | Engineer | passed at `a93cb77b`; repeat for the release commit |
 | Playtest by about 5 new people (work 6) | Owner | waiting for test |
 | Review of the exact commit | Dot | waiting for test |
 | Approval of the exact files by SHA-256, then upload | Owner | waiting for owner |
