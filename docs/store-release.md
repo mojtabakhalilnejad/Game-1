@@ -107,6 +107,17 @@ These rows were given by our reviewer. We have not read the contract. **Check ea
 - Adivery's behaviour comes from reading SDK 4.10.1 and its policy [7]. It was not measured in our final build. The purposes, servers, TLS and contact address come from our reviewer's reading of the policy on 31 December 2026.
 - The states of the pull requests and panels are as reported on 31 December 2026.
 
+## Myket's panel contract, if ads are added
+Rows our reviewer gave from the contract in Myket's panel. To be checked with the
+current contract before any store build with ads.
+
+| Row | What it asks |
+|---|---|
+| 6.9 | Payments for digital services go through Myket, if an ad or content leads to buying them. A reward for watching an ad is not a purchase. |
+| 6.10 | Only the permissions that are needed, and clear notice and consent for personal data. |
+| 6.20 | The electronic id of digital content from the Ministry of Culture. |
+| 6.22 | Updates on Myket at the same time as on other stores, or before. |
+
 ## Sources
 1. [Package name](https://developers.cafebazaar.ir/en/guidelines/build-app/package-name)
 2. [Several packages in one release](https://developers.cafebazaar.ir/en/guidelines/features/device-specification)

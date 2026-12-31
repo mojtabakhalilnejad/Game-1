@@ -20,7 +20,24 @@ import zipfile
 import zlib
 from unittest import mock
 
+import check_apk_ads
 import sign_release
+from test_check_apk_billing import make_dex
+
+# The check itself, for the tests that do not replace it.
+ADS_CHECK = check_apk_ads.check
+# Invented ad ids of a private folder.
+AD_IDS = ("11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000")
+
+
+def ads_dex(ids):
+    """A dex with the ad SDK and the id string of [ids]."""
+    return make_dex([check_apk_ads.SDK_CLASS], [check_apk_ads.packed(ids)])
+
+
+def ads_file(ids=AD_IDS, store="bazaar"):
+    return f"{store}.app={ids[0]}\n{store}.rewarded={ids[1]}\n".encode()
+
 
 # What the fake keytool exports, and its fingerprint.
 KEY = "a test certificate"
@@ -41,6 +58,8 @@ FILES = {
 SECOND = {"case.json": b'{"case": {"id": "two", "version": "0.1.0"}}'}
 ACCESS = f"{PACKAGES}bundled_cases/access.json"
 OPEN = b'{"access_version": 1, "locked": {}}\n'
+# What a private build locks: every case but case 1.
+LOCKED = b'{"access_version": 1, "locked": {"invented-two": "rewarded_ad"}}\n'
 
 
 def make_ads(top, real=""):
@@ -225,7 +244,11 @@ class Fakes(unittest.TestCase):
                 sign_release, "keytool", return_value=str(self.tools / "keytool")
             ),
         ]
-        for module in ("check_apk_manifest", "check_apk_billing", "check_apk_native"):
+        patches.append(
+            mock.patch.object(sign_release.check_apk_stand_in, "markers", return_value={})
+        )
+        for module in ("check_apk_manifest", "check_apk_billing", "check_apk_native",
+                       "check_apk_ads", "check_apk_stand_in"):
             patches.append(
                 mock.patch.object(
                     getattr(sign_release, module), "check", return_value=[]
@@ -454,6 +477,8 @@ class SignReleaseTest(Fakes):
         self.apk(ARM64)
         self.refused("40-character", commit=SHA[:7])
         self.refused("mock package", package=PACKAGE + ".mock")
+        # The test build of the ad SDK: refused by name, whatever it holds.
+        self.refused("an .adtest one", package=PACKAGE + ".adtest")
         # The private test build: refused by name, and by its manifest package.
         private = PACKAGE + ".mock.privatetest"
         self.refused("mock package", package=private)
@@ -942,6 +967,8 @@ class PrivateTest(Fakes):
 
     def setUp(self):
         super().setUp()
+        self.out.parent.mkdir()  # sign_release.py makes none for private cases
+        make_ads(self.dir, "'bazaar'")
         one = "case_nilan_folio"
         self.one = {"case.json": b'{"case": {"id": "one", "version": "1.0.0"}}'}
         make_case(
@@ -965,7 +992,7 @@ class PrivateTest(Fakes):
             "    path: ../engine/scenarios/nilan-folio\n"
             f"  {HIDDEN_PACKAGE}:\n    path: ../cases/{HIDDEN}\n".encode(),
         )
-        self.put("bundled_cases/access.json", OPEN)
+        self.put("bundled_cases/access.json", LOCKED)
         self.put("engine.sha", f"{SHA}\n".encode())
         self.put(".gitignore", b"/engine/\n")
         (self.private / "engine").mkdir()
@@ -999,7 +1026,7 @@ class PrivateTest(Fakes):
             json.dumps({"format": 1, "versions": [entry]}).encode(),
         )
 
-    def hold(self, files=None, access=OPEN, only=None, extra=None):
+    def hold(self, files=None, access=LOCKED, only=None, extra=None):
         """Both APKs (or [only] one) with case 1, the private case and access."""
         assets = {
             **in_apk(self.one, "case_nilan_folio"),
@@ -1032,6 +1059,77 @@ class PrivateTest(Fakes):
         said = self.refused("is no case under scenarios/")
         self.assertIn("give --private", said)
         self.signs()
+
+    def signed_out(self, out, *extra):
+        return self.main(*extra, private=self.private, out=out)
+
+    @unittest.skipIf(os.name == "nt", "Unix permissions")
+    def test_signed_files_are_the_owners_alone(self):
+        before = os.umask(0)
+        self.addCleanup(os.umask, before)
+        out = self.dir / "private-out"
+        code, said = self.signed_out(out)
+        self.assertEqual(code, 0, said)
+        found = [out, *out.rglob("*")]
+        self.assertEqual(len(found), 4, found)
+        for path in found:
+            self.assertEqual(
+                path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path
+            )
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_no_git_or_synced_folder_link_or_overwrite(self):
+        (self.dir / "repo/.git").mkdir(parents=True)
+        (self.dir / "real").mkdir()
+        (self.dir / "link").symlink_to(self.dir / "real")
+        (self.dir / "taken").mkdir()
+        for name, why in (("repo/out", "git folder"), ("OneDrive/out", "synced"),
+                          ("link/out", "symlink"), ("taken", "already exists")):
+            with self.subTest(name):
+                code, said = self.signed_out(self.dir / name)
+                self.assertEqual(code, 1, said)
+                self.assertIn(why, said)
+        self.assertEqual(self.keytool_calls() + self.calls(), [])
+
+    def test_a_folder_made_meanwhile_is_not_overwritten(self):
+        out = self.dir / "meanwhile"
+        check = sign_release.check_output
+
+        def made_meanwhile(*args):
+            out.mkdir(exist_ok=True)
+            return check(*args)
+
+        with mock.patch.object(sign_release, "check_output", made_meanwhile):
+            code, said = self.signed_out(out)
+        self.assertEqual(code, 1, said)
+        self.assertIn("appeared meanwhile", said)
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_the_place_is_checked_again_before_anything_is_made(self):
+        check, asked = sign_release.private_output.check, []
+
+        def changed(*args):
+            asked.append(args)
+            if len(asked) == 2:
+                raise sign_release.private_output.Refused("changed meanwhile")
+            return check(*args)
+
+        with mock.patch.object(sign_release.private_output, "check", changed):
+            code, said = self.signed_out(self.dir / "place-out")
+        self.assertEqual(code, 1, said)
+        self.assertIn("changed meanwhile", said)
+        self.assertEqual(self.keytool_calls() + self.calls(), [])
+
+    def test_on_windows_only_with_the_owners_word(self):
+        out = self.dir / "win-out"
+        with mock.patch.object(sign_release.private_output, "windows",
+                               return_value=True):
+            code, said = self.signed_out(out)
+            self.assertEqual(code, 1, said)
+            self.assertIn("--private-folder-checked", said)
+            self.assertEqual(self.keytool_calls() + self.calls(), [])
+            code, said = self.signed_out(out, "--private-folder-checked")
+        self.assertEqual(code, 0, said)
 
     def test_the_engine_pin_is_the_commit(self):
         self.put("engine.sha", b"f" * 40)
@@ -1139,7 +1237,7 @@ class PrivateTest(Fakes):
         self.assertIs(sign_release.sign_one, real)
 
     def test_access_of_the_private_folder(self):
-        self.hold(access=OPEN.rstrip())
+        self.hold(access=LOCKED.rstrip())
         self.never_signed("is not the private folder's bundled_cases/access.json")
         self.hold(access=None)
         self.never_signed("there is no bundled_cases/access.json")
@@ -1150,13 +1248,89 @@ class PrivateTest(Fakes):
         self.never_signed("bundled_cases/access.json is not valid. Correct it")
 
     def test_a_private_lock_needs_a_real_ad_provider(self):
-        locks = b'{"access_version": 1, "locked": {"invented-two": "rewarded_ad"}}'
-        self.put("bundled_cases/access.json", locks)
-        commit_all(self.private)
-        self.hold(access=locks)
+        make_ads(self.dir)
         self.never_signed("bazaar locks invented-two and has no real ad provider")
         make_ads(self.dir, "'bazaar'")
         self.signs()
+
+    def lock(self, locked):
+        access = json.dumps({"access_version": 1, "locked": locked}).encode()
+        self.put("bundled_cases/access.json", access)
+        commit_all(self.private)
+        self.hold(access=access)
+
+    def test_exactly_every_case_but_case_one_is_locked(self):
+        self.lock({})
+        self.never_signed("must lock every case but case 1: it locks 0 of 1")
+        self.lock({"invented-two": "rewarded_ad", "one": "rewarded_ad"})
+        said = self.never_signed("must lock every case but case 1: it locks 1 of 1")
+        self.assertNotIn("invented-two", said)
+        # Case 1 of the repository is refused by the rules of the file.
+        real = sign_release.private_cases.case_id(
+            sign_release.check_access.ROOT / "scenarios/nilan-folio")
+        self.one = {"case.json": b'{"case": {"id": "%s", "version": "1.0.0"}}'
+                    % real.encode()}
+        make_case(
+            self.scenarios, record("1.0.0", self.one, real),
+            folder="nilan-folio", package="case_nilan_folio",
+        )  # fmt: skip
+        self.lock({"invented-two": "rewarded_ad", real: "rewarded_ad"})
+        self.never_signed("bundled_cases/access.json is not valid")
+
+    def ads(self, built, named=ads_file(), extra=None):
+        """Signs, with the real check of the ad SDK: the APKs hold the ids
+        [built] and ads.properties of the folder is [named]."""
+        if named is None:
+            (self.private / "ads.properties").unlink(missing_ok=True)
+        else:
+            self.put("ads.properties", named)
+        commit_all(self.private)
+        self.hold(extra={"classes.dex": ads_dex(built), **(extra or {})})
+        return mock.patch.object(sign_release.check_apk_ads, "check", ADS_CHECK)
+
+    def test_signs_only_the_ids_of_the_folder(self):
+        with self.ads(AD_IDS):
+            code, said = self.main(private=self.private)
+        self.assertEqual(code, 0, said)
+        other = (AD_IDS[1], AD_IDS[0])
+        for built, named, why in (
+            (None, ads_file(), "placeholder: never signed"),
+            (None, None, "placeholder: never signed"),
+            (AD_IDS, None, "no ad ids to compare with"),
+            (AD_IDS, ads_file(store="myket"), "no ad ids to compare with"),
+            (other, ads_file(), "do not match those of ads.properties"),
+            (check_apk_ads.TEST_IDS, ads_file(), "holds the ad test ids"),
+            (AD_IDS, ads_file(check_apk_ads.TEST_IDS),
+             "reading the private folder failed"),
+        ):
+            shutil.rmtree(self.out, ignore_errors=True)
+            for log in self.tools.glob("*.jsonl"):
+                log.unlink()
+            with self.ads(built, named):
+                said = self.never_signed(why)
+            for value in (*AD_IDS, *check_apk_ads.TEST_IDS):
+                self.assertNotIn(value, said)
+
+    def test_the_apk_must_hold_the_sdk(self):
+        with self.ads(AD_IDS, extra={"classes.dex": make_dex(["La/B;"])}):
+            self.never_signed("no Lcom/adivery/sdk/Adivery;")
+
+    def test_the_ids_are_committed(self):
+        self.put("ads.properties", ads_file())
+        self.never_signed("the private folder is not as committed")
+
+    def test_a_build_without_private_is_refused_by_the_ads_check(self):
+        for ids, why in ((None, "placeholder: never signed"),
+                         (AD_IDS, "no ad ids to compare with")):
+            for abi in (ARMV7, ARM64):
+                self.apk(abi, assets={**in_apk(FILES), ACCESS: OPEN,
+                                      "classes.dex": ads_dex(ids)})
+            with mock.patch.object(sign_release.check_apk_ads, "check", ADS_CHECK):
+                self.refused(why)
+
+    def test_the_stand_in_is_refused(self):
+        sign_release.check_apk_stand_in.check.return_value = ["holds the stand-in"]
+        self.never_signed("holds the stand-in")
 
 
 # A dex header with no strings: passes the billing check.
@@ -1205,14 +1379,47 @@ class RealToolsTest(unittest.TestCase):
                 (repository / folder).mkdir(parents=True)
                 for script in (here / folder).glob("*.py"):
                     shutil.copy(script, repository / folder)
-            make_case(repository / "scenarios")
-            make_bundle(repository, CASE)
+            # A store build holds real ids, so it is one with private cases: a
+            # private folder with one invented case, which it locks.
+            private, files = top / "private", private_content()
+            ads_of = repository / "app/lib"
+            for dart in ("access/stand_in_ad.dart", "ui/strings.dart"):
+                (ads_of / dart).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(here / "app/lib" / dart, ads_of / dart)
+            make_ads(repository, "'bazaar'")
             # check_access reads the id of case 1, which stays free.
-            (repository / "scenarios/nilan-folio").mkdir()
-            shutil.copy(
-                here / "scenarios/nilan-folio/case.json",
-                repository / "scenarios/nilan-folio",
+            content = (here / "scenarios/nilan-folio/case.json").read_bytes()
+            one = json.loads(content)["case"]
+            first = {"case.json": content}
+            make_case(
+                repository / "scenarios",
+                record(one["version"], first, one["id"]),
+                folder="nilan-folio", package="case_nilan_folio",
+            )  # fmt: skip
+            (repository / "scenarios/nilan-folio/case.json").write_bytes(content)
+            listed = (
+                "name: bundled_cases\npublish_to: none\nenvironment:\n  sdk: ^3.0.0\n"
+                "flutter:\n  assets:\n    - access.json\ndependencies:\n"
+                "  case_nilan_folio:\n    path: ../engine/scenarios/nilan-folio\n"
+                f"  {HIDDEN_PACKAGE}:\n    path: ../cases/{HIDDEN}\n"
             )
+            pubspec = (
+                f"name: {HIDDEN_PACKAGE}\npublish_to: none\nenvironment:\n"
+                "  sdk: ^3.0.0\nflutter:\n  assets:\n    - case.json\n    - locales/\n"
+            )
+            for name, data in (
+                *((f"cases/{HIDDEN}/{n}", d) for n, d in files.items()),
+                (f"cases/{HIDDEN}/pubspec.yaml", pubspec.encode()),
+                ("bundled_cases/pubspec.yaml", listed.encode()),
+                ("bundled_cases/access.json", LOCKED),
+                ("ads.properties", ads_file()),
+                ("engine.sha", f"{SHA}\n".encode()),
+                (".gitignore", b"/engine/\n"),
+            ):  # fmt: skip
+                (private / name).parent.mkdir(parents=True, exist_ok=True)
+                (private / name).write_bytes(data)
+            (private / "engine").mkdir()
+            commit_all(private)
             subprocess.run(
                 ["keytool", "-genkeypair", "-keystore", str(keystore),
                  "-storetype", "PKCS12", "-storepass", PASSWORD, "-alias", "release",
@@ -1228,7 +1435,12 @@ class RealToolsTest(unittest.TestCase):
                     f'android" package="{PACKAGE}" android:versionCode="{code}" '
                     'android:versionName="0.1.0"><uses-sdk android:minSdkVersion="24" '
                     'android:targetSdkVersion="36"/>'
+                    '<uses-permission android:name="android.permission.INTERNET"/>'
+                    '<uses-permission android:name='
+                    '"android.permission.ACCESS_NETWORK_STATE"/>'
                     '<application android:hasCode="false"><meta-data '
+                    'android:name="com.adivery.sdk.TRACK_ADVERTISING_ID" '
+                    'android:value="false"/><meta-data '
                     f'android:name="{sign_release.check_apk_manifest.COMMIT_KEY}" '
                     f'android:value="{SHA}"/><meta-data '
                     f'android:name="{sign_release.check_apk_manifest.FLAVOR_KEY}" '
@@ -1241,9 +1453,13 @@ class RealToolsTest(unittest.TestCase):
                     check=True, capture_output=True,
                 )  # fmt: skip
                 with zipfile.ZipFile(apk, "a", zipfile.ZIP_DEFLATED) as archive:
-                    archive.writestr("classes.dex", EMPTY_DEX)
+                    archive.writestr("classes.dex", ads_dex(AD_IDS))
                     archive.writestr(f"lib/{abi}/libapp.so", elf(abi == ARM64))
-                    for name, data in {**in_apk(FILES), ACCESS: OPEN}.items():
+                    for name, data in {
+                        **in_apk(first, "case_nilan_folio"),
+                        **in_apk(files, HIDDEN_PACKAGE),
+                        ACCESS: LOCKED,
+                    }.items():
                         archive.writestr(name, data)
                 digests[abi] = hashlib.sha256(apk.read_bytes()).hexdigest()
 
@@ -1262,6 +1478,7 @@ class RealToolsTest(unittest.TestCase):
                      "--in", str(source), "--out", str(out),
                      "--keystore", str(keystore), "--commit", commit,
                      "--package", PACKAGE, "--password-stdin",
+                     "--private", str(private),
                      "--sha256-arm64", digests[ARM64],
                      "--sha256-armv7", digests[ARMV7], "--cert-sha256", certificate],
                     input=PASSWORD + "\n", capture_output=True, text=True,
@@ -1272,7 +1489,21 @@ class RealToolsTest(unittest.TestCase):
             self.assertEqual(unrecorded.returncode, 1, said)
             self.assertIn("is not recorded as published", said)
             self.assertFalse((top / "unrecorded").exists())
-            make_case(repository / "scenarios", record())
+            published = sign_release.published
+            version, ids = published.read_case(files)
+            saves = set_bytes("invented-two", version, ["n_invented"])
+            make_set(private, HIDDEN, version, saves)
+            digests_of = {p: published.sha256(d) for p, d in files.items()}
+            entry = {
+                "version": version,
+                "fingerprint": published.fingerprint(digests_of),
+                "files": digests_of,
+                "ids": ids,
+                "saves": published.sha256(saves),
+            }
+            (private / "cases" / HIDDEN / "published.json").write_text(
+                json.dumps({"format": 1, "versions": [entry]}))
+            commit_all(private)
 
             first = run(top / "first", certificate)
             said = first.stdout + first.stderr

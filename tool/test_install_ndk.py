@@ -188,7 +188,7 @@ class PinTest(unittest.TestCase):
                     building += 1
                     before = job[: build.start()]
                     self.assertIn("- run: tool/install_ndk.sh\n", before, path.name)
-        self.assertEqual(building, 3)
+        self.assertEqual(building, 4)
 
 
 if __name__ == "__main__":

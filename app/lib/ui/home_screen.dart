@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../access/case_access.dart';
+import '../access/consent_ads.dart';
 import 'case_library.dart';
 import 'components/app_bars.dart';
 import 'components/states.dart';
@@ -180,7 +181,11 @@ class _CaseCard extends StatelessWidget {
     final info = bundle.scenario.info;
     const muted = TextStyle(color: AppColors.textMuted);
     return ListenableBuilder(
-      listenable: Listenable.merge([view.session, view.session.access]),
+      listenable: Listenable.merge([
+        view.session,
+        view.session.access,
+        ConsentAds.asking,
+      ]),
       builder: (context, _) {
         final access =
             view.session.access?.stateOf(info.id) ?? const CaseOpen();
@@ -302,10 +307,19 @@ class _CaseCard extends StatelessWidget {
           ),
       ];
     }
-    final showing = access is CaseShowingAd;
+    // While consent is asked, the card does not speak of an ad yet.
+    final showing = access is CaseShowingAd && !ConsentAds.asking.value;
+    // Said on every locked card, with no button that cannot work.
+    if (!showing && (view.session.access?.restartNeeded ?? false)) {
+      return const [
+        _Line(Icons.lock_outline, Strings.caseLocked),
+        _Line(Icons.restart_alt, Strings.adRestart),
+      ];
+    }
     final message = switch (watched) {
       _ when showing => null,
       WatchResult.dismissed => Strings.adDismissed,
+      WatchResult.declined => Strings.adDeclined,
       WatchResult.unavailable => Strings.adUnavailable,
       WatchResult.failed => Strings.adFailed,
       _ => null,

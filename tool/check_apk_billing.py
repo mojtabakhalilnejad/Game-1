@@ -2,11 +2,15 @@
 """Checks that an APK holds no trace of a store's billing SDK, whatever its
 flavor: the first store version sells nothing.
 
-Usage: check_apk_billing.py APK [APK ...]
+Usage: check_apk_billing.py [--ad-sdk] APK [APK ...]
 
 No string of any dex file may name an SDK's package or a store's app. The store
 apps' names are there because they survive R8 renaming an SDK's classes. The
 manifest is checked by check_apk_manifest.py.
+
+--ad-sdk is for the APKs of bazaar, myket and adtest: their ad SDK names the two
+store apps, so exactly those two strings are let through there. A store's billing
+classes and every longer name still fail.
 """
 
 import struct
@@ -20,6 +24,10 @@ TRACES = (
     # The store apps that such a library talks to.
     "com.farsitel.bazaar", "ir.mservices.market",
 )  # fmt: skip
+
+
+# What Adivery's SDK holds, and nothing longer.
+AD_SDK_NAMES = ("com.farsitel.bazaar", "ir.mservices.market")
 
 
 def read_dex(data):
@@ -39,7 +47,7 @@ def read_dex(data):
     return [string(u4(u4(0x3C) + 4 * i)) for i in range(u4(0x38))]
 
 
-def check(path):
+def check(path, ad_sdk=False):
     """Returns a list of problems; empty means the APK is correct."""
     strings = []
     with zipfile.ZipFile(path) as apk:
@@ -51,18 +59,25 @@ def check(path):
             return ["no dex files"]
         for name in names:
             strings += read_dex(apk.read(name))
-    hits = sorted({s for s in strings if any(trace in s for trace in TRACES)})
+    allowed = AD_SDK_NAMES if ad_sdk else ()
+    hits = sorted({
+        s for s in strings
+        if s not in allowed and any(trace in s for trace in TRACES)
+    })
     return [f"contains a store SDK: {hits[:3]}"] if hits else []
 
 
 def main(argv):
+    ad_sdk = argv[:1] == ["--ad-sdk"]
+    if ad_sdk:
+        argv = argv[1:]
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2
     failed = False
     for path in argv:
         print(path)
-        for problem in check(path):
+        for problem in check(path, ad_sdk):
             print(f"  FAIL: {problem}")
             failed = True
     return 1 if failed else 0

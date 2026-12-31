@@ -7,6 +7,11 @@ or publishes anything.
 The application id of both stores is `ir.baazistudio.lastvisit`. It cannot be
 changed after the first release.
 
+**The ad SDK is in both store versions** ([ADR 0004](adr/0004-case-unlock.md)),
+so only a build that holds your own ad ids can be signed. For that, do sections
+1 to 3, then [sign the two store builds](#sign-the-two-store-builds). Sections 4
+to 6 sign the APKs of CI, which hold a placeholder: **the script refuses them**.
+
 ## 1. Install (once)
 
 | What | Version | From |
@@ -63,6 +68,83 @@ password, they can make a fake update that phones accept.
 never put them in the repository, a chat, an email, an issue or a screenshot. We
 will never ask for them. The mock key of the test builds
 ([mock signing](mock-signing.md)) is a different key; never use it here.
+
+## Sign the two store builds
+
+On your own computer, with the key of section 2. No download from Actions.
+
+**Install:** Python 3.11 or newer, JDK 17 with `JAVA_HOME` set, Android build
+tools 36.0.0 (section 1) and [git](https://git-scm.com/downloads). Flutter is not
+needed.
+
+**Put into one folder**, here `release`, that is not inside a git folder, is not
+synced or shared (not Dropbox, OneDrive, Google Drive or iCloud, which may
+include Desktop and Documents), and is readable by you only: on macOS and Linux
+`chmod 700 release`, on Windows as
+[described here](private-cases.md#who-can-read-the-output). Name it by its real
+path, not through a link.
+
+| Here | What |
+|---|---|
+| `release/bazaar/`, `release/myket/` | the two builds, each with two APKs, `sums.txt` and `symbols/` |
+| `release/private/` | your private folder **with its `.git`**, as committed for that build, `ads.properties` included |
+| `release/GAME-KEY/` | your key |
+
+The builds are those of `private_cases.py --store` ([private cases](private-cases.md#a-store-build)).
+They can be signed only if case 1 and every private case were
+[recorded](scenario-authoring.md#published-versions) before (case 1: in the public
+commit of the build), and `access.json` locks every case but case 1.
+
+`COMMIT` below is the 40 characters in `release/private/engine.sha`. In a
+terminal in `release` (on Windows use PowerShell, and `python` for `python3`),
+replace the CAPITAL words and keep each command on one line. First the public
+code of that commit, into `private/engine` (remove that folder first if you got
+one with the private folder):
+
+    git clone -c core.autocrlf=false https://github.com/mojtabakhalilnejad/game-1 private/engine
+    git -C private/engine checkout COMMIT
+
+Then one command for each store, with the same key:
+
+    python3 -B private/engine/tool/sign_release.py --private private --flavor bazaar --in bazaar --checksums bazaar/sums.txt --out signed-bazaar --keystore GAME-KEY/game-release.p12 --commit COMMIT --package ir.baazistudio.lastvisit --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
+
+    python3 -B private/engine/tool/sign_release.py --private private --flavor myket --in myket --checksums myket/sums.txt --out signed-myket --keystore GAME-KEY/game-release.p12 --commit COMMIT --package ir.baazistudio.lastvisit --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
+
+On Windows add `--private-folder-checked` to both, after you have checked
+`release` ([who can read the output](private-cases.md#who-can-read-the-output)):
+without it the script stops. The same option is needed for
+`private_cases.py --store`.
+
+Each asks for the password three times. `FINGERPRINT` and `FAIL` are as in
+section 5. The files to upload are the two APKs in `signed-bazaar` and in
+`signed-myket`.
+
+If it says the private folder `is not as committed`: a file was changed, added
+(macOS adds `.DS_Store`) or got other line ends. `git -C private status` shows
+it; if the folder was cloned on Windows, clone it again with
+`-c core.autocrlf=false`.
+
+**Keep the debug symbols**, without which crash reports cannot be read. Right
+after signing, for each store, into a private folder of your own that you back up
+(`BUILD` is the build number). macOS (on Linux `sha256sum` for `shasum -a 256`):
+
+    (umask 077 && mkdir -p ARCHIVE && chmod 700 ARCHIVE && mkdir ARCHIVE/bazaar-BUILD && cp -R bazaar/symbols bazaar/sums.txt signed-bazaar/release-checksums.txt ARCHIVE/bazaar-BUILD/)
+    (umask 077 && cd ARCHIVE/bazaar-BUILD && shasum -a 256 symbols/* > symbols.sha256)
+
+`ARCHIVE` is not in a git, synced or shared folder. The second `mkdir` fails
+rather than write over an earlier build.
+
+Windows, after `ARCHIVE` is made and checked with `icacls`
+([how](private-cases.md#who-can-read-the-output)):
+
+    New-Item -ItemType Directory ARCHIVE\bazaar-BUILD
+    Copy-Item -Recurse bazaar\symbols, bazaar\sums.txt, signed-bazaar\release-checksums.txt ARCHIVE\bazaar-BUILD
+    Get-FileHash ARCHIVE\bazaar-BUILD\symbols\* | Format-List Path, Hash > ARCHIVE\bazaar-BUILD\symbols.sha256.txt
+
+The same with `myket` for `bazaar`. `release-checksums.txt` names the commit and
+the APKs these symbols belong to. To check the files later, compare the hashes
+again (`shasum -a 256 -c symbols.sha256`). Reading a trace is as
+[below](#keep-the-debug-symbols).
 
 ## 4. Get the files of one build
 
@@ -173,19 +255,20 @@ and sign the files of a **new** build. If it says the two files do not hold the
 same cases, or that a case or `access.json` is not that of this copy, download
 again: both APKs from the same run, and the script of the same commit. It also
 says `FAIL` if the save set of a recorded version is missing or different, or if
-`access.json` locks a case while that store has no real ad provider yet.
+`access.json` locks a case while that store has no real ad provider. It also
+says `FAIL` if the ad ids of an APK are a placeholder, Adivery's test ids or not
+those of your `ads.properties`.
 
 ### A build with private cases
 
-**No store build with private cases exists yet**: it waits for an approved
-provider. The script can already check one, with one more option:
+[The route above](#sign-the-two-store-builds) signs one. What the option needs:
 
     --private PRIVATE_FOLDER
 
 The folder is laid out as [private cases](private-cases.md) says, plus `saves/`,
 and needs git installed. Its `engine.sha` must be `FULL_COMMIT`, everything in
-`cases/`, `bundled_cases/`, `saves/` and `engine.sha` must be committed, and
-`bundled_cases/access.json` must be there. Each private case has its own
+`cases/`, `bundled_cases/`, `saves/`, `engine.sha` and `ads.properties` must be
+committed, and `bundled_cases/access.json` must be there. Each private case has its own
 `published.json` in its folder and its save sets in `saves/`, made in this order,
 each step committed. From `engine/packages/engine`:
 
@@ -196,8 +279,8 @@ then, from the private folder:
     python3 engine/tools/validator/published.py record cases/NAME
 
 The script then names a private case by its id only, and hides the details of an
-error that could name private files. To see them, run these in the private folder,
-never where logs are public:
+error that could name private files. To see them, run these in the private folder
+on a computer with Flutter, never where logs are public:
 
     python3 engine/tool/private_cases.py .
     python3 engine/tools/validator/published.py check cases

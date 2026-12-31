@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks what a launcher shows for a finished APK.
 
-Usage: check_apk_launcher.py {mock|bazaar|myket} [--private-test] APK [APK ...]
+Usage: check_apk_launcher.py {mock|bazaar|myket|adtest} [--private-test] APK [APK ...]
 
 Fails unless the app label is the flavor's, the icon is an adaptive icon with a
 background, a foreground and a monochrome layer, and a round icon is set.
@@ -18,11 +18,12 @@ import sys
 
 import sign_mock
 
-# app_name in app/android/app/src/{main,mock}/res (checked by the test).
+# app_name in app/android/app/src/{main,mock,adtest}/res (checked by the test).
 LABELS = {
     "mock": "بازدید آزمایشی",
     "bazaar": "آخرین بازدید",
     "myket": "آخرین بازدید",
+    "adtest": "بازدید تبلیغ آزمایشی",
 }
 # app_name in app/android/app/src/privatetest/res, with --private-test only.
 PRIVATE_TEST_LABEL = "بازدید خصوصی"

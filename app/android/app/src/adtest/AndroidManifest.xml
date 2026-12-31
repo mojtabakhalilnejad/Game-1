@@ -1,0 +1,10 @@
+<!-- The ad test build alone: the video view's regression test
+     (tool/emulator_adtest.py). The SDK's removals are in src/ads. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".AdVideoProbeActivity"
+            android:exported="false"
+            android:process=":probe" />
+    </application>
+</manifest>

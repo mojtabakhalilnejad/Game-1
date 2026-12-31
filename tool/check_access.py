@@ -4,7 +4,8 @@
 Usage: check_access.py FLAVOR [--root REPOSITORY]
 
 The file must be well formed, name only bundled cases, leave case 1 free and be
-listed as an asset. A store flavor may lock a case only if it is in
+listed as an asset. mock and the test build adtest, which are no stores, may
+lock. A store flavor may lock a case only if it is in
 realAdFlavors of app/lib/access/ads.dart. In app/lib the stand-in ad is chosen
 by rewardedAds in that file only (GameApp may hand it a navigator, behind
 isMockBuild), and the fake ads of the tests are used nowhere.
@@ -22,7 +23,9 @@ import private_cases
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 STORE_FLAVORS = ("bazaar", "myket")
-FLAVORS = ("mock", *STORE_FLAVORS)
+# No store: they may lock without a place in realAdFlavors.
+TEST_FLAVORS = ("mock", "adtest")
+FLAVORS = (*TEST_FLAVORS, *STORE_FLAVORS)
 ADS = "app/lib/access/ads.dart"
 STAND_IN = "app/lib/access/stand_in_ad.dart"
 # The only uses of the stand-in outside its own file, by the file they are in.
@@ -74,7 +77,7 @@ def check_provider(flavor, locked, root):
     real = real_ad_flavors(root)
     if not real <= set(STORE_FLAVORS):
         raise ValueError(f"only store flavors can have a real provider: {sorted(real)}")
-    if flavor != "mock" and locked and flavor not in real:
+    if flavor not in TEST_FLAVORS and locked and flavor not in real:
         raise ValueError(f"{flavor} locks {', '.join(locked)} "
                          "and has no real ad provider")
 

@@ -1,3 +1,6 @@
+import io
+import contextlib
+import hashlib
 import json
 import os
 import pathlib
@@ -7,7 +10,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
+from unittest import mock
 
+import check_apk_ads
 import private_cases
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -88,7 +94,29 @@ if {tool!r} == "git":
     os.execv({git!r}, ["git", *sys.argv[1:]])
 if {tool!r} == "flutter" and sys.argv[1:3] == ["pub", "get"]:
     shutil.copyfile({new_lock!r}, "pubspec.lock")
-if {tool!r} == "flutter" and sys.argv[1] == "build":
+flavor = sys.argv[sys.argv.index("--flavor") + 1] if "--flavor" in sys.argv else ""
+if {tool!r} == "flutter" and sys.argv[1] == "build" and flavor != "mock":
+    out = pathlib.Path("build/app/outputs/flutter-apk")
+    out.mkdir(parents=True)
+    with open({log!r}, "a") as log:
+        log.write(f"uncompressed={{os.environ.get('UNCOMPRESSED_NATIVE_LIBS')}}\\n")
+        for store in ("BAZAAR", "MYKET"):
+            ids = os.environ.get(f"GAMEONE_AD_IDS_{{store}}")
+            log.write(f"ids {{store}}={{ids}}\\n")
+    where = pathlib.Path(
+        next(a for a in sys.argv if a.startswith("--split-debug-info=")).split("=", 1)[1]
+    )
+    where.mkdir(parents=True)
+    for abi, name in (("armeabi-v7a", "arm"), ("arm64-v8a", "arm64")):
+        with open(out / f"app-{{abi}}-{{flavor}}-release.apk", "wb") as apk:
+            apk.truncate(int(os.environ["APK_BYTES"]))
+        if name != os.environ.get("NO_SYMBOLS"):
+            (where / f"app.android-{{name}}.symbols").write_text(name)
+    if os.environ.get("OPEN_FOLDER"):
+        os.chmod(os.environ["OPEN_FOLDER"], 0o777)
+    if os.environ.get("EXTRA_APK"):
+        (out / "app-x86_64-extra.apk").write_text("x")
+elif {tool!r} == "flutter" and sys.argv[1] == "build":
     out = pathlib.Path("build/app/outputs/flutter-apk")
     out.mkdir(parents=True, exist_ok=True)
     for abi in ("a",) if "--target-platform" in sys.argv else ("a", "b", "c"):
@@ -162,7 +190,8 @@ class Private(unittest.TestCase):
             private_cases.git(engine, *args)
         self.write("engine.sha", private_cases.git(engine, "rev-parse", "HEAD"))
 
-    def run_script(self, *options, apk_bytes=1, manifest_exit=0, **lock_changes):
+    def run_script(self, *options, apk_bytes=1, manifest_exit=0, extra_env=None,
+                   **lock_changes):
         """(exit code, output, the tools that were started)."""
         new_lock = self.temporary / "new.lock"
         new_lock.write_text(lock({
@@ -182,7 +211,7 @@ class Private(unittest.TestCase):
             [sys.executable, ROOT / "tool/private_cases.py", self.private, *options],
             capture_output=True, text=True,
             env={**os.environ, "APK_BYTES": str(apk_bytes),
-                 "MANIFEST_EXIT": str(manifest_exit),
+                 "MANIFEST_EXIT": str(manifest_exit), **(extra_env or {}),
                  "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"},
         )
         calls = self.log.read_text() if self.log.exists() else ""
@@ -269,6 +298,386 @@ class TemplateTest(Private):
         code, output, _ = self.run_script("--apk", apk_bytes=20_000_001)
         self.assertEqual(code, 1, output)
         self.assertIn("over the download limit", output)
+
+
+class StoreTest(Private):
+    """--store: the release APKs of a store, for sign_release.py --private."""
+
+    CHECKS = [script for script, _ in private_cases.STORE_CHECKS]
+
+    def setUp(self):
+        super().setUp()
+        engine = self.private / "engine"
+        stand_in = "import sys\nopen({log!r}, 'a').write(' '.join(['{name}', *sys.argv[1:]]) + '\\n')\n"
+        for name in [f"tool/{script}" for script in self.CHECKS] + [
+            "tool/check_access.py", "tools/validator/published.py",
+        ]:  # fmt: skip
+            self.write(
+                f"engine/{name}",
+                stand_in.format(log=str(self.log), name=pathlib.Path(name).name),
+            )
+        self.ads()
+        self.commit(engine)
+        self.write("engine.sha", private_cases.git(engine, "rev-parse", "HEAD"))
+        self.write(".gitignore", "/engine/\n")
+        self.commit(self.private)
+        self.out = self.temporary / "built"
+
+    def ads(self, real=""):
+        self.write(
+            "engine/app/lib/access/ads.dart",
+            f"const Set<String> realAdFlavors = {{{real}}};\n",
+        )
+
+    def commit(self, where):
+        if not (where / ".git").exists():
+            private_cases.git(where, "init", "-q")
+        for args in (["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@invalid",
+                      "-c", "commit.gpgsign=false", "commit", "-qm", "t",
+                      "--allow-empty"]):
+            private_cases.git(where, *args)
+
+    def lock_case(self):
+        self.write(
+            "bundled_cases/access.json",
+            '{"access_version": 1, "locked": {"invented": "rewarded_ad"}}',
+        )
+        self.commit(self.private)
+
+    def build(self, *options, store="bazaar", **kwargs):
+        return self.run_script(
+            "--store", store, "--build-number", "7", "--out", str(self.out),
+            *options, **kwargs,
+        )  # fmt: skip
+
+    def unchanged(self):
+        engine = self.private / "engine"
+        self.assertEqual(private_cases.git(engine, "status", "--porcelain"), "")
+        self.assertFalse((engine / private_cases.OVERRIDES).exists())
+
+    def refused(self, why, *options, built=False, **kwargs):
+        self.log.unlink(missing_ok=True)
+        code, output, calls = self.build(*options, **kwargs)
+        self.assertNotEqual(code, 0, output)
+        self.assertIn(why, output)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(list(self.temporary.glob(".store-*")), [])
+        self.assertEqual("flutter build" in calls, built, calls)
+        self.unchanged()
+        return output
+
+    def test_builds_as_ci_and_writes_what_signing_takes(self):
+        code, output, calls = self.build(
+            extra_env={"UNCOMPRESSED_NATIVE_LIBS": "1"}
+        )
+        self.assertEqual(code, 0, output)
+        pin = (self.private / "engine.sha").read_text().strip()
+        (built,) = [x for x in calls.splitlines() if x.startswith("flutter build")]
+        symbols = self.private / "engine/app/build/symbols"
+        self.assertEqual(
+            built,
+            "flutter build apk --release --no-pub --flavor bazaar --split-per-abi "
+            "--target-platform=android-arm,android-arm64 --build-number=7 "
+            f"--split-debug-info={symbols} --dart-define=GIT_SHA={pin}",
+        )
+        self.assertIn("uncompressed=None", calls)
+        names = [f"app-{abi}-bazaar-release.apk"
+                 for abi in ("armeabi-v7a", "arm64-v8a")]
+        self.assertEqual(
+            sorted(p.name for p in self.out.iterdir()),
+            sorted([*names, "sums.txt", "symbols"]),
+        )
+        self.assertEqual(len(list((self.out / "symbols").iterdir())), 2)
+        self.assertEqual(
+            (self.out / "sums.txt").read_text(),
+            "".join(
+                f"{hashlib.sha256((self.out / n).read_bytes()).hexdigest()}  {n}\n"
+                for n in names
+            ),
+        )
+        ran = calls.splitlines()
+        for wanted in (
+            f"published.py check {self.private / 'cases'}",
+            "check_access.py bazaar",
+        ):
+            self.assertIn(wanted, ran)
+        for script in self.CHECKS:
+            self.assertTrue(any(x.startswith(script) for x in ran), script)
+        (cases,) = [x for x in ran if x.startswith("check_apk_cases.py")]
+        self.assertIn(f"--case {self.case} ", cases)
+        self.assertIn("--access", cases)
+        self.assertIn(f"check_apk_manifest.py bazaar --commit {pin} ", calls)
+        self.assertIn("check_apk_launcher.py bazaar ", calls)
+        self.unchanged()
+
+    def test_a_locked_case_needs_a_real_provider_of_the_flavor(self):
+        self.lock_case()
+        for store in ("bazaar", "myket"):
+            said = self.refused(f"{store} locks invented", store=store)
+            self.assertIn("Nothing was built", said)
+            self.assertIn("realAdFlavors", said)
+        engine = self.private / "engine"
+        self.ads("'myket'")
+        self.commit(engine)
+        self.write("engine.sha", private_cases.git(engine, "rev-parse", "HEAD"))
+        self.commit(self.private)
+        self.refused("bazaar locks invented")
+        code, output, _ = self.build(store="myket")
+        self.assertEqual(code, 0, output)
+
+    IDS = ("11111111-2222-3333-4444-555555555555",
+           "66666666-7777-8888-9999-000000000000")
+
+    def properties(self, *stores, ids=IDS):
+        self.write("ads.properties", "".join(
+            f"{s}.app={ids[0]}\n{s}.rewarded={ids[1]}\n" for s in stores))
+        self.commit(self.private)
+
+    def test_the_ids_go_to_gradle_and_the_check_and_are_never_printed(self):
+        self.properties("bazaar")
+        code, output, calls = self.build(extra_env={
+            "GAMEONE_AD_IDS_BAZAAR": "from:the-shell",
+            "GAMEONE_AD_IDS_MYKET": "from:the-shell",
+        })
+        self.assertEqual(code, 0, output)
+        ran = calls.splitlines()
+        self.assertIn(f"ids BAZAAR={':'.join(self.IDS)}", ran)
+        self.assertIn("ids MYKET=None", ran)
+        (ads,) = [x for x in ran if x.startswith("check_apk_ads.py")]
+        self.assertIn(
+            f"check_apk_ads.py bazaar --ids {self.private / 'ads.properties'} ", ads)
+        self.assertIn("check_apk_billing.py --ad-sdk ", calls)
+        self.assertNotIn("placeholder", output)
+        for value in self.IDS:
+            self.assertNotIn(value, output)
+
+    def test_without_ids_of_the_store_it_is_the_placeholder(self):
+        for stores in ((), ("myket",)):
+            if stores:
+                self.properties(*stores)
+            shutil.rmtree(self.out, ignore_errors=True)
+            code, output, calls = self.build(
+                extra_env={"GAMEONE_AD_IDS_BAZAAR": "from:the-shell"})
+            self.assertEqual(code, 0, output)
+            self.assertIn("ids BAZAAR=None", calls.splitlines())
+            self.assertIn("the APKs get the placeholder", output)
+
+    def test_a_bad_ids_file_stops_before_any_tool(self):
+        for ids, why in (
+            (("NO-AD-ID", self.IDS[1]), "not an id"),
+            ((check_apk_ads.TEST_IDS[0], self.IDS[1]), "a test id"),
+        ):
+            self.properties("bazaar", ids=ids)
+            self.log.unlink(missing_ok=True)
+            code, output, calls = self.build()
+            self.assertEqual((code, calls), (1, ""), output)
+            self.assertIn(why, output)
+            self.assertNotIn(ids[0], output)
+
+    def test_the_folder_is_committed_with_its_access_file(self):
+        self.write("cases/example/locales/fa.json", '{"a": "b"}')
+        self.refused("not as committed")
+        (self.private / "bundled_cases/access.json").unlink()
+        self.edit("bundled_cases/pubspec.yaml", "flutter:\n  assets:\n    - access.json\n", "")
+        self.commit(self.private)
+        self.refused("is needed for a store build")
+
+    def test_a_failing_check_leaves_nothing(self):
+        for script in self.CHECKS + ["published.py"]:
+            folder = "tools/validator" if script == "published.py" else "tool"
+            good = (self.private / f"engine/{folder}/{script}").read_text()
+            self.write(f"engine/{folder}/{script}", "raise SystemExit(1)\n")
+            self.commit(self.private / "engine")
+            self.write(
+                "engine.sha",
+                private_cases.git(self.private / "engine", "rev-parse", "HEAD"),
+            )
+            self.commit(self.private)
+            self.refused(f"{script}' failed", built=script != "published.py")
+            self.write(f"engine/{folder}/{script}", good)
+
+    def test_exactly_the_two_apks_within_the_limit(self):
+        self.refused("over the download limit", built=True, apk_bytes=20_000_001)
+        self.refused("expected exactly", built=True, extra_env={"EXTRA_APK": "1"})
+
+    def test_nothing_of_an_earlier_build_is_kept(self):
+        app = self.private / "engine/app"
+        # Ignored by the real repository's .gitignore.
+        exclude = self.private / "engine/.git/info/exclude"
+        exclude.write_text(".dart_tool/\nbuild/\n")
+        stale = [app / "build/app/intermediates/x", app / ".dart_tool/flutter_build/x"]
+        for path in stale:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        code, output, _ = self.build()
+        self.assertEqual(code, 0, output)
+        for path in stale:
+            self.assertFalse(path.exists(), path)
+
+    def test_every_apk_has_its_symbols(self):
+        self.refused("expected 2 symbol files, found 1", built=True,
+                     extra_env={"NO_SYMBOLS": "arm64"})
+
+    def test_the_place_is_checked_again_after_the_build(self):
+        parent = self.temporary / "parent"
+        parent.mkdir()
+        self.out = parent / "out"
+        self.refused("others can write", built=True,
+                     extra_env={"OPEN_FOLDER": str(parent)})
+        self.assertEqual(list(parent.iterdir()), [])
+
+    def test_compare_runs_before_anything_is_written(self):
+        other = self.temporary / "other"
+        other.mkdir()
+        self.refused("--compare: no app-armeabi-v7a-myket-release.apk",
+                     "--compare", str(other), built=True)
+
+    def test_out_is_new_and_outside(self):
+        for out in (self.private / "engine/x", self.private / "cases/x",
+                    self.private / "saves/x", self.private / "bundled_cases/x"):
+            self.out = out
+            self.refused("--out may not be in")
+        # The private folder itself, another repository, and a worktree of one.
+        public = self.temporary / "public"
+        (public / ".git").mkdir(parents=True)
+        worktree = self.temporary / "worktree"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+        for out in (self.private / "x", public / "a/b", worktree / "x"):
+            self.out = out
+            self.refused("--out may not be in a git folder")
+            self.assertFalse(out.exists())
+        self.out = self.temporary
+        code, output, calls = self.build()
+        self.assertEqual(code, 1, output)
+        self.assertIn("already exists", output)
+        self.assertNotIn("flutter build", calls)
+
+    @unittest.skipIf(os.name == "nt", "Unix permissions")
+    def test_the_output_is_the_owners_alone(self):
+        before = os.umask(0)
+        self.addCleanup(os.umask, before)
+        code, output, _ = self.build()
+        self.assertEqual(code, 0, output)
+        found = [self.out, *self.out.rglob("*")]
+        self.assertGreater(len(found), 5)
+        for path in found:
+            self.assertEqual(
+                path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path
+            )
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_no_synced_folder_and_no_link(self):
+        self.out = self.temporary / "Dropbox/built"
+        self.refused("synced or shared")
+        (self.temporary / "real").mkdir()
+        (self.temporary / "link").symlink_to(self.temporary / "real")
+        self.out = self.temporary / "link/built"
+        self.refused("through a symlink")
+
+    def test_on_windows_only_with_the_owners_word(self):
+        out = self.temporary / "built"
+        with mock.patch.object(private_cases.private_output, "windows",
+                               return_value=True):
+            with self.assertRaisesRegex(private_cases.Failed, "folder-checked"):
+                private_cases.check_out(self.private, out)
+            self.assertEqual(private_cases.check_out(self.private, out, True),
+                             out.resolve())
+        passed = []
+        with mock.patch.object(private_cases, "verify",
+                               side_effect=lambda *a: passed.append(a)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for options in ([], ["--private-folder-checked"]):
+                private_cases.main(["x", "--store", "bazaar", "--build-number", "1",
+                                    "--out", "y", *options])
+        self.assertEqual([a[-1] for a in passed], [False, True])
+        # And verify() hands it on to the check of --out.
+        stop = private_cases.Failed("stop")
+        names = ("check_data", "check_pin", "check_tree", "check_access_file")
+        with mock.patch.multiple(private_cases,
+                                 **{name: mock.DEFAULT for name in names}), \
+                mock.patch.object(private_cases, "check_out",
+                                  side_effect=stop) as checks:
+            for checked in (False, True):
+                with self.assertRaisesRegex(private_cases.Failed, "stop"):
+                    private_cases.verify(self.private, store="bazaar", number=1,
+                                         out=out, checked=checked)
+        self.assertEqual([c.args[2] for c in checks.call_args_list], [False, True])
+
+    def test_the_options(self):
+        for options in (
+            ["--private-folder-checked"],
+            ["--store", "bazaar", "--out", "x"],
+            ["--store", "bazaar", "--build-number", "1"],
+            ["--store", "bazaar", "--build-number", "1", "--out", "x", "--apk"],
+            ["--store", "mock", "--build-number", "1", "--out", "x"],
+            ["--out", "x"],
+            ["--compare", "x"],
+        ):
+            code, output, calls = self.run_script(*options)
+            self.assertEqual(code, 2, options)
+            self.assertEqual(calls, "", options)
+
+    def test_the_checks_are_those_of_ci_on_a_store_flavor(self):
+        workflow = (ROOT / ".github/workflows/android.yml").read_text("utf-8")
+        step = workflow.split("name: Check sizes, store SDKs and checksums")[1]
+        step = step.split("- uses:")[0]
+        self.assertEqual(
+            re.findall(r"tool/(check_apk_\w+\.py)", step), self.CHECKS
+        )
+        self.assertNotIn("--obfuscate", workflow)
+        self.assertNotIn("--store ", workflow)
+
+
+class CompareTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.top = pathlib.Path(temporary.name)
+        self.built, self.other = self.top / "bazaar", self.top / "myket"
+        for folder, flavor in ((self.built, "bazaar"), (self.other, "myket")):
+            folder.mkdir()
+            for abi in private_cases.STORE_ABIS:
+                self.apk(folder, abi, flavor)
+        import sign_mock
+
+        def badging(apk):
+            with zipfile.ZipFile(apk) as archive:
+                return tuple(json.loads(archive.read("meta.json")))
+
+        patch = mock.patch.object(sign_mock, "badging", badging)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def apk(self, folder, abi, flavor, code=7, text=b"a", access=b"{}"):
+        packages = "assets/flutter_assets/packages/"
+        with zipfile.ZipFile(folder / f"app-{abi}-{flavor}-release.apk", "w") as apk:
+            apk.writestr("meta.json", json.dumps(["ir.x", code, "1.0"]))
+            apk.writestr(f"{packages}case_x/case.json", b"{}")
+            apk.writestr(f"{packages}case_x/locales/fa.json", text)
+            apk.writestr(f"{packages}bundled_cases/access.json", access)
+
+    def compare(self):
+        private_cases.compare_stores(self.built, "bazaar", self.other)
+
+    def test_the_same_build(self):
+        self.compare()
+
+    def test_what_differs_is_refused(self):
+        for why, change in (
+            ("id or version differs", {"code": 8}),
+            ("differ from the myket build", {"text": b"b"}),
+            ("differ from the myket build", {"access": b" {}"}),
+        ):
+            for abi in private_cases.STORE_ABIS:
+                self.apk(self.other, abi, "myket", **change)
+                with self.assertRaisesRegex(private_cases.Failed, why):
+                    self.compare()
+                self.apk(self.other, abi, "myket")
+        (self.other / "app-arm64-v8a-myket-release.apk").unlink()
+        with self.assertRaisesRegex(private_cases.Failed, "no app-arm64-v8a-myket"):
+            self.compare()
 
 
 class RefusalTest(Private):

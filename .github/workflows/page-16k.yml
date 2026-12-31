@@ -73,12 +73,13 @@ jobs:
           bytes=$(stat -c %s "$apk")
           echo "$(basename "$apk"): $bytes bytes"
           if [ "$bytes" -gt 20000000 ]; then echo "over 20 MB"; exit 1; fi
-          python3 tool/check_apk_billing.py "$apk"
+          python3 tool/check_apk_billing.py --ad-sdk "$apk"
           python3 tool/check_apk_manifest.py "$FLAVOR" --commit "$BUILD_SHA" "$apk"
           python3 tool/check_apk_launcher.py "$FLAVOR" "$apk"
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
             --access packages/bundled_cases/access.json "$apk"
           python3 tool/check_apk_stand_in.py "$FLAVOR" "$apk"
+          python3 tool/check_apk_ads.py "$FLAVOR" "$apk"
           python3 tool/check_apk_native.py --libs compressed "$apk"
           sha256sum "$apk"
           echo "apk-sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
@@ -137,10 +138,17 @@ jobs:
             sleep 5
           done
           test "$booted" = 1
-          adb root
-          sleep 5
-          timeout 60 adb wait-for-device
-          test "$(adb shell id -u | tr -d '\r')" = 0
+          # Just after the start adbd may drop the connection ("unable to connect
+          # for root: closed"), so ask again; not being root still fails.
+          uid=
+          for _ in $(seq 6); do
+            timeout 30 adb root || true
+            sleep 5
+            timeout 60 adb wait-for-device || continue
+            uid=$(timeout 30 adb shell id -u </dev/null | tr -d '\r') || uid=
+            if [ "$uid" = 0 ]; then break; fi
+          done
+          test "$uid" = 0
           adb shell setprop bionic.linker.16kb.app_compat.enabled false
           adb shell setprop pm.16kb.app_compat.disabled true
           tool/check_page_16k.sh "$API"

@@ -82,7 +82,9 @@ The first store version sells nothing: no flavor has a billing SDK, only the Kot
 bundled cases need a rewarded ad; case 1 never does. `packages/billing` holds
 the pure Dart port `RewardedAds` and its mock, the engine's `UnlockFiles` stores
 what was opened, and `app/lib/access/` joins them in `CaseAccess` for the
-screens. No flavor has an ad SDK yet.
+screens. As a draft, bazaar and myket have Adivery's SDK, as the adtest test
+build does; mock has a stand-in. Nothing of the SDK runs before the player
+accepts an ad for a locked case.
 
 ## Delivery
 - The free case ships inside the APK. Paid cases download as signed archives with a hash check.
@@ -97,7 +99,7 @@ A game = app configuration (name, id, store products) + theme + list of scenario
 app/                 Flutter app: screens, themes, flavors           (Phase 1)
 packages/engine/     Pure Dart engine and save migrations            (Phase 1)
 packages/bundled_cases/  List of the cases a build bundles           (Phase 1)
-packages/billing/    Ports and mocks; later Bazaar and Myket adapters (ads mock only)
+packages/billing/    Ports and mocks; later Bazaar and Myket adapters
 packages/analytics/  Port and no-op implementation                   (Phase 3)
 scenarios/<case>/    case.json, locales/, assets/ (case 1 only; later cases are private)
 schema/              Scenario JSON Schema

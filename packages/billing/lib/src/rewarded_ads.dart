@@ -5,14 +5,21 @@ enum AdResult {
   /// Watched to the end. The only result that unlocks anything.
   earned,
 
-  /// Closed early.
+  /// Closed early, or given up while it was fetched.
   dismissed,
+
+  /// The player did not agree to the ad; the provider was not asked for one.
+  declined,
 
   /// No ad could be had: offline, no fill, or no provider.
   unavailable,
 
   /// It started or tried to and broke.
   failed,
+
+  /// Nothing was unlocked, and no further ad can be shown until the app is
+  /// closed and started again.
+  restartNeeded,
 }
 
 /// The port to a provider of rewarded ads.

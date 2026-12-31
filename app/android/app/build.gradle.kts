@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Base64
 
 plugins {
@@ -30,6 +31,32 @@ if (privateTestValue != null && privateTestValue != "true") {
     throw GradleException("gameone.privateTest must be 'true' or not set")
 }
 val privateTest = privateTestValue == "true"
+
+// The ad ids of a store flavor: "APP:REWARDED" in GAMEONE_AD_IDS_BAZAAR or
+// GAMEONE_AD_IDS_MYKET, which tool/private_cases.py takes from ads.properties of
+// a private folder. In the environment, so that no command line shows them.
+// Without them the APK holds a placeholder that never reaches the SDK
+// (src/ads/.../AdIds.kt). Adivery's test ids are refused. adtest takes none of
+// this: it has the test ids of its own source.
+val adIdPattern = Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+val adTestIds: Set<String> =
+    adIdPattern.findAll(
+        file("src/adtest/kotlin/ir/gameone/game_app/AdTestIds.kt").readText(),
+    ).map { it.value }.toSet()
+
+fun storeAdIds(flavor: String): String {
+    val given = providers.environmentVariable("GAMEONE_AD_IDS_${flavor.uppercase()}").orNull
+        ?: return "gameone.ads:NO-AD-ID:NO-AD-ID"
+    val ids = given.split(":")
+    if (ids.size != 2 || ids.any { !it.matches(adIdPattern) || it in adTestIds }) {
+        // Never the value: a build log may be public.
+        throw GradleException("GAMEONE_AD_IDS_${flavor.uppercase()} is not two ids of your own")
+    }
+    return "gameone.ads:${ids[0]}:${ids[1]}"
+}
+
+// Each flavor with the ad SDK.
+val adFlavors = listOf("bazaar", "myket", "adtest")
 
 android {
     namespace = "ir.gameone.game_app"
@@ -67,10 +94,16 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     // Each flavor puts its own name in its manifest: bazaar and myket share the
     // applicationId, so nothing else in an APK tells them apart.
     // One flavor per store. No flavor has a billing SDK: the first store version
     // sells nothing (tool/check_apk_billing.py, tool/check_apk_manifest.py).
+    // bazaar, myket and adtest have the ad SDK, mock has not (ADR 0004,
+    // tool/check_apk_ads.py). adtest is no store: a test build.
     flavorDimensions += "store"
     productFlavors {
         create("mock") {
@@ -86,12 +119,28 @@ android {
             dimension = "store"
             applicationId = "ir.baazistudio.lastvisit"
             manifestPlaceholders["storeFlavor"] = name
+            buildConfigField("String", "AD_IDS", "\"${storeAdIds(name)}\"")
         }
         create("myket") {
             dimension = "store"
             applicationId = "ir.baazistudio.lastvisit"
             manifestPlaceholders["storeFlavor"] = name
+            buildConfigField("String", "AD_IDS", "\"${storeAdIds(name)}\"")
         }
+        create("adtest") {
+            dimension = "store"
+            applicationIdSuffix = ".adtest"
+            manifestPlaceholders["storeFlavor"] = name
+        }
+    }
+
+    // What the flavors with the ad SDK share. Their manifest is added below.
+    adFlavors.forEach { flavor ->
+        productFlavors.getByName(flavor).proguardFile("src/ads/proguard-rules.pro")
+        sourceSets.getByName(flavor).kotlin.directories.add("src/ads/kotlin")
+    }
+    listOf("bazaar", "myket").forEach { flavor ->
+        sourceSets.getByName(flavor).kotlin.directories.add("src/stores/kotlin")
     }
 
     // In place of the label of src/mock/res.
@@ -120,6 +169,14 @@ if (privateTest) {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        if (variant.flavorName in adFlavors) {
+            variant.sources.manifests.addStaticManifestFile("src/ads/AndroidManifest.xml")
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
@@ -128,4 +185,80 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// The ad SDK, in bazaar, myket and adtest, pinned by its bytes: every module
+// such a flavor has and mock has not, at that version or with that SHA-256. A new
+// or changed module fails the build of that flavor. okhttp (with okio) is
+// Adivery's HTTP client and sentry its crash reporter; the newer coroutines and
+// kotlin-stdlib-jdk7/8 come with them.
+dependencies {
+    adFlavors.forEach { "${it}Implementation"("com.adivery:sdk:4.10.1") }
+    // src/testAdtest: the plain Kotlin of src/ads, on the JVM.
+    testImplementation("junit:junit:4.13.2")
+}
+
+val adSdkPins: Map<String, String> = mapOf(
+    "com.adivery:sdk:4.10.1" to
+        "61b4ac1cc21b6c6d04ec8c1d1a5f253e06654b5176d5f8eee6743e9233aad57f",
+    "com.squareup.okhttp3:okhttp:4.12.0" to
+        "b1050081b14bb7a3a7e55a4d3ef01b5dcfabc453b4573a4fc019767191d5f4e0",
+    "com.squareup.okio:okio-jvm:3.6.0" to
+        "67543f0736fc422ae927ed0e504b98bc5e269fda0d3500579337cb713da28412",
+    "io.sentry:sentry:8.7.0" to
+        "751dc0dad19ef0e35d9a3f99d44c74dddbc478410cd1c6fca5e981060f3ed6c4",
+    "org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.9.10" to
+        "ac6361bf9ad1ed382c2103d9712c47cdec166232b4903ed596e8876b0681c9b7",
+    "org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.9.10" to
+        "a4c74d94d64ce1abe53760fe0389dd941f6fc558d0dab35e47c085a11ec80f28",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1" to
+        "bc5e60e0e61842558dd19c52bdd24882d40b001e6b1beaea9c4120af7b95ba1c",
+    "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.1" to
+        "069c5988633230e074ec0d39321ec3cdaa4547c49e90ba936c63d8fc91c8c00d",
+)
+
+adFlavors.forEach { flavor ->
+    val suffix = flavor.replaceFirstChar { it.uppercase() }
+    val verify = tasks.register("verifyAdSdk$suffix") {
+        doLast {
+            fun classpath(name: String) =
+                configurations.getByName("${name}ReleaseRuntimeClasspath")
+            fun modules(name: String) =
+                classpath(name).incoming.resolutionResult.allComponents
+                    .mapNotNull { it.id as? ModuleComponentIdentifier }
+                    .map { "${it.group}:${it.module}:${it.version}" }
+                    .toSet()
+            val added = modules(flavor) - modules("mock")
+            val artifactType = Attribute.of("artifactType", String::class.java)
+            // "aar" last: for an AAR it wins over the classes jar inside it.
+            val found = listOf("jar", "aar").flatMap { type ->
+                classpath(flavor).incoming.artifactView {
+                    attributes { attribute(artifactType, type) }
+                    componentFilter {
+                        it is ModuleComponentIdentifier && it.displayName in added
+                    }
+                }.artifacts.artifacts
+            }.associate { artifact ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(artifact.file.readBytes())
+                artifact.id.componentIdentifier.displayName to
+                    digest.joinToString("") { "%02x".format(it) }
+            }
+            if (found != adSdkPins) {
+                val lines = (found.keys + adSdkPins.keys).sorted()
+                    .filter { found[it] != adSdkPins[it] }
+                    .joinToString("\n") {
+                        "  $it: pinned ${adSdkPins[it]}, found ${found[it]}"
+                    }
+                throw GradleException("the ad SDK of $flavor is not what is pinned:\n$lines")
+            }
+            logger.lifecycle("ad SDK of $flavor: ${found.size} pinned files verified")
+        }
+    }
+    tasks.configureEach {
+        // Not pre$suffix*Build: a mock build runs those of the others too.
+        if (name.startsWith("check$suffix") && name.endsWith("DuplicateClasses")) {
+            dependsOn(verify)
+        }
+    }
 }

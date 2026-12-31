@@ -7,7 +7,7 @@ Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
                        (--checksums FILE | --sha256-arm64 HEX --sha256-armv7 HEX)
                        --cert-sha256 HEX
                        [--key-alias NAME] [--password-stdin] [--sdk DIR]
-                       [--private FOLDER]
+                       [--private FOLDER [--private-folder-checked]]
 
 --commit must be the build commit in the manifest of both APKs, and
 --cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
@@ -20,13 +20,22 @@ cases, those packages/bundled_cases lists and no other, and its access.json as i
 is here. Every record needs its save set, saves/<case>/<version>.saves.gz, and a
 store flavor without a real ad provider may lock no case. No option skips this.
 
+Both APKs must hold the ad SDK with exactly the ids that ads.properties of the
+--private folder names for the flavor, and nothing of the mock or the ad test
+build. A placeholder or a test id is never signed, so a build without --private,
+or of public CI, is refused.
+
 This copy of the repository stands for the source of --commit: the ZIP of that
 commit, trusted as it is, or a git checkout, which must be clean and at it. That
 is no proof that a record was reviewed or merged.
 
 --private FOLDER is for a build with private cases (docs/private-cases.md): their
 registers, save sets (FOLDER/saves), case list and access.json come from FOLDER,
-a committed git tree whose engine.sha is --commit. Only their ids are printed.
+a committed git tree whose engine.sha is --commit. Only their case ids are
+printed, and never an ad id. Its access.json must lock every case but case 1.
+--out is then made readable by its owner only, and refused in a git, synced or
+shared folder or through a symlink (tool/private_output.py); on Windows it needs
+--private-folder-checked (docs/private-cases.md).
 
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
@@ -52,11 +61,14 @@ import tempfile
 import zipfile
 
 import check_access
+import check_apk_ads
 import check_apk_billing
 import check_apk_cases
 import check_apk_manifest
 import check_apk_native
+import check_apk_stand_in
 import private_cases
+import private_output
 import sign_mock
 from sign_mock import Failed, keytool
 
@@ -80,7 +92,7 @@ SCENARIOS = published.SCENARIOS
 CASE_LIST, ACCESS = "bundled_cases", "access.json"
 SAME_RUN = "take both APKs from the same run, and the script from the ZIP of its commit"
 # What a private folder gives a build; each file of it must be committed.
-PRIVATE_PARTS = ("engine.sha", "cases", CASE_LIST, "saves")
+PRIVATE_PARTS = ("engine.sha", "cases", CASE_LIST, "saves", private_cases.ADS)
 
 
 class Safe(Failed):
@@ -354,7 +366,7 @@ def check_committed(private):
         != path.read_bytes()
         for name, path in present.items()
     ):
-        raise Safe("the private folder is not as committed: commit it, then sign")
+        raise Safe("the private folder is not as committed: commit it first")
 
 
 def build_sources(private, args):
@@ -364,7 +376,7 @@ def build_sources(private, args):
         source = SCENARIOS.parent / "packages" / CASE_LIST / ACCESS
         return argparse.Namespace(
             folders=case_folders(), listed=listed_cases(), access=source,
-            secret=set(), flavor=args.flavor,
+            secret=set(), flavor=args.flavor, ad_ids=None,
         )  # fmt: skip
     with withheld(private, "reading the private folder"):
         cases = private_cases.check_data(private)
@@ -377,6 +389,7 @@ def build_sources(private, args):
             folders=folders, listed=set(folders),
             access=private / CASE_LIST / ACCESS,
             secret=set(cases), flavor=args.flavor,
+            ad_ids=private_cases.read_ad_ids(private).get(args.flavor),
         )  # fmt: skip
 
 
@@ -407,6 +420,13 @@ def access_problem(access, cases, build):
         check_access.check_provider(build.flavor, locked, SCENARIOS.parent)
     except ValueError as error:
         return f"{name}: {error}"
+    if build.secret:
+        one = cases[private_cases.CASE_ONE[0]]["case.json"]
+        free = published.parse_json(one, "case.json")["case"]["id"]
+        others = ids - {free}
+        if set(locked) != others:
+            return (f"{name} must lock every case but case 1: it locks "
+                    f"{len(set(locked) & others)} of {len(others)}")
     return None
 
 
@@ -488,7 +508,7 @@ def check_releasable(apks, build):
         check_published(apk, cases, access, build)
 
 
-def check_input(apk, abi, args):
+def check_input(apk, abi, args, ad_ids):
     """(versionCode, versionName) of a store APK that may be signed."""
     sign_mock.check_code(apk, abi)
     package, code, version = sign_mock.badging(apk)
@@ -498,11 +518,18 @@ def check_input(apk, abi, args):
     if problems := check_apk_manifest.check(args.flavor, apk, args.commit):
         raise Safe(f"{apk.name}: {'; '.join(problems)}")
     problems = (
-        check_apk_billing.check(str(apk))
+        check_apk_billing.check(str(apk), True)
         + check_apk_native.check(str(apk), "compressed")
     )
     if problems:
         raise Failed(f"{apk.name}: {'; '.join(problems)}")
+    # These name no case and no id.
+    texts = check_apk_stand_in.markers(SCENARIOS.parent)
+    if problems := (
+        check_apk_ads.check(args.flavor, apk, ad_ids, signing=True)
+        + check_apk_stand_in.check(texts, apk, mock=False)
+    ):
+        raise Safe(f"{apk.name}: {'; '.join(problems)}")
     return code, version
 
 
@@ -599,9 +626,11 @@ def sign(args):
     """Signs into --out and returns the report, or raises and leaves no --out."""
     if args.sdk:
         os.environ["ANDROID_HOME"] = args.sdk
-    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py).
-    if {"mock", "privatetest"} & set(args.package.split(".")):
-        raise Failed("a .mock package is a test build: never sign it for a store")
+    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py) and
+    # ir.gameone.game_app.adtest, the test build of the ad SDK.
+    if {"mock", "privatetest", "adtest"} & set(args.package.split(".")):
+        raise Failed("a .mock package or an .adtest one is a test build: "
+                     "never sign it for a store")
     store_id = check_apk_manifest.PACKAGES[args.flavor]
     if args.package != store_id:
         raise Failed(f"--package is not the application id of {args.flavor}, {store_id}")
@@ -619,15 +648,26 @@ def sign(args):
     keystore = check_keystore(args.keystore)
     # tool/private_cases.py leaves the lock file of its checkout changed.
     check_copy(args.commit, (private_cases.LOCK,) if private else ())
-    out = pathlib.Path(args.out).resolve()
+    if private:
+        out = private_output.check(args.out, args.private_folder_checked)
+    else:
+        out = pathlib.Path(args.out).resolve()
     if os.path.lexists(out):
         raise Failed(f"{out} already exists: nothing is overwritten, name a new one")
     if args.password_stdin and sys.stdin.isatty():
         raise Failed("--password-stdin would show what you type: leave it out")
     if not args.password_stdin and not sys.stdin.isatty():
         raise Failed("no terminal to ask for the password (on Windows use PowerShell)")
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if not private:
+        out.parent.mkdir(parents=True, exist_ok=True)
+    # With private cases nothing made here is for other users.
+    with private_output.owner_only() if private else contextlib.nullcontext():
+        if private:
+            private_output.check(out, args.private_folder_checked)
+        return sign_into(args, out, private, keystore, wanted, expected)
 
+
+def sign_into(args, out, private, keystore, wanted, expected):
     with tempfile.TemporaryDirectory(prefix=".signing-", dir=out.parent) as folder:
         inputs, signed = pathlib.Path(folder, "in"), pathlib.Path(folder, "signed")
         inputs.mkdir()
@@ -646,7 +686,7 @@ def sign(args):
         build = build_sources(private, args)
         for abi, apk in apks.items():
             with withheld(private, f"checking {apk.name}"):
-                versions[abi] = check_input(apk, abi, args)
+                versions[abi] = check_input(apk, abi, args, build.ad_ids)
         check_versions(versions)
         with withheld(private, "checking the cases of the APKs"):
             check_releasable(apks.values(), build)
@@ -687,9 +727,12 @@ def sign(args):
                 )
         text = report(rows, args)
         (signed / "release-checksums.txt").write_text(text, encoding="utf-8")
-        if os.path.lexists(out):
+        if private:
+            private_output.publish(signed, out)
+        elif os.path.lexists(out):
             raise Failed(f"{out} appeared meanwhile: nothing is overwritten")
-        signed.rename(out)
+        else:
+            signed.rename(out)
     return text
 
 
@@ -711,6 +754,7 @@ def parser():
     found.add_argument("--password-stdin", action="store_true")
     found.add_argument("--sdk")
     found.add_argument("--private")
+    found.add_argument(private_output.OPTION, action="store_true")
     return found
 
 
@@ -724,7 +768,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped. Nothing was written.", file=sys.stderr)
         return 1
-    except (Failed, OSError, ValueError, zipfile.BadZipFile,
+    except (Failed, private_output.Refused, OSError, ValueError, zipfile.BadZipFile,
             subprocess.TimeoutExpired) as error:  # fmt: skip
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

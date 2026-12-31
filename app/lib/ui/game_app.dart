@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../access/consent_ads.dart';
 import '../access/stand_in_ad.dart';
 import '../main.dart' show isMockBuild;
 import 'persian_material_labels.dart';
@@ -24,6 +25,7 @@ class _GameAppState extends State<GameApp> {
   void initState() {
     super.initState();
     if (isMockBuild) StandInAds.navigator = _navigator;
+    ConsentAds.navigator = _navigator;
   }
 
   @override
