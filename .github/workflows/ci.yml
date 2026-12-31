@@ -13,6 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m venv .venv && .venv/bin/pip install -r tools/validator/requirements.txt
       - run: .venv/bin/python -m unittest discover -s tools/validator/tests
+      - name: Published case versions are unchanged
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          .venv/bin/python tools/validator/published.py check --base "$BASE_SHA"
       - run: |
           for case in scenarios/*/; do
             .venv/bin/python tools/validator/validate.py --release "$case"
