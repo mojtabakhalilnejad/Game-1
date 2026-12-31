@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:detective_engine/detective_engine.dart';
+import 'package:detective_engine/src/save.dart' show readSigned, signJson;
 import 'package:detective_engine/src/save_set.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/ui/case_library.dart';
@@ -38,6 +39,19 @@ class _Rewriting extends SaveCodec {
         runId: game.runId,
       ),
     );
+  }
+}
+
+/// Restores what [edit] makes of a save, signed again.
+class _Tampering extends SaveCodec {
+  const _Tampering(this.edit);
+  final void Function(Map<String, Object?> body) edit;
+
+  @override
+  RestoreResult restore(List<int> bytes, Scenario scenario) {
+    final body = readSigned(bytes)!;
+    edit(body);
+    return super.restore(signJson(body), scenario);
   }
 }
 
@@ -137,9 +151,10 @@ void main() {
       Set<String> files = const {'assets/one.png'},
       String version = '1.0.0',
       Map<String, List<int>>? saves,
+      String packageVersion = '1.1.0',
     }) {
       final p = first();
-      (p['case']! as Map<String, Object?>)['version'] = '1.1.0';
+      (p['case']! as Map<String, Object?>)['version'] = packageVersion;
       edit(p);
       return checkSaves(
         [bundle(p, locale: locale, files: files)],
@@ -255,6 +270,100 @@ void main() {
     test('names a history that changed', () {
       final problems = after((p) {}, codec: const _Rewriting());
       expect(problems, says('node:n_hub', 'the history changed'));
+    });
+
+    // The kept saves are of 1.0.0, so what is saved again is of 1.1.0.
+    bool isKept(Map<String, Object?> body) => body['case_version'] == '1.0.0';
+    bool isFinished(Map<String, Object?> body) =>
+        ((body['state']! as Map<String, Object?>)['node']! as String)
+            .startsWith('n_end');
+
+    List<String> tampered(void Function(Map<String, Object?>) edit) =>
+        after((p) {}, codec: _Tampering(edit));
+
+    test('names a run id changed on restore', () {
+      final problems = tampered((body) {
+        if (isKept(body)) body['run_id'] = 'other';
+      });
+      expect(
+        problems,
+        says('node:n_hub', 'the run id changed from save-set to other'),
+      );
+    });
+
+    test('names a run id lost on restore', () {
+      final problems = tampered((body) => body['run_id'] = null);
+      expect(
+        problems,
+        says('node:n_hub', 'the run id changed from save-set to null'),
+      );
+    });
+
+    test('names a run id changed only when saved again', () {
+      final problems = tampered((body) {
+        if (!isKept(body)) body['run_id'] = 'other';
+      });
+      expect(
+        problems,
+        says('node:n_hub', 'saved again the run id is other, not save-set'),
+      );
+    });
+
+    test('names a run id changed only in the finished run', () {
+      final problems = tampered((body) {
+        if (!isKept(body) && isFinished(body)) body['run_id'] = 'other';
+      });
+      expect(
+        problems,
+        says('node:n_hub', 'finished and saved again the run id is other'),
+      );
+    });
+
+    test('keeps a save of format 1 without a run id', () {
+      final body = readSigned(set['node:n_hub']!)!
+        ..['save_version'] = 1
+        ..remove('run_id');
+      final saves = {'old': signJson(body)};
+      expect(after((p) {}, saves: saves), isEmpty);
+      final given = after(
+        (p) {},
+        saves: saves,
+        codec: _Tampering((body) {
+          body['save_version'] = 2;
+          body['run_id'] = 'other';
+        }),
+      );
+      expect(given, says('old', 'the run id changed from null to other'));
+    });
+
+    test('names a save that is refused when saved again', () {
+      final problems = tampered((body) {
+        if (!isKept(body)) body['run_id'] = '';
+      });
+      expect(
+        problems,
+        says('node:n_hub', 'saved again it is refused, corrupt'),
+      );
+    });
+
+    test('names a finished run that saves differently', () {
+      final problems = tampered((body) {
+        // As if by an older engine: the history is then not replayed.
+        if (!isKept(body) && isFinished(body)) body['engine_version'] = '0.0.1';
+      });
+      expect(
+        problems,
+        says('node:n_hub', 'finished and saved again it restores differently'),
+      );
+    });
+
+    test('names a current save with no way to an ending', () {
+      // The same version, so restoring replays and searches for no ending.
+      final problems = after((p) {
+        final done = list(entry(p, 'nodes', 'n_hub')['options']).last;
+        done['when'] = {'has_evidence': 'ev_three'};
+      }, packageVersion: '1.0.0');
+      expect(problems, says('node:n_hub', 'no ending can be reached'));
     });
 
     test('names a changed save', () {

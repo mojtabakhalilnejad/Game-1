@@ -93,6 +93,10 @@ void _checkSave(
       fail("'$key' changed from ${expected[key]} to ${after[key]}");
     }
   }
+  // A save of format 1 has none, and gets none.
+  if (loaded.runId != old['run_id']) {
+    fail('the run id changed from ${old['run_id']} to ${loaded.runId}');
+  }
   final steps = (old['journal']! as Map<String, Object?>)['steps'];
   if (jsonEncode(steps) != jsonEncode(loaded.journalJson()['steps'])) {
     fail('the history changed');
@@ -104,7 +108,7 @@ void _checkSave(
     }
   }
 
-  _saveAgain(codec, scenario, loaded, fail);
+  _saveAgain(codec, scenario, loaded, 'saved again', fail);
   final route = endingRoute(engine, loaded.state);
   if (route == null) return fail('no ending can be reached');
   var end = loaded;
@@ -118,7 +122,7 @@ void _checkSave(
   if (scenario.nodes[end.state.nodeId] is! EndingNode) {
     return fail('playing on reaches no ending');
   }
-  _saveAgain(codec, scenario, end, fail);
+  _saveAgain(codec, scenario, end, 'finished and saved again', fail);
 }
 
 String _canonical(Object? value) => jsonEncode(switch (value) {
@@ -132,16 +136,20 @@ void _saveAgain(
   SaveCodec codec,
   Scenario scenario,
   Playthrough game,
+  String when,
   void Function(String) fail,
 ) {
   switch (codec.restore(codec.encode(game), scenario)) {
     case RestoreRefused(:final problem, :final detail):
-      fail('saved again it is refused, ${problem.name}: $detail');
+      fail('$when it is refused, ${problem.name}: $detail');
     case Restored(:final playthrough):
       if (playthrough.state != game.state ||
           jsonEncode(playthrough.journalJson()) !=
               jsonEncode(game.journalJson())) {
-        fail('saved again it restores differently');
+        fail('$when it restores differently');
+      }
+      if (playthrough.runId != game.runId) {
+        fail('$when the run id is ${playthrough.runId}, not ${game.runId}');
       }
   }
 }
