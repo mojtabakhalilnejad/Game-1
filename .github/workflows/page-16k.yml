@@ -138,10 +138,17 @@ jobs:
             sleep 5
           done
           test "$booted" = 1
-          adb root
-          sleep 5
-          timeout 60 adb wait-for-device
-          test "$(adb shell id -u | tr -d '\r')" = 0
+          # Just after the start adbd may drop the connection ("unable to connect
+          # for root: closed"), so ask again; not being root still fails.
+          uid=
+          for _ in $(seq 6); do
+            adb root || true
+            sleep 5
+            timeout 60 adb wait-for-device
+            uid=$(adb shell id -u | tr -d '\r') || uid=
+            if [ "$uid" = 0 ]; then break; fi
+          done
+          test "$uid" = 0
           adb shell setprop bionic.linker.16kb.app_compat.enabled false
           adb shell setprop pm.16kb.app_compat.disabled true
           tool/check_page_16k.sh "$API"
