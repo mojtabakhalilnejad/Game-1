@@ -22,10 +22,12 @@ TOOLS = ("ndk-build", f"{BIN}/clang", f"{BIN}/llvm-strip")
 
 
 def archive(revision=VERSION, without=None, mode=0o755, changed=None):
-    """without: a tool that is missing. changed: the one that gets mode."""
+    """The same bytes every time: a ZipInfo has a fixed date, a plain name gets
+    the clock's. without: a tool that is missing. changed: the one that gets mode."""
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as file:
-        file.writestr(f"{TOP}/source.properties", f"Pkg.Revision = {revision}\n")
+        properties = zipfile.ZipInfo(f"{TOP}/source.properties")
+        file.writestr(properties, f"Pkg.Revision = {revision}\n")
         for tool in TOOLS:
             if tool != without:
                 info = zipfile.ZipInfo(f"{TOP}/{tool}")
@@ -63,7 +65,7 @@ class InstallNdkTest(unittest.TestCase):
         calls = self.dir / "calls"
         calls.write_text("")
         for number, answer in enumerate(answers, 1):
-            (self.dir / f"answer{number}").write_bytes(answer or b"PK half")
+            (self.dir / f"answer{number}").write_bytes(b"PK half" if answer is None else answer)
             (self.dir / f"code{number}").write_text("18" if answer is None else "0")
         curl = tools / "curl"
         curl.write_text(
