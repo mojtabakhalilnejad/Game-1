@@ -32,10 +32,20 @@ enum EndingSearch {
 }
 
 /// [from] fits the package of [engine] and is not changed.
-EndingSearch searchEnding(Engine engine, GameState from) {
+EndingSearch searchEnding(Engine engine, GameState from) =>
+    _search(engine, from).$1;
+
+/// A shortest route to an ending, found by [searchEnding]'s search: empty if
+/// [from] is one, null if the search finds none.
+List<GameAction>? endingRoute(Engine engine, GameState from) =>
+    _search(engine, from).$2;
+
+(EndingSearch, List<GameAction>?) _search(Engine engine, GameState from) {
   final nodes = engine.scenario.nodes;
-  if (nodes[from.nodeId] is EndingNode) return EndingSearch.reachable;
-  final key = _StateKey(engine.scenario);
+  if (nodes[from.nodeId] is EndingNode) {
+    return (EndingSearch.reachable, const []);
+  }
+  final key = StateKey(engine.scenario);
   final seen = {key.of(from)};
   // Breadth first, so that a loop that only counts cannot hide a short route.
   // Every accepted action adds one to the action count, so it also visits
@@ -43,6 +53,8 @@ EndingSearch searchEnding(Engine engine, GameState from) {
   // seen has the most actions left, and can do all that the others can. So
   // leaving the count out of the key cannot lose a route that fits.
   final queue = [from];
+  // How each queued state after [from] was reached.
+  final steps = <(int, GameAction)>[];
   var cut = false;
   for (var i = 0; i < queue.length; i++) {
     // Playthrough.apply refuses from here on.
@@ -50,20 +62,28 @@ EndingSearch searchEnding(Engine engine, GameState from) {
       cut = true;
       continue;
     }
-    for (final action in _actions(engine, queue[i])) {
+    for (final action in searchActions(engine, queue[i])) {
       final result = engine.reduce(queue[i], action);
       if (result.rejection != null) continue;
       final next = result.state;
-      if (nodes[next.nodeId] is EndingNode) return EndingSearch.reachable;
+      if (nodes[next.nodeId] is EndingNode) {
+        final route = [action];
+        for (var at = i; at > 0; at = steps[at - 1].$1) {
+          route.add(steps[at - 1].$2);
+        }
+        return (EndingSearch.reachable, route.reversed.toList());
+      }
       if (!seen.add(key.of(next))) continue;
-      if (seen.length > maxSearchStates) return EndingSearch.tooLarge;
+      if (seen.length > maxSearchStates) return (EndingSearch.tooLarge, null);
       queue.add(next);
+      steps.add((i, action));
     }
   }
-  return cut ? EndingSearch.historyFull : EndingSearch.unreachable;
+  return (cut ? EndingSearch.historyFull : EndingSearch.unreachable, null);
 }
 
-List<GameAction> _actions(Engine engine, GameState state) {
+/// Everything from [state] that can change later play.
+List<GameAction> searchActions(Engine engine, GameState state) {
   final scenario = engine.scenario;
   return switch (scenario.nodes[state.nodeId]!) {
     MessageNode() || CallNode() => const [Continue()],
@@ -97,9 +117,11 @@ List<GameAction> _actions(Engine engine, GameState state) {
 }
 
 /// The part of a state that can change later play. Timeline, chapter, hints
-/// and the action count cannot.
-class _StateKey {
-  _StateKey(Scenario scenario) {
+/// and the action count cannot. States that differ in [alsoEvidence] are kept
+/// apart too.
+class StateKey {
+  StateKey(Scenario scenario, {Iterable<String> alsoEvidence = const []}) {
+    _evidence.addAll(alsoEvidence);
     void read(Condition? condition) {
       switch (condition) {
         case AllOf(:final conditions) || AnyOf(:final conditions):

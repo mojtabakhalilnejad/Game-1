@@ -8,6 +8,7 @@ scenarios/<case>/
   locales/fa.json    every player-visible string, by key
   assets/            pictures
   published.json     register of published versions
+saves/<case>/        save sets for the upgrade check, never part of the app
 ```
 
 ## Steps
@@ -60,20 +61,21 @@ A case may give a report card from 0 to 100, in the optional `scoring` of `case.
 - A case with `scoring` sets `engine.min` to 0.1.1 or higher (`SCORE_ENGINE_MIN`), and with `hint_cost` to 0.1.2 or higher (`HINT_COST_ENGINE_MIN`); the loader refuses it otherwise.
 
 ## Published versions
-A published version never changes, because saved games and past results refer to it. `published.json` lists every published version with the SHA-256 of each content file (`case.json`, everything under `locales/` and `assets/`), one fingerprint over that list, and the ids that a save or a history can name. It is not part of the app. `{"format": 1, "versions": []}` means never published, and then nothing is restricted.
+A published version never changes, because saved games and past results refer to it. `published.json` lists every published version with the SHA-256 of each content file (`case.json`, everything under `locales/` and `assets/`), one fingerprint over that list, the ids that a save or a history can name, and the SHA-256 of the version's [save set](#upgrade-check). It is not part of the app. `{"format": 1, "versions": []}` means never published, and then nothing is restricted.
 
 `python3 tools/validator/published.py check [--base REV]` fails when:
+- the save set of a recorded version is missing, changed or not of that case and version, or `saves/` holds a file that is neither the set of a recorded version nor of a current one;
 - the current `case.version` is the last recorded one and a content file was added, removed or changed;
 - the current version is neither the last recorded one nor higher than it, so going back to an earlier published version fails too;
 - an id of any recorded version is gone or is now of another kind. This covers nodes, options (and whether they are `once`), puzzles and their type, items, regions, fields, evidence, flags and their type, timeline, chapters, threads, characters, endings, assets, score sections and criteria, the product id and the text keys of each locale;
 - with `--base`, a record of that commit was removed, moved or rewritten, or its register or case folder is gone. A base that cannot be read is a failure;
-- with `--base`, a case has more than one record that the commit does not have, or a new record that is not for the current `case.version`, or a new record whose files are not exactly the content files of that case in the commit (a symlink or other special file there fails). This also holds for a case or register the commit does not have.
+- with `--base`, a case has more than one record that the commit does not have, or a new record that is not for the current `case.version`, or a new record whose files are not exactly the content files of that case in the commit (a symlink or other special file there fails), or whose save set is not the one in the commit. This also holds for a case or register the commit does not have.
 
 CI passes the base of a pull request, or the commit before a push to `main`.
 
 On release day:
-1. Merge the final content, with its new `case.version`. Content and its record cannot go in the same change.
-2. On a new branch, run `python3 tools/validator/validate.py --release scenarios/<case>`, then `python3 tools/validator/published.py record scenarios/<case>`. It refuses a version that is already recorded and a case folder with anything uncommitted.
+1. Merge the final content, with its new `case.version` and its [save set](#upgrade-check). Neither can go in the same change as the record.
+2. On a new branch, run `python3 tools/validator/validate.py --release scenarios/<case>`, then `python3 tools/validator/published.py record scenarios/<case>`. It refuses a version that is already recorded, a case folder with anything uncommitted, and a save set that is missing, uncommitted or of another case or version.
 3. Commit `published.json`, open a pull request and merge it. Only then build: the published package is the build of a commit that holds the record.
 
 `tool/sign_release.py` enforces this: it signs a store APK only if every case in it is under `scenarios/`, and the last record there is for the case's version in the APK, with exactly the files in the APK. Both APKs must also hold the same cases with the same files, exactly the dependencies of `packages/bundled_cases/pubspec.yaml`, and its `access.json` byte for byte, valid by the rules of `tool/check_access.py`. No option skips the check. It cannot sign a private case yet.
@@ -81,6 +83,29 @@ On release day:
 The script trusts the copy of the repository it runs from, the ZIP of the build commit, as it is. It cannot see git, so passing it is **not proof** that a record was reviewed or merged: a record written by hand into that copy passes. That is checked before, by CI (`published.py check --base`) and review.
 
 Records are only added. A record that reached `main` cannot be corrected: publish a higher version instead. Keeping an id does not prove that an old save still loads; that is the upgrade check.
+
+## Upgrade check
+Before a published case gets a new version, CI shows that the saves of every earlier published version still work. `saves/<case>/<version>.saves.gz` holds saves that the real engine and codec wrote for that version. In `packages/engine`:
+
+```
+dart run bin/save_set.dart ../../scenarios/<case> ../../saves
+```
+
+It writes the set of the current version: a save resting at every node play can rest on, every option taken, each puzzle after a wrong answer (a report has none), with every hint and solved, and every ending. It writes nothing and names what is missing if it cannot cover all of that.
+
+- Run it after every change to a case that is not published yet, and after an engine change: a test compares the current set with what the engine writes now.
+- When an unpublished version number goes up, delete the set of the old one.
+- Once a version is recorded its set is frozen: the command refuses to write it, and `published.py check` fails if it differs.
+
+`app/test/upgrade_saves_test.dart` restores every save of every set on the current package, with the app's own save store and projection. A save must load with its node, visited nodes, evidence, flags, solved puzzles, hints and history unchanged (only new flags and new threads open from the start are added), every text and picture its history and state name must still be there, an ending must be reachable by playing, and saving again must give the same. It reads other folders from `CASES_DIR` and `SAVES_DIR`.
+
+If it fails, keep what was removed, or register a case migration in `appSaves` (`app/lib/ui/case_library.dart`). A migration that changes what the list above keeps also needs the check to allow that change.
+
+Limits:
+- A set samples routes. It does not hold every combination of flags, evidence and visited nodes that players can have, so passing is not proof that every old save loads.
+- It holds saves of the engine that wrote it. An engine released later, with the same case version, writes saves that no set holds.
+- It restores a published version straight into the current package, not through the versions between.
+- `tool/private_cases.py` does not run the check for private cases yet.
 
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:

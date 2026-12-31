@@ -12,6 +12,11 @@ import 'session/save_directory.dart';
 
 typedef LibraryLoader = Future<List<GameSession>> Function();
 
+/// The store of the bundled cases' saves. `test/upgrade_saves_test.dart`
+/// restores the saves of published versions with its codec, so a case migration
+/// is registered here.
+SaveFiles appSaves(String directory) => SaveFiles(directory);
+
 /// A session for every bundled case, not yet opened. They share one
 /// [SaveFiles], one [PlayerProfile] and one [CaseAccess]. Throws if the cases or the save folder
 /// cannot be had.
@@ -19,7 +24,7 @@ Future<List<GameSession>> loadLibrary() async {
   final bundles = await CaseBundle.loadAll(rootBundle);
   final directory = await saveDirectory();
   if (directory == null) throw StateError('no save directory');
-  final saves = SaveFiles(directory);
+  final saves = appSaves(directory);
   final profile = PlayerProfile(saves);
   // Before any run starts: a damaged profile is recovered now, and closes the
   // runs saved until here (ADR 0003). It never throws.

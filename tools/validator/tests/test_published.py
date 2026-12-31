@@ -1,6 +1,7 @@
 """Published case versions stay unchanged. Every case here is made up."""
 import contextlib
 import copy
+import gzip
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -57,6 +59,14 @@ def rich_case():
 
 def find(items, ident):
     return next(x for x in items if x["id"] == ident)
+
+
+def save_line(name, case="demo", version="0.0.1", visited=()):
+    """One line of a save set, as far as published.py reads it."""
+    body = json.dumps({"save_version": 2, "case_id": case, "case_version": version,
+                       "state": {"case_version": version, "visited": list(visited)}},
+                      separators=(",", ":")).encode()
+    return b'%s\t%s,"crc32":"%08x"}\n' % (name.encode(), body[:-1], zlib.crc32(body))
 
 
 class Repo(unittest.TestCase):
@@ -118,8 +128,24 @@ class Repo(unittest.TestCase):
             change(case)
         self.write(case, texts)
 
+    def set_file(self, version, folder="demo"):
+        return self.root / "saves" / folder / f"{version}.saves.gz"
+
+    def write_set(self, version=None, folder=None):
+        """A set for the case now in [folder] that passes every node; its hash."""
+        folder = folder or self.folder
+        case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
+        version = version or case["case"]["version"]
+        data = gzip.compress(save_line("start", case["case"]["id"], version,
+                                       [n["id"] for n in case["nodes"]]), mtime=0)
+        path = self.set_file(version, folder.name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return published.sha256(data)
+
     def release(self):
-        """Commits, records the current version and commits the register."""
+        """Commits with a save set, records the version and commits the register."""
+        self.write_set()
         self.commit()
         published.record(self.folder)
         return self.commit("release")
@@ -295,7 +321,7 @@ class IdTest(Repo):
         record = copy.deepcopy(self.register()["versions"][0])
         content = published.read_content(self.folder)
         files = {p: published.sha256(d) for p, d in content.items()}
-        record.update(version="0.0.2", files=files, fingerprint=published.fingerprint(files),
+        record.update(version="0.0.2", saves=self.write_set(), files=files, fingerprint=published.fingerprint(files),
                       ids=published.read_case(content)[1])
         self.assertNotIn("timeline", record["ids"])
         register = self.register()
@@ -373,6 +399,7 @@ class BaseTest(Repo):
     def test_appending_is_allowed(self):
         self.assertClean(self.base)
         self.bump("0.0.3")
+        self.write_set()
         content = self.commit()
         self.assertClean(self.base)
         self.release()
@@ -380,6 +407,7 @@ class BaseTest(Repo):
 
     def test_an_earlier_record_removed(self):
         self.edit_register(lambda versions: versions.pop(0))
+        self.set_file("0.0.1").unlink()
         self.assertClean()  # only the base shows it
         self.assertProblem("version 0.0.1", "removed, moved or rewritten", base=self.base)
 
@@ -412,6 +440,7 @@ class BaseTest(Repo):
 
     def test_the_register_deleted(self):
         (self.folder / "published.json").unlink()
+        self.set_file("0.0.1").unlink()
         self.assertClean()
         self.assertProblem("published.json was deleted", base=self.base)
 
@@ -430,6 +459,7 @@ class BaseTest(Repo):
 
     def test_rewritten_in_a_commit_is_still_compared_with_the_base(self):
         self.edit_register(lambda versions: versions.pop(0))
+        self.set_file("0.0.1").unlink()
         head = self.commit()
         self.assertClean(head)
         self.assertProblem("removed, moved or rewritten", base=self.base)
@@ -443,6 +473,7 @@ class BaseTest(Repo):
 
 class FirstRunTest(Repo):
     def test_a_base_without_register_is_empty(self):
+        self.write_set()
         base = self.commit()
         self.put("published.json", EMPTY)
         self.assertClean(base)
@@ -496,7 +527,8 @@ class AddedRecordTest(Repo):
         current, ids = published.read_case(content)
         files = {p: published.sha256(d) for p, d in content.items()}
         return {"version": version or current, "files": files,
-                "fingerprint": published.fingerprint(files), "ids": ids}
+                "fingerprint": published.fingerprint(files), "ids": ids,
+                "saves": self.write_set(version, folder)}
 
     def add(self, *records, folder=None):
         path = (folder or self.folder) / "published.json"
@@ -510,7 +542,7 @@ class AddedRecordTest(Repo):
         self.bump("0.0.3", texts={**TEXTS, "t.x": "نو"})
         base = self.commit()
         first = self.register()["versions"][0]
-        self.add({**first, "version": "0.0.2"})
+        self.add({**first, "version": "0.0.2", "saves": self.write_set("0.0.2")})
         self.assertClean()  # only the base shows it
         self.assertProblem("record of version 0.0.2 was added", "case is at 0.0.3", base=base)
         self.add(self.made_record())
@@ -601,6 +633,7 @@ class AddedRecordTest(Repo):
                 (self.folder / "published.json").unlink()
 
     def test_a_base_content_file_that_cannot_be_read(self):
+        self.write_set()
         base = self.commit()
         published.record(self.folder)
         blob = self.git("rev-parse", f"{base}:scenarios/demo/assets/pic.png")
@@ -631,6 +664,7 @@ class ReleaseFlowTest(Repo):
                 # A content change with a higher version and no record.
                 self.git("checkout", "-q", "-b", f"content-{version}")
                 self.bump(version, texts={**TEXTS, "t.x": version})
+                self.write_set()
                 self.commit()
                 self.assertCleanInCi(before)
                 self.merge(f"content-{version}")
@@ -827,6 +861,7 @@ class RecordTest(Repo):
 
     def test_the_first_record_writes_only_the_register(self):
         self.put("published.json", EMPTY)
+        self.write_set()
         self.commit()
         self.assertEqual(published.record(self.folder), "0.0.1")
         self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"),
@@ -837,6 +872,7 @@ class RecordTest(Repo):
         self.assertClean()
 
     def test_a_case_without_a_register_file(self):
+        self.write_set()
         self.commit()
         published.record(self.folder)
         self.assertEqual(len(self.register()["versions"]), 1)
@@ -879,6 +915,7 @@ class RecordTest(Repo):
         self.refused("not the committed bytes")
 
     def test_the_command_line(self):
+        self.write_set()
         self.commit()
         def run(*args):
             with contextlib.redirect_stdout(io.StringIO()) as out, \
@@ -894,6 +931,168 @@ class RecordTest(Repo):
         code, out = run("check", str(self.scenarios))
         self.assertEqual(code, 1)
         self.assertIn("'locales/fa.json' was changed", out)
+
+
+class SaveSetTest(Repo):
+    """A record needs its version's save set, and freezes it."""
+
+    NODES = [n["id"] for n in rich_case()["nodes"]]
+
+    def refused(self, part):
+        with self.assertRaises(published.Refused) as caught:
+            published.record(self.folder)
+        self.assertIn(part, str(caught.exception))
+        self.assertFalse((self.folder / "published.json").exists())
+
+    def put_set(self, data, version="0.0.1"):
+        self.put(f"saves/demo/{version}.saves.gz", data, folder=self.root)
+
+    def lines(self, *lines):
+        self.put_set(gzip.compress(b"".join(lines)))
+        self.commit()
+
+    def test_no_set(self):
+        self.commit()
+        self.refused("the save set demo/0.0.1.saves.gz is missing")
+
+    def test_only_the_set_of_another_version(self):
+        self.write_set("0.0.0")
+        self.commit()
+        self.refused("set of no published and not of the current version")
+
+    def test_an_uncommitted_set(self):
+        self.commit()
+        self.write_set()
+        self.refused("is not committed")
+        self.commit()
+        self.put_set(gzip.compress(save_line("other", visited=self.NODES)))
+        self.refused("is not committed")
+
+    def test_a_set_that_is_not_of_this_case_and_version(self):
+        good = save_line("a", visited=self.NODES)
+        broken = good.replace(b'"demo"', b'"dem0"')
+        for part, lines in (
+                ("another case or version on line 2", (good, save_line("b", case="other"))),
+                ("another case or version on line 2", (good, save_line("b", version="0.0.2"))),
+                ("no whole save on line 1", (broken,)),
+                ("no whole save on line 1", (b"a\n",)),
+                ("no whole lines", (good[:-1],)),
+                ("no whole lines", ()),
+                (f"passes node '{min(self.NODES)}'", (save_line("a"),))):
+            with self.subTest(part=part, lines=lines):
+                self.lines(*lines)
+                self.refused(part)
+
+    def test_a_set_that_cannot_be_read(self):
+        for data in (b"plain text", gzip.compress(b"x" * 100)[:-4]):
+            with self.subTest(data[:8]):
+                self.put_set(data)
+                self.commit()
+                self.refused("is not a gzip file")
+
+    def test_a_linked_set(self):
+        self.write_set()
+        self.set_file("0.0.1").rename(self.temp / "set")
+        self.set_file("0.0.1").symlink_to(self.temp / "set")
+        self.commit()
+        self.refused("is not a regular file")
+
+    def test_a_record_names_the_hash_of_its_set(self):
+        self.release()
+        self.assertEqual(self.register()["versions"][0]["saves"],
+                         published.sha256(self.set_file("0.0.1").read_bytes()))
+
+    def test_a_published_set_is_frozen(self):
+        self.release()
+        self.bump("0.0.2")
+        self.release()
+        path = self.set_file("0.0.1")
+        good = path.read_bytes()
+        # Still a good set, but not the recorded one.
+        path.write_bytes(gzip.compress(save_line("new", visited=self.NODES)))
+        self.assertProblem("save set of published version 0.0.1 was changed")
+        path.unlink()
+        self.assertProblem("published version 0.0.1", "is missing")
+        path.write_bytes(good)
+        self.assertClean()
+        shutil.rmtree(self.root / "saves")
+        self.assertEqual(len(self.problems()), 2)
+
+    def test_a_record_written_by_hand_for_a_wrong_set(self):
+        self.release()
+        data = gzip.compress(save_line("a", version="0.0.2", visited=self.NODES))
+        self.put_set(data)
+        register = self.register()
+        register["versions"][0]["saves"] = published.sha256(data)
+        self.put("published.json", register)
+        self.assertProblem("published version 0.0.1", "another case or version")
+
+    def test_a_register_without_the_hash(self):
+        self.release()
+        for value in (None, "0" * 63, 5):
+            with self.subTest(value=value):
+                register = self.register()
+                if value is None:
+                    del register["versions"][0]["saves"]
+                else:
+                    register["versions"][0]["saves"] = value
+                self.put("published.json", register)
+                self.assertProblem("saves" if value is None else "is not a SHA-256")
+                self.git("checkout", "-q", "--", "scenarios")
+
+    def test_a_new_record_takes_the_set_of_the_base(self):
+        content = self.commit()
+        self.write_set()
+        self.commit()
+        published.record(self.folder)
+        self.assertProblem("does not name the save set of the base", base=content)
+
+    def test_a_set_changed_in_the_change_that_records_it(self):
+        self.write_set()
+        base = self.commit()
+        self.put_set(gzip.compress(save_line("other", visited=self.NODES)))
+        self.commit()
+        published.record(self.folder)
+        self.assertProblem("does not name the save set of the base", base=base)
+
+    def test_the_sets_of_other_versions_and_cases_are_refused(self):
+        self.write_set()
+        self.assertClean()
+        self.write_set("0.0.0")
+        self.assertProblem("saves: '0.0.0.saves.gz' is the set of no published")
+        self.set_file("0.0.0").unlink()
+        self.write_set("0.0.1", folder=self.folder)
+        self.put("saves/demo/notes.txt", "x", folder=self.root)
+        self.assertProblem("saves: 'notes.txt'")
+        (self.root / "saves/demo/notes.txt").unlink()
+        self.put("saves/gone/0.0.1.saves.gz", "x", folder=self.root)
+        self.assertEqual(self.problems(), ["saves: 'gone' is not the folder of a case"])
+
+    def test_another_folder_for_the_sets(self):
+        self.write_set()
+        (self.root / "saves").rename(self.root / "kept")
+        self.commit()
+        self.refused("is missing")
+        kept = self.root / "kept"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(published.main(
+                ["record", "--saves", str(kept), str(self.folder)]), 0)
+            self.commit()
+            self.assertEqual(published.main(
+                ["check", "--saves", str(kept), "--base", "HEAD", str(self.scenarios)]), 0)
+            self.assertEqual(published.main(["check", str(self.scenarios)]), 1)
+
+
+class CaseOneSetTest(unittest.TestCase):
+    """What the engine's command writes is what this script reads."""
+
+    def test_the_kept_set_of_the_current_version(self):
+        folder = published.SCENARIOS / "nilan-folio"
+        version, ids = published.read_case(published.read_content(folder))
+        nodes = [n for k, names in ids.items() if k.startswith("node_") for n in names]
+        published.read_set(
+            published.set_path(published.SCENARIOS.parent / "saves", folder.name, version),
+            ids["case"][0], version, nodes)
 
 
 if __name__ == "__main__":
