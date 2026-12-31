@@ -139,7 +139,7 @@ def data_files(folder, under=""):
 
 def allowed_in_case(name):
     """Whether a case folder may hold [name]; a folder's name ends in '/'."""
-    if name in ("pubspec.yaml", "case.json", "locales/", "assets/"):
+    if name in ("pubspec.yaml", "case.json", "published.json", "locales/", "assets/"):
         return True
     if re.fullmatch(r"locales/[A-Za-z0-9_-]+\.json", name):
         return True
@@ -190,7 +190,7 @@ def check_case(folder):
         raise Failed(f"{folder}: flutter must hold only a list of assets")
     for asset in flutter["assets"]:
         # A key of [found] is inside the package and spelled as on disk.
-        if asset == "pubspec.yaml" or asset not in found:
+        if asset in ("pubspec.yaml", "published.json") or asset not in found:
             raise Failed(f"{folder}: asset '{asset}' is not a data path of the case")
     return name
 

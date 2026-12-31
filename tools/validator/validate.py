@@ -597,7 +597,8 @@ def check_unlisted(case, package, report):
     and only the named files are checked. So pubspec.yaml is not read: a
     package holds nothing else, wherever it is.
     """
-    named = {"pubspec.yaml", "case.json",
+    # published.json is the register of published.py; no pubspec.yaml lists it.
+    named = {"pubspec.yaml", "case.json", "published.json",
              *(f"locales/{name}.json" for name in case["case"]["locales"]),
              *(asset["path"] for asset in case["assets"])}
 

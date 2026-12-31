@@ -372,6 +372,14 @@ class RefusalTest(Private):
                        original.replace("- case.json", f"- {asset}"))
             self.refused("is not a data path")
 
+    def test_a_register_is_data_but_not_an_asset(self):
+        self.write("cases/example/published.json", "{}")
+        private_cases.check_case(self.case)
+        original = (self.case / "pubspec.yaml").read_text()
+        self.write("cases/example/pubspec.yaml",
+                   original.replace("- case.json", "- published.json"))
+        self.refused("is not a data path")
+
     def test_files_that_are_not_data(self):
         for name in ("lib/a.dart", "assets/a.dart", "hook/build.dart",
                      "android/build.gradle", "build.yaml", "analysis_options.yaml",

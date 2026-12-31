@@ -7,6 +7,7 @@ scenarios/<case>/
   case.json          structure, against schema/scenario.schema.json
   locales/fa.json    every player-visible string, by key
   assets/            pictures
+  published.json     register of published versions
 ```
 
 ## Steps
@@ -58,6 +59,22 @@ A case may give a report card from 0 to 100, in the optional `scoring` of `case.
 - No score is given before an ending, or when part of the run was played on another case or engine version.
 - A case with `scoring` sets `engine.min` to 0.1.1 or higher (`SCORE_ENGINE_MIN`), and with `hint_cost` to 0.1.2 or higher (`HINT_COST_ENGINE_MIN`); the loader refuses it otherwise.
 
+## Published versions
+A published version never changes, because saved games and past results refer to it. `published.json` lists every published version with the SHA-256 of each content file (`case.json`, everything under `locales/` and `assets/`), one fingerprint over that list, and the ids that a save or a history can name. It is not part of the app. `{"format": 1, "versions": []}` means never published, and then nothing is restricted.
+
+`python3 tools/validator/published.py check [--base REV]` fails when:
+- the current `case.version` is recorded and a content file was added, removed or changed;
+- the current version is not recorded and is not higher than every recorded one;
+- an id of any recorded version is gone or is now of another kind. This covers nodes, options (and whether they are `once`), puzzles and their type, items, regions, fields, evidence, flags and their type, timeline, chapters, threads, characters, endings, assets, score sections and criteria, the product id and the text keys of each locale;
+- with `--base`, a record of that commit was removed, moved or rewritten, or its register or case folder is gone. A base that cannot be read is a failure. CI passes the base of a pull request, or the commit before a push to `main`.
+
+On release day:
+1. Merge the final content, with its new `case.version`.
+2. On a new branch, run `python3 tools/validator/validate.py --release scenarios/<case>`, then `python3 tools/validator/published.py record scenarios/<case>`. It refuses a version that is already recorded and a case folder with anything uncommitted.
+3. Commit `published.json`, open a pull request, and build the published package from content with that fingerprint.
+
+Records are only added. A record that reached `main` cannot be corrected: publish a higher version instead. Keeping an id does not prove that an old save still loads; that is the upgrade check.
+
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:
 
@@ -82,7 +99,7 @@ Every puzzle has exactly three, revealed in order, from a nudge to the last step
 - A `planned` asset has no file: one that exists would be bundled unchecked, so it is an error (`ASSET_PLANNED`), with or without `--release`.
 - An asset path is relative, stays inside the package and names a file. It is written exactly as on disk, including upper and lower case, with no `.` or empty parts (`./a.webp` and `a//b.webp` are refused).
 - A package holds no symlinks, not even one pointing inside it. A linked `case.json` or locale file cannot be read (exit 2); a linked asset is `ASSET_PATH`, and any link is `PACKAGE_SYMLINK`.
-- A package holds only `pubspec.yaml`, `case.json`, the locale files of `case.locales` and the paths in `assets`. Any other file, hidden or nested, is `PACKAGE_UNLISTED_FILE`: Flutter bundles whole folders, and an unnamed file is never checked.
+- A package holds only `pubspec.yaml`, `case.json`, `published.json`, the locale files of `case.locales` and the paths in `assets`. Any other file, hidden or nested, is `PACKAGE_UNLISTED_FILE`: Flutter bundles whole folders, and an unnamed file is never checked.
 - Do not add resolution variants such as `2x/a.webp`, even listed in `assets`: Flutter would show them in place of the named file.
 - Player text may use the half-space (ZWNJ) and direction marks. Control characters other than tab and line ends, and the overrides U+202D and U+202E, are refused (`TEXT_CHARACTER`).
 - `add_to_flag` may not take a flag beyond +/-9007199254740991; the engine refuses the action and the validator reports `FLAG_OUT_OF_RANGE`.
