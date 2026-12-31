@@ -18,7 +18,7 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
     A: http://schemas.android.com/apk/res/android:versionName(0x0101021c)="0.1.0" (Raw: "0.1.0")
     A: http://schemas.android.com/apk/res/android:compileSdkVersion(0x01010572)=36
     A: http://schemas.android.com/apk/res/android:compileSdkVersionCodename(0x01010573)="16" (Raw: "16")
-    A: package="ir.gameone.game_app" (Raw: "ir.gameone.game_app")
+    A: package="ir.baazistudio.lastvisit" (Raw: "ir.baazistudio.lastvisit")
     A: platformBuildVersionCode=36
     A: platformBuildVersionName=16
       E: uses-sdk (line=7)
@@ -31,10 +31,10 @@ RECORDED = r"""N: android=http://schemas.android.com/apk/res/android (line=2)
               E: data (line=21)
                 A: http://schemas.android.com/apk/res/android:mimeType(0x01010026)="text/plain" (Raw: "text/plain")
       E: permission (line=25)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
         A: http://schemas.android.com/apk/res/android:protectionLevel(0x01010009)=0x00000002
       E: uses-permission (line=29)
-        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.gameone.game_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        A: http://schemas.android.com/apk/res/android:name(0x01010003)="ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" (Raw: "ir.baazistudio.lastvisit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
       E: application (line=31)
         A: http://schemas.android.com/apk/res/android:label(0x01010001)="Game One" (Raw: "Game One")
         A: http://schemas.android.com/apk/res/android:icon(0x01010002)=@0x7f0a0000
@@ -166,16 +166,18 @@ class CheckApkManifestTest(unittest.TestCase):
             self.assertIn('manifestPlaceholders["storeFlavor"] = name', block[1])
 
     def test_the_mock_id_has_its_suffix(self):
-        text = RECORDED.replace("ir.gameone.game_app.DYNAMIC", "x.DYNAMIC")
-        text = text.replace('"ir.gameone.game_app"', '"ir.gameone.game_app.mock"')
+        text = RECORDED.replace("ir.baazistudio.lastvisit.DYNAMIC", "x.DYNAMIC")
+        text = text.replace('"ir.baazistudio.lastvisit"', '"ir.gameone.game_app.mock"')
         text = text.replace("x.DYNAMIC", "ir.gameone.game_app.mock.DYNAMIC")
         text = marked("mock", text)
         self.assertEqual(checker.problems_in("mock", text), [])
 
     def mock_apk(self, package):
         """RECORDED as the manifest of a mock APK with this id."""
-        return marked("mock").replace(checker.ID + ".DYNAMIC", package + ".DYNAMIC").replace(
-            f'"{checker.ID}"', f'"{package}"'
+        return (
+            marked("mock")
+            .replace(checker.STORE_ID + ".DYNAMIC", package + ".DYNAMIC")
+            .replace(f'"{checker.STORE_ID}"', f'"{package}"')
         )
 
     def test_the_private_test_id_passes_only_with_its_option(self):
@@ -216,7 +218,7 @@ class CheckApkManifestTest(unittest.TestCase):
     def test_wrong_id_fails(self):
         self.assert_fails(RECORDED, "package", flavor="mock")
         self.assert_fails(
-            RECORDED.replace('package="ir.gameone.game_app"', 'package="a.b"'),
+            RECORDED.replace('package="ir.baazistudio.lastvisit"', 'package="a.b"'),
             "package a.b",
         )
 
@@ -274,7 +276,7 @@ class CheckApkManifestTest(unittest.TestCase):
         ):
             text = with_lines(f"{request}        A: {second}\n")
             self.assert_fails(text, "cannot read")
-        package = '    A: package="ir.gameone.game_app" (Raw: "ir.gameone.game_app")\n'
+        package = '    A: package="ir.baazistudio.lastvisit" (Raw: "ir.baazistudio.lastvisit")\n'
         self.assert_fails(RECORDED.replace(package, package * 2), "cannot read")
 
     def test_an_android_name_without_its_resource_id_fails(self):
@@ -355,6 +357,47 @@ class CheckApkManifestTest(unittest.TestCase):
             f'if (privateTest) applicationIdSuffix = "{suffix}"', gradle
         )
         self.assertEqual(gradle.count("applicationIdSuffix"), 2)
+
+    def test_every_id_is_pinned(self):
+        """The published id cannot change after the first release, and the
+        installed test apps update only while theirs stay."""
+        import emulator_smoke
+        import measure_install
+
+        store, base = "ir.baazistudio.lastvisit", "ir.gameone.game_app"
+        self.assertEqual(
+            checker.PACKAGES,
+            {"mock": f"{base}.mock", "bazaar": store, "myket": store},
+        )
+        self.assertEqual(checker.PRIVATE_TEST, f"{base}.mock.privatetest")
+        self.assertEqual(emulator_smoke.PACKAGES, checker.PACKAGES)
+        for flavor, package in checker.PACKAGES.items():
+            self.assertEqual(measure_install.package_of(flavor), package)
+        # The class keeps the namespace, so a component is <package>/<full name>.
+        self.assertEqual(emulator_smoke.ACTIVITY_CLASS, f"{base}.MainActivity")
+
+        gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
+        self.assertIn(f'namespace = "{base}"', gradle)
+        default = re.search(r"defaultConfig \{(.*?)\n    \}", gradle, re.S)[1]
+        self.assertIn(f'applicationId = "{base}"', default)
+        for flavor, ids in (("mock", []), ("bazaar", [store]), ("myket", [store])):
+            block = re.search(rf'create\("{flavor}"\) \{{(.*?)\n        \}}', gradle, re.S)
+            self.assertEqual(
+                re.findall(r'applicationId = "(.*)"', block[1]), ids, flavor
+            )
+        suffixes = re.findall(r'applicationIdSuffix = "(.*)"', gradle)
+        self.assertEqual(suffixes, [".mock", ".mock.privatetest"])
+
+        page = (ROOT / ".github/workflows/page-16k.yml").read_text()
+        self.assertIn("FLAVOR: bazaar", page)
+        self.assertIn(f"dumpsys package {store} ", page)
+        for script in (ROOT / "tool").glob("*.py"):
+            if not script.name.startswith("test_"):
+                self.assertNotRegex(
+                    script.read_text(encoding="utf-8"),
+                    rf"{re.escape(base)}[\"'/]\.MainActivity",
+                    script.name,
+                )
 
 
 if __name__ == "__main__":
