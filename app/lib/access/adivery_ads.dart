@@ -29,7 +29,8 @@ const adsChannel = 'ir.gameone.game_app/ads';
 /// The number is not proof of whose ad an event is about: the SDK hands every
 /// event of the placement to the newest listener. So once `show` was sent there
 /// is no new attempt until that ad is `closed` after its `shown`, or the native
-/// side answered that it did not start it. An `error` then changes nothing, as
+/// side answered `false`: it did not start it. No answer, an error or anything
+/// else leaves the ad as maybe started. An `error` then changes nothing, as
 /// it may be an older load's. An ad that never closes keeps the next ones
 /// [AdResult.unavailable] until the app starts again.
 class AdiveryAds implements FetchingAds {
@@ -84,16 +85,18 @@ class AdiveryAds implements FetchingAds {
   }
 
   Future<void> _load(_Run run) async {
-    if (!await _ask('load', run.number)) _broke(run);
+    if (await _ask('load', run.number) != true) _broke(run);
   }
 
-  /// False for anything but a plain yes, also without a native side.
-  Future<bool> _ask(String method, int number) async {
+  /// The native side's yes or no; null if it gave neither, also without one.
+  Future<bool?> _ask(String method, int number) async {
     try {
-      return await channel.invokeMethod<Object?>(method, {'attempt': number}) ==
-          true;
+      final answer = await channel.invokeMethod<Object?>(method, {
+        'attempt': number,
+      });
+      return answer is bool ? answer : null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -115,7 +118,7 @@ class AdiveryAds implements FetchingAds {
         run.asked = true;
         unawaited(
           _ask('show', run.number).then((started) {
-            if (started) return;
+            if (started != false) return;
             // With a `shown`, an ad is on screen whatever the answer was.
             if (!run.shown) run.refused = true;
             _broke(run);

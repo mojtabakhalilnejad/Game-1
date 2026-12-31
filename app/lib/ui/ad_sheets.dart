@@ -105,6 +105,10 @@ class _ConsentSheetState extends State<_ConsentSheet> {
                         Strings.adConsentIntro,
                         style: TextStyles.small,
                       ),
+                      const Text(
+                        Strings.adConsentStays,
+                        style: TextStyles.small,
+                      ),
                       for (final item in const [
                         Strings.adConsentApps,
                         Strings.adConsentModel,

@@ -7,6 +7,13 @@ import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.util.AttributeSet
 import android.util.Log
 import android.view.LayoutInflater
@@ -14,6 +21,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.VideoView
 import com.adivery.sdk.networks.adivery.AdActivity
+import java.io.File
 
 private const val TAG = "GameAds"
 
@@ -34,6 +42,12 @@ class VideoPlay {
  *   check sees at most a second left, and then removes this view, maybe before
  *   completion. That check reads [getCurrentPosition] and `getDuration`, so the
  *   same numbers are judged here.
+ * - It opens the video while its download may still run, so a local file is
+ *   opened only once [FileWait] finds it complete. Meanwhile `VideoView` has no
+ *   video: position 0 and duration -1, which the SDK's progress check reads as
+ *   nothing played (no completion, no countdown). The screen is black, with the
+ *   SDK's own controls. Its close button may be hidden, so Back gives up. Giving
+ *   up, there or after the limit, is told to the SDK as a video that failed.
  */
 class WatchedVideoView(
     context: Context,
@@ -42,6 +56,133 @@ class WatchedVideoView(
     val play: VideoPlay,
 ) : VideoView(context, attributes) {
     private val main = Handler(Looper.getMainLooper())
+    private var errorListener: MediaPlayer.OnErrorListener? = null
+
+    /** False only for the probe of the posted error listener. */
+    var waitsForFiles = true
+
+    /** Set while a file is waited for. */
+    private var held: Thread? = null
+    private var onBack: Any? = null
+
+    override fun setVideoURI(uri: Uri, headers: Map<String, String>?) {
+        stopWaiting()
+        val path = if (uri.scheme == null || uri.scheme == "file") uri.path else null
+        if (path == null) {
+            super.setVideoURI(uri, headers)
+            return
+        }
+        val file = File(path)
+        Log.i(TAG, "ad video: file at open: ${describe(file)}")
+        if (!waitsForFiles) {
+            super.setVideoURI(uri, headers)
+            return
+        }
+        val startedAt = SystemClock.elapsedRealtime()
+        val wait = FileWait(file, startedAt, ::readable)
+        val thread = object : Thread("ad-video-wait") {
+            override fun run() {
+                var state = wait.check(SystemClock.elapsedRealtime())
+                while (state == FileWait.State.WAIT && !isInterrupted) {
+                    try {
+                        sleep(POLL_MILLISECONDS)
+                    } catch (stopped: InterruptedException) {
+                        return
+                    }
+                    state = wait.check(SystemClock.elapsedRealtime())
+                }
+                val waiting = this
+                main.post {
+                    if (held !== waiting || activity.isFinishing || activity.isDestroyed) {
+                        return@post
+                    }
+                    stopWaiting()
+                    val after = SystemClock.elapsedRealtime() - startedAt
+                    if (state == FileWait.State.READY) {
+                        Log.i(TAG, "ad video: file ready after $after ms, ${describe(file)}")
+                        open(uri, headers)
+                    } else {
+                        Log.i(TAG, "ad video: file never ready after $after ms, ${describe(file)}")
+                        giveUp()
+                    }
+                }
+            }
+        }
+        held = thread
+        listenForBack()
+        requestFocus()
+        thread.start()
+    }
+
+    private fun open(uri: Uri, headers: Map<String, String>?) = super.setVideoURI(uri, headers)
+
+    private fun readable(file: File): Boolean {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.path)
+            val length = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            (length?.toLongOrNull() ?: 0) > 0
+        } catch (error: RuntimeException) {
+            false
+        } finally {
+            retriever.release()
+        }
+    }
+
+    /** The video counts as failed, and the SDK goes on as for any such video. */
+    private fun giveUp() {
+        play.failed = true
+        Log.i(TAG, "ad video: failed (not ready)")
+        val listener = errorListener
+        if (listener == null) {
+            activity.finish()
+        } else {
+            listener.onError(null, MediaPlayer.MEDIA_ERROR_UNKNOWN, 0)
+        }
+    }
+
+    private fun leave() {
+        if (held == null) return
+        stopWaiting()
+        Log.i(TAG, "ad video: left before the file was ready")
+        giveUp()
+    }
+
+    private fun stopWaiting() {
+        held?.interrupt()
+        held = null
+        if (Build.VERSION.SDK_INT >= 33) {
+            (onBack as OnBackInvokedCallback?)?.let {
+                activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it)
+            }
+        }
+        onBack = null
+    }
+
+    /** Back as a callback; [onKeyUp] has it as a key. */
+    private fun listenForBack() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val callback = OnBackInvokedCallback { leave() }
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                callback,
+            )
+            onBack = callback
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && held != null) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && held != null) {
+            leave()
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
 
     override fun setOnPreparedListener(listener: MediaPlayer.OnPreparedListener?) {
         super.setOnPreparedListener { player ->
@@ -58,6 +199,7 @@ class WatchedVideoView(
     }
 
     override fun setOnErrorListener(listener: MediaPlayer.OnErrorListener?) {
+        errorListener = listener
         super.setOnErrorListener { player, what, extra ->
             play.failed = true
             Log.i(TAG, "ad video: failed ($what, $extra)")
@@ -81,6 +223,7 @@ class WatchedVideoView(
     }
 
     override fun onDetachedFromWindow() {
+        stopWaiting()
         // A recreated screen makes a new view, which is judged in its place.
         if (activity.isChangingConfigurations && !play.completed && !play.failed) {
             AdScreenWatch.forget(play)
@@ -95,6 +238,7 @@ class WatchedVideoView(
 
     private companion object {
         const val LAST_MILLISECONDS = 1000
+        const val POLL_MILLISECONDS = 250L
     }
 }
 
@@ -104,6 +248,11 @@ class WatchedVideoView(
  * (app/lib/access/adivery_ads.dart).
  */
 object AdScreenWatch : Application.ActivityLifecycleCallbacks {
+    /** Here, as it lives as long as the process. */
+    val quarantine = AdQuarantine()
+
+    /** Told when the ad screen is in front. */
+    var onScreen: (() -> Unit)? = null
     private var seen = false
     private var unknown = false
     private val plays = mutableListOf<VideoPlay>()
@@ -168,9 +317,10 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
 
     /** The content is set by now, and nothing of it is drawn yet. */
     override fun onActivityResumed(activity: Activity) {
-        if (activity is AdActivity && hasOtherVideo(activity.window.decorView)) {
-            unknown = true
-        }
+        if (activity !is AdActivity) return
+        if (hasOtherVideo(activity.window.decorView)) unknown = true
+        quarantine.screenSeen()
+        onScreen?.invoke()
     }
 
     private fun hasOtherVideo(view: View): Boolean =
