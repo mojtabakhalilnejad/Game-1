@@ -1,6 +1,6 @@
 # First store release: plan
 
-- Status: draft, 2026-12-31. The owner made the decisions below. Nothing is released: no production signing, no real ad SDK in a store build, no upload. Those wait for the privacy points, the tests and the owner's key.
+- Status: draft, 2026-12-31. The owner made the decisions below. Nothing is released: no production signing, no real ad SDK in a store build, no upload. Those wait for the privacy points, the tests and the owner's approval.
 - Bazaar rules come from its developer pages [1-5], read on 30 December 2026 through a stored copy. They were not read again for this plan.
 
 ## Decided
@@ -14,13 +14,14 @@
 | Cases | Two. Case 1 («تابلوی نیلان») is free, without ads, and works offline. Case 2 is locked |
 | Unlocking case 2 | One full watching of one rewarded ad (Adivery). It stays open on that phone and then works offline. Unlocking needs internet. Declining keeps it locked |
 | Money | No purchases. No ads inside the game. Nothing else |
+| Support email, production ad ids | Decided. Not written in this repository. The final values go in after the owner's approval |
 
 ## Open
-- Support email.
-- Age rating. The proposal is 12+. Adivery says its SDK is not suitable for child-directed games. **The owner must check that 12+, and the rating each store gives, fit that rule.**
+- Age rating. 12+ was only an earlier proposal for case 1. For the whole game the owner has 15+ in mind. The final rating follows from the content of both cases and the stores' rules. Adivery says its SDK is not suitable for child-directed games: check the final rating against that too.
 - Whether Myket needs an electronic id for this content (6.20 below).
 - Where the [privacy policy](store/privacy-policy.fa.md) is published, if a panel asks for a link.
-- Adivery's answers on the installed-app list and its end page.
+- Myket's rule on where ads may lead for installs (below).
+- What the ad's end page does, and the installed-app list: settle them from official documents, checks in the panels and tests.
 
 ## Packages and signing
 | File, built once per store | Version code |
@@ -32,7 +33,7 @@
 - Android updates an app only with the same id, the same certificate and a higher version code. So one store's app can update the other's, and the saved game stays. This is not yet tested with store builds.
 - A player must not be told to uninstall. That deletes the saved game and the unlock of case 2.
 - Bazaar does not keep the developer's key [3]. **A lost key means no update ever again.**
-- The release key is new and separate from the mock key. The owner makes it offline, keeps two backups and tests one ([release signing](release-signing.md)). It never reaches GitHub.
+- The owner's release key exists on the owner's own computer. It is separate from the mock key and never reaches GitHub. Still to confirm: two backups, one of them tested ([release signing](release-signing.md)).
 - We upload APKs, not an App Bundle.
 - **A build that holds case 2 is never made in this repository's Actions.** Its logs and artifacts are public ([private cases](private-cases.md)). The release build comes from the private store build path.
 - The mock app has another id and stays beside the store app. Its saved game does not move.
@@ -40,8 +41,8 @@
 ## Order of work
 1. Review and merge the store id, the signing guard and the Adivery test build.
 2. Finish the private store build path. Test it with both cases and test ids.
-3. Settle the privacy points: Adivery's answers, the policy, the support email, the age rating.
-4. The owner makes the key and gets the production ids. The owner and Dot give the go for production ids.
+3. Settle the privacy points from official documents, checks in the panels and tests: the policy, the end page and the age rating.
+4. The owner confirms the key backups. The owner and Dot give the go for production ids.
 5. Turn the provider on in store builds. Record both cases as published. Make the final build.
 6. Test the final build.
 7. Dot reviews the exact commit. The owner approves the exact files by SHA-256. Upload to both stores.
@@ -50,15 +51,15 @@
 
 ## Checklist
 
-State on 31 December 2026, as reported for open work. "Open" means not merged.
+State on 31 December 2026, as reported. "Open" means not merged.
 
 | Item | Who | State |
 |---|---|---|
-| Store application id `ir.baazistudio.lastvisit` | Engineer | done (PR 57) |
+| Store application id `ir.baazistudio.lastvisit` | Engineer | merged (PR 57) |
 | Signing guard for locked and private cases | Engineer | PR 58 open |
 | Adivery in a test build | Engineer | PR 56 open |
-| Private store build path | Engineer | in work |
-| Real provider in store builds, with production ids | Engineer | blocked: needs the owner's and Dot's go |
+| Private store build path | Engineer | built; its PR follows |
+| Real provider in store builds, with production ids | Engineer | draft in work, with a placeholder id that signing refuses. Production ids need the owner's and Dot's go |
 | Publish records for both cases, before the release build. The record of case 2 stays private | Engineer | not done |
 | Final build of both stores from one build number | Engineer | not done |
 | Emulator upgrade test under the store id (API 24 and 27) | Engineer | not done |
@@ -67,12 +68,14 @@ State on 31 December 2026, as reported for open work. "Open" means not merged.
 | Unlock tests: offline, no ad, closed early, declined (API 24 and 27) | Engineer | not done |
 | [16 KB pages](testing/release-devices.md), again on a build with the ad SDK | Engineer | passed at `a93cb77b`, without an ad SDK; repeat |
 | Debug symbols of the release build [kept](release-signing.md#keep-the-debug-symbols) | Owner | not done |
-| Production app and placement ids at Adivery, shared privately, never in the repository | Owner | waiting |
-| Adivery's answer on the installed-app list and on its end page | Owner | waiting |
-| Myket developer account and titles | Owner | registered; profile review in progress |
-| Bazaar developer account | Owner | not reported |
-| Support email | Owner | waiting |
-| Release key, two backups, one tested | Owner | waiting |
+| Production app and placement ids at Adivery, never in the repository | Owner | decided; go in after approval |
+| Installed-app list and the ad's end page: official documents, panels, tests | Engineer, Owner | not done |
+| Myket's rule on where ads may lead for installs | Owner, Engineer | open check |
+| Myket panel | Owner | ready |
+| Bazaar panel | Owner | ready |
+| Support email | Owner | decided; goes in before publication |
+| Release key on the owner's own computer | Owner | exists |
+| Two backups of the key, one tested | Owner | to confirm |
 | `main` protected on GitHub: pull requests only, checks required, no force push (not protected on 30 December; not checked since) | Owner | waiting |
 | Both panels' forms ([listing](store/listing.fa.md)), privacy policy, screenshots from the final build | Owner | waiting |
 | Playtest by about 5 new people | Owner | waiting |
@@ -97,12 +100,12 @@ These rows were given by our reviewer. We have not read the contract. **Check ea
 | 6.20 | Electronic id of digital content from the Ministry of Culture | Owner: find out whether it applies and how to get it |
 | 6.22 | Updates on Myket at the same time as elsewhere, or before | Never release to Bazaar first |
 
-Myket's published rule on ads: ads for apps that Myket carries may lead only to Myket [6]. Whether Adivery guarantees this, also on its end page, is not confirmed.
+**Open check.** Myket's published rule on ads: ads for apps that Myket carries may lead only to Myket [6]. It is not confirmed that Adivery's ads and end page keep to this for installs.
 
 ## Not verified
 - The Bazaar pages were not opened again. Myket's contract and panel were not read.
-- Adivery's behaviour comes from reading SDK 4.10.1 and its policy [7]. It was not measured in our final build.
-- The states of the pull requests are as reported on 31 December 2026.
+- Adivery's behaviour comes from reading SDK 4.10.1 and its policy [7]. It was not measured in our final build. The purposes, servers, TLS and contact address come from our reviewer's reading of the policy on 31 December 2026.
+- The states of the pull requests and panels are as reported on 31 December 2026.
 
 ## Sources
 1. [Package name](https://developers.cafebazaar.ir/en/guidelines/build-app/package-name)
