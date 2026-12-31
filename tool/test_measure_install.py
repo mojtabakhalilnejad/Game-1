@@ -150,8 +150,9 @@ class ParseTest(VerifiedCase):
         root = pathlib.Path(__file__).resolve().parent.parent
         gradle = (root / "app/android/app/build.gradle.kts").read_text()
         self.assertIn(f'applicationId = "{measure.package_of("bazaar")}"', gradle)
-        # The mock one, and that of a private test build (never measured here).
-        self.assertEqual(gradle.count("applicationIdSuffix"), 2)
+        # The mock one, and those of a private test build and of adtest (never
+        # measured here).
+        self.assertEqual(gradle.count("applicationIdSuffix"), 3)
         self.assertEqual(measure.package_of("mock"), measure.smoke.PACKAGE)
 
 

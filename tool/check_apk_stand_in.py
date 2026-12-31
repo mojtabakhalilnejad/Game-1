@@ -5,8 +5,8 @@ Usage: check_apk_stand_in.py FLAVOR APK [APK ...] [--root REPOSITORY]
 
 The markers are the Strings.standInAd* texts that stand_in_ad.dart shows, read
 from strings.dart. They are searched for in libapp.so of every ABI, as UTF-16LE
-(how Dart AOT stores Persian text) and as UTF-8. A store APK must hold none. A
-mock APK must hold all of them: that is the positive control, without which a
+(how Dart AOT stores Persian text) and as UTF-8. A store or adtest APK must hold
+none. A mock APK must hold all of them: that is the positive control, without which a
 changed encoding would let a store APK pass. So a run of the store flavors says
 something only if the mock flavor of the same commit and toolchain passes too.
 
@@ -20,7 +20,8 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FLAVORS = ("mock", "bazaar", "myket")
+# adtest has a real provider in its place, so it must hold none, like a store.
+FLAVORS = ("mock", "bazaar", "myket", "adtest")
 SCREEN = "app/lib/access/stand_in_ad.dart"
 STRINGS = "app/lib/ui/strings.dart"
 ENCODINGS = ("utf-16-le", "utf-8")

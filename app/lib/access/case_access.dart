@@ -48,6 +48,9 @@ enum WatchResult {
   /// Watched to the end: the case is open.
   unlocked,
   dismissed,
+
+  /// The player did not agree to the ad.
+  declined,
   unavailable,
   failed,
 
@@ -164,6 +167,8 @@ class CaseAccess extends ChangeNotifier {
           return WatchResult.unlocked;
         case AdResult.dismissed:
           return WatchResult.dismissed;
+        case AdResult.declined:
+          return WatchResult.declined;
         case AdResult.unavailable:
           return WatchResult.unavailable;
         case AdResult.failed:

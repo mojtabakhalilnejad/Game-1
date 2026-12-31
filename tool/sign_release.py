@@ -354,7 +354,7 @@ def check_committed(private):
         != path.read_bytes()
         for name, path in present.items()
     ):
-        raise Safe("the private folder is not as committed: commit it, then sign")
+        raise Safe("the private folder is not as committed: commit it first")
 
 
 def build_sources(private, args):
@@ -599,9 +599,11 @@ def sign(args):
     """Signs into --out and returns the report, or raises and leaves no --out."""
     if args.sdk:
         os.environ["ANDROID_HOME"] = args.sdk
-    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py).
-    if {"mock", "privatetest"} & set(args.package.split(".")):
-        raise Failed("a .mock package is a test build: never sign it for a store")
+    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py) and
+    # ir.gameone.game_app.adtest, the test build of the ad SDK.
+    if {"mock", "privatetest", "adtest"} & set(args.package.split(".")):
+        raise Failed("a .mock package or an .adtest one is a test build: "
+                     "never sign it for a store")
     store_id = check_apk_manifest.PACKAGES[args.flavor]
     if args.package != store_id:
         raise Failed(f"--package is not the application id of {args.flavor}, {store_id}")

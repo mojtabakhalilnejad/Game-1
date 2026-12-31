@@ -356,7 +356,8 @@ class CheckApkManifestTest(unittest.TestCase):
         self.assertIn(
             f'if (privateTest) applicationIdSuffix = "{suffix}"', gradle
         )
-        self.assertEqual(gradle.count("applicationIdSuffix"), 2)
+        self.assertIn('applicationIdSuffix = ".adtest"', gradle)
+        self.assertEqual(gradle.count("applicationIdSuffix"), 3)
 
     def test_every_id_is_pinned(self):
         """The published id cannot change after the first release, and the
@@ -367,12 +368,16 @@ class CheckApkManifestTest(unittest.TestCase):
         store, base = "ir.baazistudio.lastvisit", "ir.gameone.game_app"
         self.assertEqual(
             checker.PACKAGES,
-            {"mock": f"{base}.mock", "bazaar": store, "myket": store},
+            {"mock": f"{base}.mock", "bazaar": store, "myket": store,
+             "adtest": f"{base}.adtest"},
         )
         self.assertEqual(checker.PRIVATE_TEST, f"{base}.mock.privatetest")
         self.assertEqual(emulator_smoke.PACKAGES, checker.PACKAGES)
-        for flavor, package in checker.PACKAGES.items():
-            self.assertEqual(measure_install.package_of(flavor), package)
+        # adtest is never measured.
+        for flavor in measure_install.FLAVORS:
+            self.assertEqual(
+                measure_install.package_of(flavor), checker.PACKAGES[flavor]
+            )
         # The class keeps the namespace, so a component is <package>/<full name>.
         self.assertEqual(emulator_smoke.ACTIVITY_CLASS, f"{base}.MainActivity")
 
@@ -380,13 +385,14 @@ class CheckApkManifestTest(unittest.TestCase):
         self.assertIn(f'namespace = "{base}"', gradle)
         default = re.search(r"defaultConfig \{(.*?)\n    \}", gradle, re.S)[1]
         self.assertIn(f'applicationId = "{base}"', default)
-        for flavor, ids in (("mock", []), ("bazaar", [store]), ("myket", [store])):
+        for flavor, ids in (("mock", []), ("bazaar", [store]), ("myket", [store]),
+                            ("adtest", [])):
             block = re.search(rf'create\("{flavor}"\) \{{(.*?)\n        \}}', gradle, re.S)
             self.assertEqual(
                 re.findall(r'applicationId = "(.*)"', block[1]), ids, flavor
             )
         suffixes = re.findall(r'applicationIdSuffix = "(.*)"', gradle)
-        self.assertEqual(suffixes, [".mock", ".mock.privatetest"])
+        self.assertEqual(suffixes, [".mock", ".mock.privatetest", ".adtest"])
 
         page = (ROOT / ".github/workflows/page-16k.yml").read_text()
         self.assertIn("FLAVOR: bazaar", page)

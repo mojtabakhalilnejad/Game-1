@@ -177,8 +177,10 @@ says `FAIL` if the save set of a recorded version is missing or different, or if
 
 ### A build with private cases
 
-**No store build with private cases exists yet**: it waits for an approved
-provider. The script can already check one, with one more option:
+`private_cases.py --store` ([private cases](private-cases.md#a-store-build)) builds
+one. Its cases must be free to play: a locked case is refused until the store has
+an approved ad provider. Sign its output folder, with `sums.txt` as `--checksums`
+and one more option:
 
     --private PRIVATE_FOLDER
 

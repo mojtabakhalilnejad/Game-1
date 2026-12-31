@@ -18,6 +18,8 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val billing: StoreBilling = StoreBillingImpl()
+    private var ads: StoreAds? = null
+    private var resumed = false
     private var measuresColdStart = false
     private var activityWasPrompt = false
     private var firstFrameShown = false
@@ -58,6 +60,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configureAds(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -88,6 +91,42 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun configureAds(flutterEngine: FlutterEngine) {
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ADS_CHANNEL)
+        val provider: StoreAds = StoreAdsImpl { method, arguments ->
+            channel.invokeMethod(method, arguments)
+        }
+        ads?.destroy()
+        ads = provider
+        channel.setMethodCallHandler { call, result ->
+            val attempt = call.argument<Int>("attempt")
+            if (attempt == null) {
+                result.success(false)
+                return@setMethodCallHandler
+            }
+            when (call.method) {
+                "load" -> result.success(provider.load(this, attempt))
+                // Never over another app: only while this one is in front.
+                "show" -> result.success(resumed && provider.show(attempt))
+                "cancel" -> {
+                    provider.cancel(attempt)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
     }
 
     /**
@@ -131,6 +170,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopRefreshRateWatch()
+        ads?.destroy()
+        ads = null
         super.onDestroy()
     }
 
@@ -195,6 +236,7 @@ class MainActivity : FlutterActivity() {
 
     private companion object {
         const val CHANNEL = "ir.gameone.game_app/platform"
+        const val ADS_CHANNEL = "ir.gameone.game_app/ads"
         const val MAX_LAUNCH_GAP_MS = 1000L
         const val KEPT_STARTS = 5
         var activityCreatedInProcess = false

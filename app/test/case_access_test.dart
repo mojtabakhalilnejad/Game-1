@@ -69,11 +69,17 @@ void main() {
 
   test('only a watched ad unlocks, and it stays', () async {
     final ads = FakeRewardedAds(
-      script: [AdResult.dismissed, AdResult.unavailable, AdResult.failed],
+      script: [
+        AdResult.dismissed,
+        AdResult.declined,
+        AdResult.unavailable,
+        AdResult.failed,
+      ],
     );
     final access = await open(ads);
     for (final result in [
       WatchResult.dismissed,
+      WatchResult.declined,
       WatchResult.unavailable,
       WatchResult.failed,
     ]) {
@@ -83,7 +89,7 @@ void main() {
     expect(await access.watchAd('locked_one'), WatchResult.unlocked);
     expect(access.stateOf('locked_one'), openCase());
     expect(await access.watchAd('locked_one'), WatchResult.notLocked);
-    expect(ads.shows, 4);
+    expect(ads.shows, 5);
 
     final again = await open(FakeRewardedAds());
     expect(again.stateOf('locked_one'), openCase());

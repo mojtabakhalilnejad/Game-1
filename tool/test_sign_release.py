@@ -454,6 +454,8 @@ class SignReleaseTest(Fakes):
         self.apk(ARM64)
         self.refused("40-character", commit=SHA[:7])
         self.refused("mock package", package=PACKAGE + ".mock")
+        # The test build of the ad SDK: refused by name, whatever it holds.
+        self.refused("an .adtest one", package=PACKAGE + ".adtest")
         # The private test build: refused by name, and by its manifest package.
         private = PACKAGE + ".mock.privatetest"
         self.refused("mock package", package=private)

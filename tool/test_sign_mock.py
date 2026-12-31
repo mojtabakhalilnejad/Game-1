@@ -815,7 +815,8 @@ class WorkflowTest(unittest.TestCase):
                 re.search(r'--build-number="([^"]*)"', b.split("--dart-define")[0])[1]
                 for b in builds
             ],
-            ["$BUILD_NUMBER", "$((BUILD_NUMBER + 1))", "$BUILD_NUMBER"],
+            # The last is the adtest job's.
+            ["$BUILD_NUMBER", "$((BUILD_NUMBER + 1))", "$BUILD_NUMBER", "$BUILD_NUMBER"],
         )
         self.assertIn('--build-number "$BUILD_NUMBER"', self.job("private-cases"))
         self.assertIn("BUILD_NUMBER: ${{ github.run_number }}", self.text)

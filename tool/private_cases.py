@@ -3,6 +3,8 @@
 
 Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
                         [--build-number NUMBER]
+       private_cases.py PRIVATE_DIR --store {bazaar|myket} --build-number NUMBER
+                        --out DIR [--compare DIR]
 
 PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
 checked out in PRIVATE_DIR/engine at the commit named in engine.sha. If there are
@@ -15,18 +17,30 @@ ir.gameone.game_app.mock.privatetest: it installs next to the public mock app.
 --target-platform (android-arm, android-arm64 or android-x64) builds one APK
 in place of three.
 
+--store builds the arm64-v8a and armeabi-v7a release APKs of a store flavor, as
+.github/workflows/android.yml builds them, debug-signed, and runs its checks on
+them. It needs PRIVATE_DIR committed, published.py check passing on cases/, and
+no locked case unless the flavor has a real ad provider. --out, which must not
+exist, gets the APKs, sums.txt and symbols/: it is --in and --checksums of
+tool/sign_release.py --private. --compare names the --out of the other store:
+both must hold the same cases, files and version codes. app/pubspec.lock and the
+override are put back.
+
 Exit codes: 0 passed, 1 failed, 2 usage or IO problem.
 
 The output names private cases. Never run this where logs are public.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 
 OVERRIDES = "app/pubspec_overrides.yaml"
 LOCK = "app/pubspec.lock"
@@ -44,6 +58,20 @@ PART = r"[A-Za-z0-9_-][A-Za-z0-9._-]*"
 MEDIA = (".webp", ".png", ".jpg", ".jpeg")
 # Gives the APK its own id and label (app/android/app/build.gradle.kts).
 PRIVATE_TEST = "gameone.privateTest=true"
+STORES = ("bazaar", "myket")
+# ABI -> flutter's name of the platform, for a store build.
+STORE_ABIS = {"armeabi-v7a": "android-arm", "arm64-v8a": "android-arm64"}
+# The APK checks of android.yml on a store flavor (checked by the test), each
+# with its options before the APKs.
+STORE_CHECKS = (
+    ("check_apk_billing.py", ()),
+    ("check_apk_manifest.py", ("{flavor}", "--commit", "{commit}")),
+    ("check_apk_launcher.py", ("{flavor}",)),
+    ("check_apk_cases.py", ("{cases}",)),
+    ("check_apk_stand_in.py", ("{flavor}",)),
+    ("check_apk_ads.py", ("{flavor}",)),
+    ("check_apk_native.py", ("--libs", "compressed")),
+)
 # Bytes of one APK file, as .github/workflows/android.yml.
 DOWNLOAD_LIMIT = 20_000_000
 
@@ -368,7 +396,133 @@ def check_apks(private, app, cases, count, commit):
     run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
 
 
-def verify(private, apk=False, platform=None, number=None):
+def check_out(private, out):
+    """The resolved --out of a store build: new, and outside what is committed."""
+    out = pathlib.Path(out).resolve()
+    if os.path.lexists(out):
+        raise Failed(f"{out} already exists: nothing is overwritten, name a new one")
+    for part in ("engine", "cases", LIST_PACKAGE, "saves"):
+        if out.is_relative_to(private / part):
+            raise Failed(f"--out may not be in {part}/")
+    return out
+
+
+def check_store(private, engine, cases, flavor):
+    """Fails unless [flavor] may be built from [private], before anything is."""
+    import check_access  # here: both import this module
+    import sign_release
+
+    try:
+        sign_release.check_committed(private)
+    except (sign_release.Failed, sign_release.published.Refused) as error:
+        raise Failed(str(error)) from None
+    path = private / LIST_PACKAGE / "access.json"
+    if not path.is_file():
+        raise Failed(f"{path} is needed for a store build; 'locked' may be empty")
+    ids = {case_id(folder) for folder in cases.values()}
+    ids.add(case_id(engine / "scenarios/nilan-folio"))
+    try:
+        check_access.check_provider(
+            flavor, check_access.locked_cases(path, ids), engine
+        )
+    except ValueError as error:
+        raise Failed(
+            f"{error}. Nothing was built: a store build with a locked case needs a "
+            f"real ad provider of {flavor} (realAdFlavors, app/lib/access/ads.dart)"
+        ) from None
+
+
+def store_apk(folder, abi, flavor):
+    return folder / f"app-{abi}-{flavor}-release.apk"
+
+
+def compare_stores(built, flavor, other):
+    """Fails unless [other] holds the other store's APKs of the same build: for
+    each ABI the same id, version, cases, files and access.json."""
+    import sign_release
+
+    (second,) = (name for name in STORES if name != flavor)
+    for abi in STORE_ABIS:
+        first_apk = store_apk(built, abi, flavor)
+        other_apk = store_apk(other, abi, second)
+        if not other_apk.is_file():
+            raise Failed(f"--compare: no {other_apk.name} in {other}")
+        try:
+            one, two = (
+                (sign_release.sign_mock.badging(apk), sign_release.apk_cases(apk))
+                for apk in (first_apk, other_apk)
+            )
+        except sign_release.Failed as error:
+            raise Failed(str(error)) from None
+        if one[0] != two[0]:
+            raise Failed(f"{abi}: id or version differs from {second}: "
+                         f"{one[0]} and {two[0]}")
+        if one[1] != two[1]:
+            raise Failed(f"{abi}: the cases, their files or access.json differ "
+                         f"from the {second} build")
+
+
+def build_store(private, app, cases, flavor, number, commit, out, compare):
+    """Builds, checks and writes [out]; nothing is there unless all passed."""
+    engine = private / "engine"
+    outputs = app / "build/app/outputs/flutter-apk"
+    symbols = app / "build/symbols"
+    # Nothing of an earlier build may be taken for this one.
+    shutil.rmtree(outputs, ignore_errors=True)
+    shutil.rmtree(symbols, ignore_errors=True)
+    env = {k: v for k, v in os.environ.items() if k != "UNCOMPRESSED_NATIVE_LIBS"}
+    run(
+        ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", flavor,
+         "--split-per-abi", f"--target-platform={','.join(STORE_ABIS.values())}",
+         f"--build-number={number}", f"--split-debug-info={symbols}",
+         f"--dart-define=GIT_SHA={commit}"],
+        app,
+        env,
+    )
+    apks = [store_apk(outputs, abi, flavor) for abi in STORE_ABIS]
+    if sorted(outputs.glob("*.apk")) != sorted(apks):
+        raise Failed(f"expected exactly {', '.join(a.name for a in apks)}")
+    kept = sorted(symbols.glob("app.android-*.symbols"))
+    if len(kept) != len(apks):
+        raise Failed(f"expected {len(apks)} symbol files, found {len(kept)}")
+    for path in apks:
+        size = path.stat().st_size
+        print(f"{path.name}: {size} bytes, download limit {DOWNLOAD_LIMIT}")
+        if size > DOWNLOAD_LIMIT:
+            raise Failed(f"{path.name} is over the download limit")
+    bundled = [part for case in cases for part in ("--case", case)]
+    bundled += ["--access", private / LIST_PACKAGE / "access.json"]
+    for script, options in STORE_CHECKS:
+        arguments = []
+        for option in options:
+            if option == "{cases}":
+                arguments += bundled
+            else:
+                arguments.append(option.format(flavor=flavor, commit=commit))
+        run([sys.executable, engine / "tool" / script, *arguments, *apks], app)
+    if compare:
+        compare_stores(outputs, flavor, pathlib.Path(compare))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".store-", dir=out.parent) as folder:
+        made = pathlib.Path(folder, "made")
+        (made / "symbols").mkdir(parents=True)
+        for path in apks:
+            shutil.move(path, made / path.name)
+        for path in kept:
+            shutil.move(path, made / "symbols" / path.name)
+        sums = "".join(
+            f"{hashlib.sha256((made / p.name).read_bytes()).hexdigest()}  {p.name}\n"
+            for p in apks
+        )
+        (made / "sums.txt").write_text(sums, encoding="utf-8")
+        if os.path.lexists(out):
+            raise Failed(f"{out} appeared meanwhile: nothing is overwritten")
+        made.rename(out)
+    print(f"{flavor}: APKs, sums.txt and symbols/ are in {out}")
+
+
+def verify(private, apk=False, platform=None, number=None, store=None, out=None,
+           compare=None):
     private = private.resolve()
     engine = private / "engine"
     found = check_data(private)  # first: nothing has run on private content yet
@@ -377,58 +531,74 @@ def verify(private, apk=False, platform=None, number=None):
     pin = check_pin(private, engine)
     check_tree(engine)
     check_access_file(private, found)
+    if store:
+        out = check_out(private, out)
+        check_store(private, engine, found, store)
+    lock = (engine / LOCK).read_bytes()
     (engine / OVERRIDES).unlink(missing_ok=True)  # never write through a link
-    (engine / OVERRIDES).write_text(OVERRIDE_TEXT, encoding="utf-8")
-    allowed = (OVERRIDES, LOCK)
+    try:
+        (engine / OVERRIDES).write_text(OVERRIDE_TEXT, encoding="utf-8")
+        allowed = (OVERRIDES, LOCK)
 
-    env = dict(os.environ)
-    if sys.prefix != sys.base_prefix:  # the engine tests call python3
-        env["PATH"] = f"{os.path.dirname(sys.executable)}{os.pathsep}{env['PATH']}"
-    for case in cases:
-        validator = engine / "tools/validator/validate.py"
-        run([sys.executable, validator, "--release", case], engine, env)
+        env = dict(os.environ)
+        if sys.prefix != sys.base_prefix:  # the engine tests call python3
+            env["PATH"] = f"{os.path.dirname(sys.executable)}{os.pathsep}{env['PATH']}"
+        for case in cases:
+            validator = engine / "tools/validator/validate.py"
+            run([sys.executable, validator, "--release", case], engine, env)
+        if store:
+            published = engine / "tools/validator/published.py"
+            run([sys.executable, published, "check", private / "cases"], engine, env)
+            run([sys.executable, engine / "tool/check_access.py", store], engine, env)
 
-    # The engine plays every route of each case and reaches every ending.
-    package = engine / "packages/engine"
-    pub_get("dart", package, "--enforce-lockfile")
-    for case in cases:
+        # The engine plays every route of each case and reaches every ending.
+        package = engine / "packages/engine"
+        pub_get("dart", package, "--enforce-lockfile")
+        for case in cases:
+            run(
+                ["dart", "test", "test/parity_play_test.dart",
+                 "--plain-name", "the case has the same states"],
+                package,
+                {**env, "CASE_DIR": str(case)},
+            )
+
+        app = engine / "app"
+        pub_get("flutter", app)
+        check_tree(engine, allowed, packages)
+        bundled = [engine / "scenarios/nilan-folio", *cases]
+        ids = [case_id(p) for p in bundled]
         run(
-            ["dart", "test", "test/parity_play_test.dart",
-             "--plain-name", "the case has the same states"],
-            package,
-            {**env, "CASE_DIR": str(case)},
-        )
-
-    app = engine / "app"
-    pub_get("flutter", app)
-    check_tree(engine, allowed, packages)
-    bundled = [engine / "scenarios/nilan-folio", *cases]
-    ids = [case_id(p) for p in bundled]
-    run(
-        ["flutter", "test", "--no-pub", "test/case_bundle_test.dart"],
-        app,
-        {**env, "EXPECTED_CASE_IDS": ",".join(ids)},
-    )
-    saves = private / "saves"
-    if any(saves.glob("*/*.saves.gz")):
-        run(
-            ["flutter", "test", "--no-pub", "test/upgrade_saves_test.dart"],
+            ["flutter", "test", "--no-pub", "test/case_bundle_test.dart"],
             app,
-            {**env, "CASES_DIR": str(private / "cases"), "SAVES_DIR": str(saves)},
+            {**env, "EXPECTED_CASE_IDS": ",".join(ids)},
         )
+        saves = private / "saves"
+        if any(saves.glob("*/*.saves.gz")):
+            run(
+                ["flutter", "test", "--no-pub", "test/upgrade_saves_test.dart"],
+                app,
+                {**env, "CASES_DIR": str(private / "cases"), "SAVES_DIR": str(saves)},
+            )
 
-    if apk:
-        run(
-            ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
-             "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
-             f"--android-project-arg={PRIVATE_TEST}",
-             *(["--target-platform", platform] if platform else []),
-             *([f"--build-number={number}"] if number else []),
-             f"--dart-define=GIT_SHA={pin}"],
-            app,
-        )
-        check_apks(private, app, bundled, 1 if platform else 3, pin)
-    check_tree(engine, allowed, packages)
+        if apk:
+            run(
+                ["flutter", "build", "apk", "--release", "--no-pub", "--flavor", "mock",
+                 "--split-per-abi", f"--split-debug-info={app / 'build/symbols'}",
+                 f"--android-project-arg={PRIVATE_TEST}",
+                 *(["--target-platform", platform] if platform else []),
+                 *([f"--build-number={number}"] if number else []),
+                 f"--dart-define=GIT_SHA={pin}"],
+                app,
+            )
+            check_apks(private, app, bundled, 1 if platform else 3, pin)
+        if store:
+            check_tree(engine, allowed, packages)
+            build_store(private, app, bundled, store, number, pin, out, compare)
+        check_tree(engine, allowed, packages)
+    finally:
+        if store:
+            (engine / LOCK).write_bytes(lock)
+            (engine / OVERRIDES).unlink(missing_ok=True)
 
 
 def main(argv=None):
@@ -439,12 +609,25 @@ def main(argv=None):
                         choices=("android-arm", "android-arm64", "android-x64"),
                         help="with --apk, build the APK of one ABI only")
     parser.add_argument("--build-number", type=int,
-                        help="with --apk, the version code of the build")
+                        help="with --apk or --store, the version code of the build")
+    parser.add_argument("--store", choices=STORES,
+                        help="build the release APKs of this store")
+    parser.add_argument("--out", type=pathlib.Path,
+                        help="with --store, the new folder for the APKs")
+    parser.add_argument("--compare", type=pathlib.Path,
+                        help="with --store, the --out of the other store")
     args = parser.parse_args(argv)
     if args.target_platform and not args.apk:
         parser.error("--target-platform needs --apk")
+    if args.store and args.apk:
+        parser.error("--store and --apk are two different builds")
+    if args.store and not (args.out and args.build_number):
+        parser.error("--store needs --build-number and --out")
+    if (args.out or args.compare) and not args.store:
+        parser.error("--out and --compare need --store")
     try:
-        verify(args.private, args.apk, args.target_platform, args.build_number)
+        verify(args.private, args.apk, args.target_platform, args.build_number,
+               args.store, args.out, args.compare)
     except Failed as error:
         print(f"FAIL: {error}")
         return 1

@@ -190,6 +190,8 @@ jobs:
           # The stand-in ad screen is in the mock APKs (the positive control)
           # and in no store APK.
           python3 tool/check_apk_stand_in.py "$FLAVOR" "${apks[@]}"
+          # No ad SDK and no test id of it: only the adtest job's APKs have them.
+          python3 tool/check_apk_ads.py "$FLAVOR" "${apks[@]}"
           # 16 KB page alignment and computed installed size, on every ABI.
           python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
           sha256sum "${apks[@]}"
@@ -251,6 +253,7 @@ jobs:
           python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
             --access ../packages/bundled_cases/access.json build/rehearsal/*.apk
           python3 ../tool/check_apk_stand_in.py "$FLAVOR" build/rehearsal/*.apk
+          python3 ../tool/check_apk_ads.py "$FLAVOR" build/rehearsal/*.apk
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -279,6 +282,7 @@ jobs:
           python3 ../tool/check_apk_cases.py --case ../scenarios/nilan-folio \
             --access ../packages/bundled_cases/access.json "$apk"
           python3 ../tool/check_apk_stand_in.py "$FLAVOR" "$apk"
+          python3 ../tool/check_apk_ads.py "$FLAVOR" "$apk"
           python3 ../tool/check_apk_native.py --libs stored "$apk"
         working-directory: app
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -287,6 +291,128 @@ jobs:
           path: app/build/baseline/*.apk
           if-no-files-found: error
           retention-days: 3
+
+  # The test build of the ad SDK (ADR 0004): no store flavor, debug-signed,
+  # Adivery's published test ids. A job of its own, so that nothing that takes
+  # apk-* artifacts ever sees it.
+  adtest:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+      - uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5.6.0
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.pub-cache
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apk-adtest-${{ hashFiles('tool/install_flutter.sh', 'app/pubspec.lock', 'app/android/**/*.gradle.kts', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            apk-adtest-
+            apk-
+      - name: Install Flutter
+        run: |
+          tool/install_flutter.sh "$FLUTTER_DIR"
+          echo "$FLUTTER_DIR/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter config --no-analytics && flutter --version
+      - run: tool/install_ndk.sh
+      - run: python3 tool/check_access.py adtest
+      - run: flutter pub get --enforce-lockfile
+        working-directory: app
+      # Gradle itself fails if the ad SDK is not the pinned one.
+      - name: Build APKs
+        run: |
+          test "$(git rev-parse HEAD)" = "$BUILD_SHA"
+          flutter build apk --release --no-pub --flavor adtest --split-per-abi \
+            --build-number="$BUILD_NUMBER" \
+            --split-debug-info="$PWD/build/symbols" \
+            --dart-define=GIT_SHA="$BUILD_SHA"
+        working-directory: app
+      - name: Check sizes, manifest, SDK and checksums
+        run: |
+          shopt -s nullglob
+          apks=(app/build/app/outputs/flutter-apk/app-*-adtest-release.apk)
+          if [ "${#apks[@]}" -ne 3 ]; then
+            echo "Expected 3 APKs, found ${#apks[@]}"; exit 1
+          fi
+          too_big=0
+          for apk in "${apks[@]}"; do
+            bytes=$(stat -c %s "$apk")
+            echo "$(basename "$apk"): $bytes bytes"
+            if [ "$bytes" -gt 20000000 ]; then echo "  over 20 MB"; too_big=1; fi
+            unzip -v "$apk" 'lib/*'
+          done
+          # The SDK names the two store apps; no billing class or name beyond.
+          python3 tool/check_apk_billing.py --adtest "${apks[@]}"
+          python3 tool/check_apk_manifest.py adtest --commit "$BUILD_SHA" "${apks[@]}"
+          python3 tool/check_apk_launcher.py adtest "${apks[@]}"
+          python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
+            --access packages/bundled_cases/access.json "${apks[@]}"
+          python3 tool/check_apk_stand_in.py adtest "${apks[@]}"
+          # The positive control of the same check in the apk job.
+          python3 tool/check_apk_ads.py adtest "${apks[@]}"
+          python3 tool/check_apk_native.py --libs compressed "${apks[@]}"
+          sha256sum "${apks[@]}"
+          exit "$too_big"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          # Not apk-*: the emulator and signing jobs must not take these.
+          name: adtest-apk-${{ env.BUILD_SHA }}
+          path: app/build/app/outputs/flutter-apk/app-*-adtest-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  # The SDK does not start before the player asks, and offline the app says the
+  # ad is unavailable (tool/emulator_adtest.py). The try with a network is
+  # printed (ADTEST| lines) and never fails the job.
+  adtest-emulator:
+    needs: adtest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [24, 27]
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/../avd
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ env.BUILD_SHA }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: adtest-apk-${{ env.BUILD_SHA }}
+          path: apks
+      - name: Allow KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Start the emulator
+        timeout-minutes: 20
+        run: tool/start_emulator.sh "${{ matrix.api }}" emulator-out/emulator.log
+      - name: Check the ad SDK stays off until asked for
+        timeout-minutes: 14
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/emulator_adtest.py --apk apks/app-x86_64-adtest-release.apk \
+            --out emulator-out
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: adtest-emulator-api${{ matrix.api }}-${{ env.BUILD_SHA }}
+          path: emulator-out/
+          if-no-files-found: warn
+          retention-days: 14
 
   # The APKs of this commit on a headless emulator. The mock one must install,
   # start, run the benchmark and show a report. Then every flavor, compressed and

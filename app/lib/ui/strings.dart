@@ -140,6 +140,7 @@ abstract final class Strings {
   static const adShowing = 'در حال نمایش تبلیغ…';
   static const caseUnlocked = 'پرونده باز شد.';
   static const adDismissed = 'تبلیغ تا آخر دیده نشد؛ پرونده هنوز قفل است.';
+  static const adDeclined = 'رضایت داده نشد؛ پرونده همچنان قفل است';
   static const adUnavailable =
       'الان تبلیغی در دسترس نیست. اینترنت را بررسی کنید و دوباره تلاش کنید.';
   static const adFailed =
@@ -152,6 +153,32 @@ abstract final class Strings {
       'فهرست پرونده‌های بازشده را نسخهٔ تازه‌تری از برنامه نوشته است. برنامه را به‌روز کنید. چیزی پاک نشده است.';
   static const accessUnreadable =
       'فهرست پرونده‌های بازشده خوانده نشد. چیزی پاک نشده است.';
+
+  // Before a real ad: what the advertising company gets, then the wait.
+  static const adConsentTitle = 'پیش از نمایش تبلیغ';
+  static const adConsentIntro =
+      'برای نمایش تبلیغ، شرکت تبلیغاتی Adivery به اینترنت وصل می‌شود و '
+      'اطلاعاتی از این گوشی دریافت می‌کند، از جمله:';
+  static const adConsentApps = 'فهرست برنامه‌های نصب‌شده';
+  static const adConsentModel = 'مدل گوشی و نسخهٔ اندروید';
+  static const adConsentScreen = 'مشخصات صفحه‌نمایش';
+  static const adConsentOperator = 'اپراتور شبکه';
+  static const adConsentStore = 'فروشگاهی که برنامه از آن نصب شده است';
+  static const adConsentGame = 'نسخهٔ بازی و زمان نصب آن';
+  static const adConsentNetwork = 'موقعیت تقریبی از روی نشانی اینترنتی (IP)';
+  static const adConsentEvents = 'رویدادهای تبلیغ و گزارش خطاهای بخش تبلیغ';
+  static const adConsentNotSent =
+      'خود بازی چیزی دربارهٔ نام یا پیشرفت شما نمی‌فرستد.';
+  static const adConsentOffline =
+      'پس از باز شدن قفل، پرونده بدون اینترنت اجرا می‌شود.';
+  static const adPrivacyLabel = 'سیاست حریم خصوصی Adivery:';
+  static const adPrivacyUrl = 'https://docs.adivery.ir/privacy-policy';
+  static const adConsentAccept = 'موافقم و تبلیغ را نشان بده';
+  static const adConsentDecline = 'فعلاً نه';
+  static const adFetching = 'در حال دریافت تبلیغ…';
+
+  /// The test flavor's button.
+  static const adTest = 'آزمایش تبلیغ';
 
   // The mock build's stand-in for an ad.
   static const standInAd = 'تبلیغ آزمایشی';
