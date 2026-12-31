@@ -4,7 +4,7 @@
 A single-player detective game in Persian, played inside a fictional smartphone. The player reads chats, takes calls, examines evidence, finds contradictions and files a report. The same engine runs every case, season and later standalone game.
 
 ## Player
-Persian-speaking adults and teenagers in Iran who read stories and solve puzzles on a phone, often on a low-end Android device with an unreliable connection. Target rating 12+.
+Persian-speaking adults and teenagers in Iran who read stories and solve puzzles on a phone, often on a low-end Android device with an unreliable connection. Target rating: open, 15+ in mind.
 
 ## Experience goals
 1. **I found it.** Each solution follows from evidence the player already holds. No random guessing.
