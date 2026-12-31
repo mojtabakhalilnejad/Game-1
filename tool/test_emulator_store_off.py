@@ -48,9 +48,14 @@ class StoreOffTest(unittest.TestCase):
     def test_ci_runs_it_after_the_play(self):
         root = pathlib.Path(__file__).resolve().parent.parent
         workflow = (root / ".github/workflows/android.yml").read_text("utf-8")
-        step = workflow.split("name: Play case 1 on a store APK")[1].split("- uses:")[0]
-        play = step.index("tool/emulator_play.py --flavor bazaar")
-        self.assertLess(play, step.index("tool/emulator_store_off.py --flavor bazaar"))
+        for flavor in off.FLAVORS:
+            name = f"name: Play case 1 on the {flavor} APK"
+            step = workflow.split(name)[1].split("- name:")[0]
+            self.assertIn(f"apks/app-x86_64-{flavor}-release.apk", step)
+            play = step.index(f"tool/emulator_play.py --flavor {flavor}")
+            self.assertLess(
+                play, step.index(f"tool/emulator_store_off.py --flavor {flavor}")
+            )
 
 
 if __name__ == "__main__":

@@ -68,7 +68,7 @@ Each run does every check of the private run, `published.py check` and the store
 rules for `access.json`, builds the two release APKs (ARM 32 and 64 bit) with the
 command and APK checks of the public CI, and writes them, `sums.txt` and
 `symbols/` to a new folder outside `cases/`, `bundled_cases/`, `engine/` and
-`saves/`. Keep the symbols: they are needed to read a crash report. `--compare`
+`saves/`, and outside every git folder. Keep the symbols: they are needed to read a crash report. `--compare`
 refuses a build that does not hold the same id, version codes and case files as
 the other store's. A store without a real ad provider that locks a case is
 refused before anything is built.

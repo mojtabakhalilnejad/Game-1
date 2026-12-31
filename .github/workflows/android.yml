@@ -526,9 +526,9 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_play.py --apk apks/app-x86_64-mock-release.apk \
             --out emulator-play
-      # A store APK holds the ad SDK. Case 1 is free, so playing it must start
+      # The store APKs hold the ad SDK. Case 1 is free, so playing it must start
       # nothing of the SDK and send nothing. It restarts adb as root.
-      - name: Play case 1 on a store APK, with the ad SDK off
+      - name: Play case 1 on the bazaar APK, with the ad SDK off
         if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
         timeout-minutes: 16
         run: |
@@ -536,6 +536,14 @@ jobs:
           python3 tool/emulator_play.py --flavor bazaar \
             --apk apks/app-x86_64-bazaar-release.apk --out emulator-play-store
           python3 tool/emulator_store_off.py --flavor bazaar --out emulator-play-store
+      - name: Play case 1 on the myket APK, with the ad SDK off
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 16
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/emulator_play.py --flavor myket \
+            --apk apks/app-x86_64-myket-release.apk --out emulator-play-myket
+          python3 tool/emulator_store_off.py --flavor myket --out emulator-play-myket
       # Last, because it restarts adb as root and leaves it so.
       - name: Measure install size, install space and cold start
         # Runs after a failed smoke test too: the numbers are still wanted.
@@ -559,6 +567,7 @@ jobs:
           path: |
             emulator-play/
             emulator-play-store/
+            emulator-play-myket/
           if-no-files-found: warn
           retention-days: 14
 

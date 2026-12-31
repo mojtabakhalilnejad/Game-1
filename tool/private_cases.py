@@ -426,6 +426,10 @@ def check_out(private, out):
     for part in ("engine", "cases", LIST_PACKAGE, "saves"):
         if out.is_relative_to(private / part):
             raise Failed(f"--out may not be in {part}/")
+    # It holds private cases: never where a commit could take it along.
+    for folder in out.parents:
+        if os.path.lexists(folder / ".git"):
+            raise Failed(f"--out may not be in a git folder ({folder})")
     return out
 
 

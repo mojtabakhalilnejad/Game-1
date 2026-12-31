@@ -526,6 +526,16 @@ class StoreTest(Private):
                     self.private / "saves/x", self.private / "bundled_cases/x"):
             self.out = out
             self.refused("--out may not be in")
+        # The private folder itself, another repository, and a worktree of one.
+        public = self.temporary / "public"
+        (public / ".git").mkdir(parents=True)
+        worktree = self.temporary / "worktree"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+        for out in (self.private / "x", public / "a/b", worktree / "x"):
+            self.out = out
+            self.refused("--out may not be in a git folder")
+            self.assertFalse(out.exists())
         self.out = self.temporary
         code, output, calls = self.build()
         self.assertEqual(code, 1, output)
