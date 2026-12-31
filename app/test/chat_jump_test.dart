@@ -72,9 +72,10 @@ class _Chat {
     bool Function(Playthrough)? until,
     double width = 360,
     double textScale = 1,
+    int extra = 200,
   }) async {
     setScreen(tester, width, height: 800, textScale: textScale);
-    final game = Game(bundle: _longCase(200));
+    final game = Game(bundle: _longCase(extra));
     final saved = playUntil(
       Playthrough.start(game.bundle.engine),
       until ?? (g) => g.history.length >= 150,
@@ -204,6 +205,33 @@ void main() {
       await chat.close();
     });
   }
+
+  testWidgets('from the top of 500 lines the jump builds two screens', (
+    tester,
+  ) async {
+    final chat = await _Chat.open(
+      tester,
+      extra: 560,
+      until: (g) => g.history.length >= 505 && _incomingNext(g),
+    );
+    expect(chat.count, greaterThanOrEqualTo(500));
+    // Up to the first line: the lazy list finds its top on the way.
+    await tester.drag(_list, const Offset(0, 100));
+    while (chat.position.pixels > chat.position.minScrollExtent) {
+      final next = chat.position.pixels - 500;
+      final first = chat.position.minScrollExtent;
+      chat.position.jumpTo(next > first ? next : first);
+      await tester.pump();
+    }
+    expect(chat.line(0), findsOneWidget);
+    await chat.waitForMessage();
+    final story = chat.game.session.state.game;
+    final built = await chat.built(() => tester.tap(_button));
+    chat.expectAtNewest();
+    chat.expectAtMostTwoScreens(built);
+    expect(chat.game.session.state.game, same(story));
+    await chat.close();
+  });
 
   testWidgets('a near jump keeps the list and ends at the newest line', (
     tester,
