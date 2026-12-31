@@ -142,10 +142,10 @@ jobs:
           # for root: closed"), so ask again; not being root still fails.
           uid=
           for _ in $(seq 6); do
-            adb root || true
+            timeout 30 adb root || true
             sleep 5
-            timeout 60 adb wait-for-device
-            uid=$(adb shell id -u | tr -d '\r') || uid=
+            timeout 60 adb wait-for-device || continue
+            uid=$(timeout 30 adb shell id -u </dev/null | tr -d '\r') || uid=
             if [ "$uid" = 0 ]; then break; fi
           done
           test "$uid" = 0
