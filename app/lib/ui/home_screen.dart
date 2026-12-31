@@ -309,6 +309,13 @@ class _CaseCard extends StatelessWidget {
     }
     // While consent is asked, the card does not speak of an ad yet.
     final showing = access is CaseShowingAd && !ConsentAds.asking.value;
+    // Said on every locked card, with no button that cannot work.
+    if (!showing && (view.session.access?.restartNeeded ?? false)) {
+      return const [
+        _Line(Icons.lock_outline, Strings.caseLocked),
+        _Line(Icons.restart_alt, Strings.adRestart),
+      ];
+    }
     final message = switch (watched) {
       _ when showing => null,
       WatchResult.dismissed => Strings.adDismissed,

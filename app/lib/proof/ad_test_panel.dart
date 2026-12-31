@@ -50,10 +50,18 @@ class _AdTestPanelState extends State<AdTestPanel> {
           mainAxisSize: MainAxisSize.min,
           spacing: Spacing.sm,
           children: [
-            OutlinedButton(
-              onPressed: _running ? null : _run,
-              child: const Text(Strings.adTest),
-            ),
+            // No button that cannot work.
+            if (_result == AdResult.restartNeeded)
+              Semantics(
+                container: true,
+                liveRegion: true,
+                child: const Text(Strings.adRestart, style: TextStyles.small),
+              )
+            else
+              OutlinedButton(
+                onPressed: _running ? null : _run,
+                child: const Text(Strings.adTest),
+              ),
             // Read by the emulator script: keep the form.
             if (_result case final result?)
               Semantics(

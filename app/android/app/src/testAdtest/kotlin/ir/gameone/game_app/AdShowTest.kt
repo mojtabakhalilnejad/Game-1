@@ -86,23 +86,22 @@ class AdShowTest {
     }
 
     @Test
-    fun aTrueBeforeAnyScreenIsNoClose() {
-        show.close(owner, true)
+    fun aProcessAsksForOneShowOnly() {
+        val shows = OneShow()
+        assertFalse(shows.spent)
+        assertTrue(shows.begin(show))
+        assertTrue(shows.spent)
+        val other = AdShow(Any(), { _, _ -> }) {}
+        assertFalse(shows.begin(other))
+        assertTrue(shows.current === show)
+        // Not even after the first is decided.
         show.created(screen)
-        finish()
-        pass(5000)
-        assertEquals(emptyList<Boolean>(), results)
-        assertTrue(show.open)
-    }
-
-    @Test
-    fun aFalseBeforeAnyScreenVetoes() {
         show.close(owner, false)
-        show.created(screen)
-        show.close(owner, true)
         finish()
         pass(1000)
-        assertEquals(listOf(false), results)
+        assertFalse(show.open)
+        assertFalse(shows.begin(other))
+        assertTrue(shows.spent)
     }
 
     @Test

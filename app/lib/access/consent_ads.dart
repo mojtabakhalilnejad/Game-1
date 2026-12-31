@@ -18,6 +18,9 @@ abstract interface class FetchingAds implements RewardedAds {
 
   /// Gives up an ad that is not on screen yet.
   void cancel();
+
+  /// True once known that no further ad can be shown in this process.
+  bool get spent;
 }
 
 class ConsentAds implements RewardedAds {
@@ -33,11 +36,13 @@ class ConsentAds implements RewardedAds {
 
   bool _busy = false;
 
-  /// Declining is [AdResult.declined], and [ads] is not touched.
+  /// Declining is [AdResult.declined], and no ad is asked for.
   @override
   Future<AdResult> show() async {
     final state = navigator?.currentState;
     if (_busy || state == null) return AdResult.unavailable;
+    // Nothing to agree to, and nothing of the SDK is asked.
+    if (ads.spent) return AdResult.restartNeeded;
     _busy = true;
     try {
       final bool agreed;

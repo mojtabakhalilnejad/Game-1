@@ -1,6 +1,8 @@
 /// Consent, the wait and the test panel, with an invented case.
 library;
 
+import 'dart:async';
+
 import 'package:detective_billing/detective_billing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:game_app/access/adivery_ads.dart';
@@ -276,22 +278,77 @@ void main() {
     await press(tester, accept);
     await event(tester, 'error');
     await says('unavailable');
-    for (final (rewarded, name) in [(true, 'earned'), (false, 'dismissed')]) {
-      await run();
-      await press(tester, accept);
-      await event(tester, 'loaded');
-      await event(tester, 'shown');
-      await event(tester, 'closed', {'rewarded': rewarded});
-      await says(name);
-    }
     await run();
     await press(tester, accept);
     await event(tester, 'loaded');
     await event(tester, 'shown');
-    await tester.pump(const Duration(minutes: 5));
-    await says('failed');
+    await event(tester, 'closed', {'rewarded': true});
+    await says('earned');
+    expect(find.text(Strings.adRestart), findsNothing);
+
+    // One ad in a process: no sheet, nothing native, and then no button.
+    native.calls.clear();
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await says('restartNeeded');
+    expect(consent, findsNothing);
+    expect(native.calls, isEmpty);
+    expect(find.text(Strings.adRestart), findsOneWidget);
+    expect(button, findsNothing);
     expect(tester.takeException(), isNull);
     handle.dispose();
+  });
+
+  for (final (name, events) in [
+    ('closed without a reward', ['closed']),
+    ('with no result', <String>[]),
+  ]) {
+    testWidgets('a shown ad $name: restart, and no button', (tester) async {
+      await start(tester);
+      await ask(tester);
+      await press(tester, accept);
+      await event(tester, 'loaded');
+      await event(tester, 'shown');
+      for (final sent in events) {
+        await event(tester, sent, {'rewarded': false});
+      }
+      await tester.pump(const Duration(minutes: 5));
+      await tester.pumpAndSettle();
+      expect(find.text(Strings.adRestart), findsOneWidget);
+      expect(find.text(Strings.caseLocked), findsOneWidget);
+      expect(unlockButton, findsNothing);
+      expect(startButton, findsNothing);
+      expect(native.calls, ['load 1', 'show 1']);
+    });
+  }
+
+  testWidgets('after a rebuild, load says the ad was shown', (tester) async {
+    native.answers['load'] = () async => adsSpent;
+    await start(tester);
+    await ask(tester);
+    await press(tester, accept);
+    expect(fetching, findsNothing);
+    expect(find.text(Strings.adRestart), findsOneWidget);
+    expect(unlockButton, findsNothing);
+    expect(startButton, findsNothing);
+    expect(native.calls, ['load 1', 'cancel 1']);
+  });
+
+  testWidgets('known to be spent: refused with no consent sheet', (
+    tester,
+  ) async {
+    final adapter = AdiveryAds();
+    ads = ConsentAds(adapter);
+    native.answers['load'] = () async => adsSpent;
+    unawaited(adapter.show());
+    await tester.pumpAndSettle();
+    native.calls.clear();
+    await start(tester);
+    await ask(tester);
+    expect(consent, findsNothing);
+    expect(find.text(Strings.adRestart), findsOneWidget);
+    expect(unlockButton, findsNothing);
+    expect(native.calls, isEmpty);
   });
 
   testWidgets('other flavors have no test panel', (tester) async {

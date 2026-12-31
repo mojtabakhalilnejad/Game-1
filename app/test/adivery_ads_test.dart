@@ -82,7 +82,7 @@ void main() {
         await upToShown();
         await native.send('closed', extra);
       });
-      expect(result, AdResult.dismissed);
+      expect(result, AdResult.restartNeeded);
     });
   }
 
@@ -120,7 +120,7 @@ void main() {
         await upToShown();
         await native.send('closed', {'rewarded': true, ...seen});
       });
-      expect(result, AdResult.dismissed);
+      expect(result, AdResult.restartNeeded);
     });
   }
 
@@ -129,7 +129,7 @@ void main() {
       await upToShown();
       await native.raw('closed', {'attempt': 1, 'rewarded': true});
     });
-    expect(result, AdResult.dismissed);
+    expect(result, AdResult.restartNeeded);
   });
 
   test('watched but not rewarded by the SDK is not earned', () async {
@@ -141,7 +141,7 @@ void main() {
         'completed': 1,
       });
     });
-    expect(result, AdResult.dismissed);
+    expect(result, AdResult.restartNeeded);
   });
 
   for (final (name, events) in [
@@ -163,7 +163,13 @@ void main() {
       await tester.pump();
       expect(result, isNull);
       await tester.pump(const Duration(seconds: 30));
-      expect(result, AdResult.unavailable);
+      expect(
+        result,
+        // After `loaded`, an ad was asked to show.
+        events.contains('loaded')
+            ? AdResult.restartNeeded
+            : AdResult.unavailable,
+      );
     });
   }
 
@@ -181,6 +187,8 @@ void main() {
       ['loaded'],
       ['loaded', 'shown'],
     ]) {
+      // Each in a new process.
+      ads = AdiveryAds();
       final result = await run(() async {
         for (final event in before) {
           await native.send(event);
@@ -197,7 +205,7 @@ void main() {
     ('before its shown', ['loaded']),
     ('after its shown', ['loaded', 'shown']),
   ]) {
-    testWidgets('no new attempt while an asked ad is open, given up $name', (
+    testWidgets('no second ad after one was asked, given up $name', (
       tester,
     ) async {
       AdResult? first;
@@ -209,43 +217,45 @@ void main() {
       }
       ads.cancel();
       await tester.pump(const Duration(minutes: 6));
-      expect(first, isNotNull);
-
-      // The player asks again. Had the native side been asked to load, its
-      // new listener would hear the old ad: `send` tags events with the number
-      // of the latest load, which is what that listener would do.
-      AdResult? second;
-      unawaited(ads.show().then((r) => second = r));
-      await tester.pump();
-      for (final event in ['loaded', 'shown']) {
-        unawaited(native.send(event));
-        await tester.pump();
-      }
-      unawaited(native.send('closed', {'rewarded': true}));
-      await tester.pump();
-      expect(second, AdResult.unavailable);
+      expect(first, AdResult.restartNeeded);
+      expect(ads.spent, isTrue);
+      expect(await ads.show(), AdResult.restartNeeded);
       expect(native.calls, ['load 1', 'show 1']);
     });
   }
 
-  test('the old ad closing frees the next attempt', () async {
-    await run(() async {
-      await native.send('loaded');
-      ads.cancel();
+  for (final rewarded in [true, false]) {
+    test('one ad in a process, also after it closed: $rewarded', () async {
+      expect(ads.spent, isFalse);
+      final first = await run(() async {
+        await upToShown();
+        await native.send('closed', {'rewarded': rewarded});
+      });
+      expect(first, rewarded ? AdResult.earned : AdResult.restartNeeded);
+      expect(await ads.show(), AdResult.restartNeeded);
+      expect(native.calls, ['load 1', 'show 1']);
     });
-    // An error and a closed with no shown before it prove nothing.
-    await native.send('error');
-    await native.send('closed', {'rewarded': true});
-    expect(await ads.show(), AdResult.unavailable);
-    await native.send('shown');
-    expect(await ads.show(), AdResult.unavailable);
-    await native.send('closed', {'rewarded': true});
-    final result = await run(() async {
-      await upToShown();
-      await native.send('closed', {'rewarded': true});
-    });
-    expect(result, AdResult.earned);
-    expect(native.calls, ['load 1', 'show 1', 'load 2', 'show 2']);
+  }
+
+  test('a rebuilt engine learns from load that an ad was shown', () async {
+    native.answers['load'] = () async => adsSpent;
+    expect(ads.spent, isFalse);
+    expect(await run(() async {}), AdResult.restartNeeded);
+    expect(ads.spent, isTrue);
+    await pump();
+    expect(await ads.show(), AdResult.restartNeeded);
+    expect(native.calls, ['load 1', 'cancel 1']);
+  });
+
+  test('a load that failed before a show can be repeated', () async {
+    for (var i = 0; i < 2; i++) {
+      expect(
+        await run(() => native.send('error', {'reason': 'offline'})),
+        AdResult.unavailable,
+      );
+    }
+    expect(ads.spent, isFalse);
+    expect(native.calls, ['load 1', 'cancel 1', 'load 2', 'cancel 2']);
   });
 
   testWidgets('old events through the listener of the next attempt', (
@@ -268,7 +278,7 @@ void main() {
     unawaited(native.send('shown'));
     unawaited(native.send('closed', {'rewarded': false}));
     await tester.pump();
-    expect(result, AdResult.dismissed);
+    expect(result, AdResult.restartNeeded);
     expect(native.calls, ['load 1', 'cancel 1', 'load 2', 'show 2']);
   });
 
@@ -302,18 +312,9 @@ void main() {
       await tester.pump();
       expect(first, isNull);
       await tester.pump(const Duration(seconds: 30));
-      expect(first, AdResult.unavailable);
-      expect(await ads.show(), AdResult.unavailable);
+      expect(first, AdResult.restartNeeded);
+      expect(await ads.show(), AdResult.restartNeeded);
       expect(native.calls, ['load 1', 'show 1']);
-
-      // Its close, after its screen, ends it.
-      unawaited(native.send('shown'));
-      unawaited(native.send('closed', {'rewarded': true}));
-      await tester.pump();
-      unawaited(ads.show());
-      await tester.pump();
-      expect(native.calls.last, 'load 2');
-      await tester.pump(const Duration(seconds: 30));
     });
   }
 
@@ -334,10 +335,7 @@ void main() {
   });
 
   test('another, a past or a malformed attempt is ignored', () async {
-    await run(() async {
-      await upToShown();
-      await native.send('closed', {'rewarded': false});
-    });
+    await run(() => native.send('error'));
     final result = ads.show();
     await pump();
     await upToShown();
@@ -416,9 +414,9 @@ void main() {
       await upToShown();
       answer.complete(false);
     });
-    expect(result, AdResult.failed);
+    expect(result, AdResult.restartNeeded);
     // The ad is on screen: the answer frees nothing.
-    expect(await ads.show(), AdResult.unavailable);
+    expect(await ads.show(), AdResult.restartNeeded);
     expect(native.calls, ['load 1', 'show 1']);
   });
 
@@ -440,7 +438,7 @@ void main() {
       await native.send('shown');
       await native.send('closed', {'rewarded': true});
     });
-    expect(result, AdResult.dismissed);
+    expect(result, AdResult.restartNeeded);
     await pump();
     // No cancel: the native side has to hear the ad close.
     expect(native.calls, ['load 1', 'show 1']);
@@ -486,10 +484,10 @@ void main() {
     // A second shown does not buy more time.
     unawaited(native.send('shown'));
     await tester.pump(const Duration(minutes: 1));
-    expect(result, AdResult.failed);
+    expect(result, AdResult.restartNeeded);
     unawaited(native.send('closed', {'rewarded': true}));
     await tester.pump();
-    expect(result, AdResult.failed);
+    expect(result, AdResult.restartNeeded);
     expect(native.calls, ['load 1', 'show 1']);
   });
 
@@ -499,11 +497,13 @@ void main() {
     Future<CaseAccess> open() => CaseAccess.open(
       rules: const AccessRules({'locked'}),
       unlocks: UnlockFiles(SaveFiles(root.path)),
-      ads: ads,
+      // A new adapter: a new process.
+      ads: AdiveryAds(),
       caseIds: ['locked'],
     );
-    final access = await open();
     Future<WatchResult> watch(bool rewarded, {int completed = 1}) async {
+      native.calls.clear();
+      final access = await open();
       final result = access.watchAd('locked');
       await pumpUntil(
         () => native.calls.lastOrNull?.startsWith('load') ?? false,
@@ -517,13 +517,11 @@ void main() {
       return result;
     }
 
-    expect(await watch(false), WatchResult.dismissed);
+    expect(await watch(false), WatchResult.restartNeeded);
     expect((await open()).stateOf('locked'), isA<CaseLocked>());
-    native.calls.clear();
     // The SDK's reward alone, for a video that did not complete.
-    expect(await watch(true, completed: 0), WatchResult.dismissed);
+    expect(await watch(true, completed: 0), WatchResult.restartNeeded);
     expect((await open()).stateOf('locked'), isA<CaseLocked>());
-    native.calls.clear();
     expect(await watch(true), WatchResult.unlocked);
 
     // Started again, offline: no native side.

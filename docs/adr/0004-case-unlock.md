@@ -83,17 +83,20 @@ the SDK holds for bazaar and myket too.
   error. If the ad screen was not seen or had a video view that is not ours,
   nothing unlocks. An ad with no video unlocks on the SDK's word alone. This
   depends on how SDK 4.10.1 is built: check it again at every update.
-- The SDK hands an event to the newest listener of the placement, whichever ad it is
-  about. So after `show` there is no new attempt until that ad was on screen and
-  closed, or native code answered that it did not start it. No answer is not that
-  answer. Native code holds this for the life of the process, over a recreated
-  activity or engine. An ad that fails to show gives no other sure sign: the next
-  ones stay "unavailable" until the app is closed.
-- A late or repeated close of an earlier ad cannot be told apart. So every close
-  the listener of this `show` hears is collected until 1 s after its ad screen is
-  finished, and decided once: rewarded only if all say so. A screen that never
-  finishes unlocks nothing. One case stays: if the genuine close is never heard,
-  an earlier `true` stands for it (the videos must still have completed).
+- **At most one real ad per process.** The SDK hands an event to the newest
+  listener of the placement, whichever ad it is about, so after a second `show` a
+  late close of the first could not be told from the second's own, and could stand
+  for a close that was never heard. Native code therefore marks the process just
+  before `show` and from then on refuses `load` and `show`, over a recreated
+  activity or engine; `load` answers `spent`. A load that failed before any show
+  can be repeated. A try that earns nothing after that, and every later try,
+  unlocks nothing and says to close the game fully and open it again; no consent
+  is asked once the app knows, and no button that cannot work is left. Case 1 and
+  the case list work as before. The stand-in ad of the mock flavor has no such
+  limit.
+- The SDK may report the one ad's close more than once. So every close is
+  collected until 1 s after the ad screen is finished, and decided once: rewarded
+  only if all say so. With no close or no finished screen nothing unlocks.
 - Once the player agreed, the ad part stays active until the app is closed. The
   consent sheet says so; declining later in the same run shows no new ad but does
   not stop the SDK.

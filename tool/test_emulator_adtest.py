@@ -122,6 +122,7 @@ class DriveTest(unittest.TestCase):
             adtest, ask=step("ask", True), decline=step("decline", False),
             back=step("back", False), wait_for_result=wait,
             probe=step("probe", False), follow_ad=step("video", False),
+            one_ad_per_process=step("one ad", False),
             ad_in_front=lambda: False,
             set_network=self.network.append,
             files_now=lambda package: [] if not self.asked else list(files),
@@ -138,11 +139,11 @@ class DriveTest(unittest.TestCase):
         for api in ("24", "27"):
             self.run_drive(["unavailable", "earned"], api=api)
             self.assertEqual(self.network, [True, False, True])
-            self.assertEqual(self.steps, ["decline", "back", "probe", "ask", "decline", "ask"])
+            self.assertEqual(self.steps, ["decline", "back", "probe", "ask", "decline", "ask", "one ad"])
 
     def test_a_shown_ad_is_watched(self):
         self.run_drive(["unavailable", "ad shown"])
-        self.assertEqual(self.steps[-1], "video")
+        self.assertEqual(self.steps[-2:], ["video", "one ad"])
 
     def test_declining_after_consent_must_say_declined(self):
         for said in ("earned", "unavailable", "dismissed"):
@@ -339,11 +340,24 @@ class FollowTest(unittest.TestCase):
         box = "[10,20][30,40]"
         for node in (("×", "", "", box), ("", "بستن", "", box), ("", "Close", "", box),
                      ("", "", "x:id/ad_close", box)):
-            self.assertEqual(adtest.close_control(screen(node)), (20, 30), node)
+            page = ("", "", "", "[0,0][720,1280]")
+            self.assertEqual(adtest.close_control(screen(page, node)), (20, 30), node)
         for node in (("Install", "", "", box), ("Closed offer", "", "", box),
                      ("×", "", "", "[0,0][0,0]"), ("×", "", "", "")):
             self.assertIsNone(adtest.close_control(screen(node)), node)
         self.assertIsNone(adtest.close_control("<broken"))
+
+    def test_a_dialog_is_no_close_button(self):
+        # The end page of the test ad on API 27.
+        page = ("", "", "", "[0,0][720,1280]")
+        dialog = ("", "", "close-dialog", "[0,0][720,1280]")
+        button = ("بستن", "", "", "[92,784][342,866]")
+        self.assertEqual(adtest.close_control(screen(page, dialog, button)), (217, 825))
+        self.assertIsNone(adtest.close_control(screen(page, dialog)))
+        by_id = ("", "", "close", "[600,42][720,162]")
+        self.assertEqual(adtest.close_control(screen(page, dialog, by_id)), (660, 102))
+        self.assertEqual(
+            adtest.close_control(screen(page, dialog, by_id, button)), (217, 825))
 
     def test_the_outcomes_are_told_apart(self):
         one = [AT_OPEN, "ad video: completed"]
@@ -440,6 +454,46 @@ class FollowTest(unittest.TestCase):
         self.assertIn("not closed", said[-1])
 
 
+class OneAdTest(unittest.TestCase):
+    """one_ad_per_process() with the device left out."""
+
+    def run_check(self, results, front=()):
+        answers, self.steps = iter(results), []
+        ads = iter(front)
+        phone = mock.Mock(package=PACKAGE, dump=lambda: "")
+        phone.wait_for = lambda label: self.steps.append(label)
+        with mock.patch.multiple(
+            adtest, ask=lambda phone: self.steps.append("ask"),
+            wait_for_result=lambda phone, ad_screen=False: next(answers),
+            result_of=lambda xml: next(answers),
+            ad_in_front=lambda: next(ads, False), SETTLE_SECONDS=0,
+        ), mock.patch.multiple(
+            adtest.smoke, start_app=lambda *a: None,
+            shell=lambda *a, **k: self.steps.append(a[0]),
+        ), mock.patch("builtins.print"):
+            adtest.one_ad_per_process(phone)
+
+    def test_a_second_try_is_refused(self):
+        self.run_check(["ad shown", "restartNeeded", "restartNeeded"])
+        self.assertEqual(
+            self.steps,
+            ["ask", adtest.RESTART, "input", "am", "ask", adtest.RESTART],
+        )
+
+    def test_a_second_ad_or_another_answer_fails(self):
+        for again in ("ad shown", "unavailable", "dismissed"):
+            with self.assertRaisesRegex(smoke.SmokeFailure, "second try"):
+                self.run_check(["ad shown", "restartNeeded", again])
+        with self.assertRaisesRegex(smoke.SmokeFailure, "started an ad"):
+            self.run_check(["ad shown", "earned", "restartNeeded"], [True])
+        with self.assertRaisesRegex(smoke.SmokeFailure, "left by Back"):
+            self.run_check(["ad shown", "dismissed"])
+
+    def test_no_ad_is_not_a_failure(self):
+        self.run_check(["unavailable"])
+        self.assertEqual(self.steps, ["ask"])
+
+
 class RefusalsTest(unittest.TestCase):
     """What decline() and back() do to the screen."""
 
@@ -465,7 +519,8 @@ class RefusalsTest(unittest.TestCase):
 class SourcesTest(unittest.TestCase):
     def test_the_strings_are_the_apps(self):
         strings = (ROOT / "app/lib/ui/strings.dart").read_text(encoding="utf-8")
-        for text in (adtest.AD_TEST, adtest.ACCEPT, adtest.DECLINE):
+        for text in (adtest.AD_TEST, adtest.ACCEPT, adtest.DECLINE,
+                     adtest.RESTART):
             self.assertIn(f"'{text}'", strings)
         panel = (ROOT / "app/lib/proof/ad_test_panel.dart").read_text(encoding="utf-8")
         self.assertIn("'AdResult: ${result.name}'", panel)
@@ -487,10 +542,17 @@ class SourcesTest(unittest.TestCase):
 
     def test_the_show_and_its_owner_are_wired_in(self):
         impl = self.impl()
+        self.assertIn("val spent: Boolean get() = AdScreenWatch.spent", impl)
         load = impl.index("override fun load(")
-        held = impl.index("if (AdScreenWatch.held) return false", load)
-        self.assertLess(held, impl.index("Adivery.addPlacementListener("))
-        self.assertIn("if (AdScreenWatch.held || !Adivery.isLoaded(", impl)
+        spent = impl.index("if (spent) return false", load)
+        self.assertLess(spent, impl.index("Adivery.addPlacementListener("))
+        self.assertIn("if (spent || !Adivery.isLoaded(", impl)
+        self.assertIn("if (!AdScreenWatch.begin(one)) return false", impl)
+        main = (ROOT / "app/android/app/src/main/kotlin/ir/gameone/game_app/"
+                "MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn('if (provider.spent) "spent" else provider.load(', main)
+        dart = (ROOT / "app/lib/access/adivery_ads.dart").read_text(encoding="utf-8")
+        self.assertIn("const adsSpent = 'spent';", dart)
         self.assertIn("val owner = listener ?: return false", impl)
         self.assertLess(impl.index("AdScreenWatch.begin("),
                         impl.index("Adivery.showAd("))

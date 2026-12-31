@@ -13,6 +13,9 @@ import android.app.Activity
  * the `attempt` it belongs to.
  */
 interface StoreAds {
+    /** True once no further ad can be shown in this process. */
+    val spent: Boolean get() = false
+
     /** Fetches an ad for this attempt; false if there is no provider. */
     fun load(activity: Activity, attempt: Int): Boolean
 
