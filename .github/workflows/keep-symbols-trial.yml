@@ -1,0 +1,71 @@
+name: keep-symbols-trial
+# A trial, never merged: tool/keep_symbols.py on the real public artifacts of one
+# android run and the digests GitHub gives for them. Uploads nothing; the archive
+# is deleted with the runner.
+on:
+  pull_request:
+    paths: ['.github/workflows/keep-symbols-trial.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  RUN_ID: '52865170064'
+  COMMIT: efced31f196cf0f652ed95e78b9405d54a4caf0a
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor: [bazaar, myket]
+    env:
+      FLAVOR: ${{ matrix.flavor }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Save, check, save again, and refuse another digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/work archive=$RUNNER_TEMP/private-archive
+          mkdir -m 700 "$work"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
+            --jq '"run \(.id) \(.path) head \(.head_sha)"' | tee "$work/run.txt"
+          grep -q "head $COMMIT" "$work/run.txt"
+          for kind in symbols apk; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq \
+              ".artifacts[] | select(.name == \"$kind-$FLAVOR-$COMMIT\") | \"\(.id) \(.digest)\"" \
+              >"$work/$kind.txt"
+            read -r id digest <"$work/$kind.txt"
+            echo "$kind-$FLAVOR: artifact $id, GitHub's digest $digest"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" >"$work/$kind.zip"
+          done
+          symbols=$(cut -d' ' -f2 "$work/symbols.txt") apks=$(cut -d' ' -f2 "$work/apk.txt")
+          save() {
+            python3 tool/keep_symbols.py save --symbols "$work/symbols.zip" \
+              --apks "$work/apk.zip" --flavor "$FLAVOR" --commit "$COMMIT" \
+              --run-id "$RUN_ID" --symbols-digest "$1" --apks-digest "$2" --archive "$3"
+          }
+          refused() {
+            if "$@" >"$work/said.txt" 2>&1; then echo "NOT refused"; exit 1; fi
+            tail -n 1 "$work/said.txt"
+            grep -q "$want" "$work/said.txt"
+          }
+          save "$symbols" "$apks" "$archive"
+          python3 tool/keep_symbols.py check --archive "$archive"
+          before=$(cd "$archive" && find . -type f -exec sha256sum {} + | sort)
+          save "$symbols" "$apks" "$archive" | tee "$work/again.txt"
+          grep -q 'Already kept' "$work/again.txt"
+          want='does not have the digest'
+          # Each with the other's digest: real ones, of the wrong file.
+          refused save "$apks" "$apks" "$archive"
+          refused save "$symbols" "$symbols" "$RUNNER_TEMP/other"
+          test "$before" = "$(cd "$archive" && find . -type f -exec sha256sum {} + | sort)"
+          python3 tool/keep_symbols.py check --archive "$archive"
+          stat -c '%a %n' "$archive" "$archive"/* "$archive"/*/*
+          cat "$archive"/*/manifest.json
+          echo "KEEP-SYMBOLS| PASS flavor=$FLAVOR run=$RUN_ID commit=$COMMIT symbols=$symbols apks=$apks"
