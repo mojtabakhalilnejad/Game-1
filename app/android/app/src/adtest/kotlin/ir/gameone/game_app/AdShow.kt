@@ -1,20 +1,16 @@
 package ir.gameone.game_app
 
 /**
- * One ad asked to show: whose it is, its screen and the closes heard for it.
- * Plain Kotlin, tested on the JVM (src/testAdtest).
+ * The one ad a process asks to show: whose it is, its screen and the closes
+ * heard for it. Plain Kotlin, tested on the JVM (src/testAdtest).
  *
- * The SDK looks the listener up by placement, so a late or repeated close of an
- * earlier ad reaches the listener of this one and cannot be told apart. So
+ * No ad was shown earlier in this process ([OneShow]), so every close heard is
+ * this ad's. The SDK may still report it more than once, and differently. So
  * every close is collected until [SETTLE_MILLISECONDS] after the screen made
- * for this show is finished, and decided once: rewarded only if all of them
- * say so. The SDK reports a close just before it finishes the screen, through
- * a few turns of the main thread; a second is ample for those.
- *
- * What stays impossible to tell: if the genuine close is never delivered, or
- * only after the decision, an earlier ad's `true` stands for it (the videos of
- * this screen must still have completed). While this is [open] no new ad is
- * loaded; with no finished screen or no close that lasts until the app restarts.
+ * for the show is finished, and decided once: rewarded only if all of them say
+ * so. The SDK reports a close just before it finishes the screen, through a few
+ * turns of the main thread; a second is ample for those. With no close or no
+ * finished screen nothing is decided, and nothing unlocks.
  *
  * [owner] is the listener that may report a close. [later] runs on the main
  * thread after a delay.
@@ -49,8 +45,6 @@ class AdShow(
 
     fun close(from: Any, rewarded: Boolean) {
         if (!open || from !== owner) return
-        // Before there is a screen it cannot be this ad's: it can only veto.
-        if (screen == null && rewarded) return
         closes++
         this.rewarded = this.rewarded && rewarded
         settle()
@@ -70,5 +64,24 @@ class AdShow(
 
     companion object {
         const val SETTLE_MILLISECONDS = 1000L
+    }
+}
+
+/**
+ * At most one ad is asked to show in a process: the SDK hands events to the
+ * newest listener of the placement, so a second ad could not be told from the
+ * first. Only the app starting again allows another.
+ */
+class OneShow {
+    var current: AdShow? = null
+        private set
+
+    val spent: Boolean get() = current != null
+
+    /** False, and nothing changes, if an ad was asked to show before. */
+    fun begin(show: AdShow): Boolean {
+        if (spent) return false
+        current = show
+        return true
     }
 }

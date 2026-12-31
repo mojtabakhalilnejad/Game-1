@@ -54,6 +54,9 @@ enum WatchResult {
   unavailable,
   failed,
 
+  /// [AdResult.restartNeeded].
+  restartNeeded,
+
   /// Another case's ad is running. No ad was shown.
   busy,
 
@@ -87,6 +90,10 @@ class CaseAccess extends ChangeNotifier {
   final Map<String, AccessProblem> _problems = {};
   ({String id, Future<WatchResult> result})? _watching;
   bool _disposed = false;
+  bool _restartNeeded = false;
+
+  /// True once an ad said no other can be shown until the app starts again.
+  bool get restartNeeded => _restartNeeded;
 
   CaseAccessState stateOf(String caseId) {
     if (!_caseIds.contains(caseId)) {
@@ -173,6 +180,9 @@ class CaseAccess extends ChangeNotifier {
           return WatchResult.unavailable;
         case AdResult.failed:
           return WatchResult.failed;
+        case AdResult.restartNeeded:
+          _restartNeeded = true;
+          return WatchResult.restartNeeded;
       }
     } finally {
       _watching = null;

@@ -21,9 +21,8 @@ import com.adivery.sdk.AdiveryListener
  *   current attempt are dropped here.
  * - One listener per placement, looked up when an event happens: a new attempt
  *   replaces it and then hears the events of older ads too, under its own
- *   number. So while an ad that was asked to show may still come or be open,
- *   nothing new is loaded: here for the life of the process ([AdShow]),
- *   and in app/lib/access/adivery_ads.dart.
+ *   number. So once an ad was asked to show, nothing is loaded or shown again
+ *   in this process ([OneShow]). A load that failed before may be repeated.
  * - A video that fails may bring no "shown" of the SDK's, so the ad screen
  *   coming to the front is reported as `shown` too.
  * - `log` is called only for a failed load or show of an ad, and does not say
@@ -41,9 +40,11 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
     /** The one registered for [attempt], the owner of its show. */
     private var listener: Listener? = null
 
+    override val spent: Boolean get() = AdScreenWatch.spent
+
     override fun load(activity: Activity, attempt: Int): Boolean {
         if (activity.isFinishing || activity.isDestroyed) return false
-        if (AdScreenWatch.held) return false
+        if (spent) return false
         // The application, never the activity: the SDK keeps what it is given.
         val application = activity.application
         try {
@@ -75,14 +76,13 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
 
     override fun show(attempt: Int): Boolean {
         if (this.attempt != attempt || !loaded || asked) return false
-        if (AdScreenWatch.held || !Adivery.isLoaded(AdTestIds.REWARDED)) return false
+        if (spent || !Adivery.isLoaded(AdTestIds.REWARDED)) return false
         val owner = listener ?: return false
+        val one = AdShow(owner, { delay, block -> main.postDelayed(block, delay) }) {
+            closed(attempt, it)
+        }
+        if (!AdScreenWatch.begin(one)) return false
         asked = true
-        AdScreenWatch.begin(
-            AdShow(owner, { delay, block -> main.postDelayed(block, delay) }) {
-                closed(attempt, it)
-            },
-        )
         AdScreenWatch.onScreen = {
             main.post { if (this.attempt == attempt) send("shown", mapOf("attempt" to attempt)) }
         }

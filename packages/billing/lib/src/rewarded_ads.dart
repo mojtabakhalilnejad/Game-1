@@ -16,6 +16,10 @@ enum AdResult {
 
   /// It started or tried to and broke.
   failed,
+
+  /// Nothing was unlocked, and no further ad can be shown until the app is
+  /// closed and started again.
+  restartNeeded,
 }
 
 /// The port to a provider of rewarded ads.

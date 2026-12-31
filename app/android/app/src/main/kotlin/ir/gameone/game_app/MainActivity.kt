@@ -107,7 +107,9 @@ class MainActivity : FlutterActivity() {
                 return@setMethodCallHandler
             }
             when (call.method) {
-                "load" -> result.success(provider.load(this, attempt))
+                "load" -> result.success(
+                    if (provider.spent) "spent" else provider.load(this, attempt),
+                )
                 // Never over another app: only while this one is in front.
                 "show" -> result.success(resumed && provider.show(attempt))
                 "cancel" -> {

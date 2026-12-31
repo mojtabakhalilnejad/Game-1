@@ -33,6 +33,11 @@ emulator verified by emulator_smoke.use_emulator().
    everywhere. The outcome is one of: no ad; video failed; completed, earned;
    completed, not earned.
 
+7. In a fresh process, shows an ad and presses Back until it is closed; unless
+   that earned, the app must say restartNeeded and why. Then leaves the app by
+   Back, opens it again in the same process and asks once more: the same
+   answer, and no ad screen. Skipped if there is no ad.
+
 The network is turned on again at the end. The app's data may hold what the SDK
 sent for; DIR gets screenshots and the log, not the data.
 """
@@ -53,6 +58,9 @@ from emulator_smoke import SmokeFailure
 AD_TEST = "آزمایش تبلیغ"
 ACCEPT = "موافقم و تبلیغ را نشان بده"
 DECLINE = "فعلاً نه"
+RESTART = (
+    "پرونده باز نشد. برای تلاش دوباره، بازی را کامل ببندید و دوباره باز کنید."
+)
 RESULT = re.compile(r"AdResult: (\w+)")
 # app/android/app/src/adtest/.../StoreAdsImpl.kt (checked by the test).
 CONFIGURE_TAG, CONFIGURE_TEXT = "GameAds", "configuring the ad SDK"
@@ -83,6 +91,8 @@ PROBE_SECONDS = 60
 FOLLOW_SECONDS = 300
 # How long a page with no close control may count down before Back is pressed.
 END_PAGE_SECONDS = 45
+# For Back to close an ad; short, as the CI step has its own limit.
+BACK_SECONDS = 120
 CLOSE_TRIES = 6
 # What a close button of the SDK's end page may be called.
 CLOSE_LABELS = ("×", "✕", "✖", "X", "x", "بستن", "close", "Close", "CLOSE")
@@ -353,25 +363,35 @@ def probe(phone, package, level):
 
 
 def close_control(xml):
-    """The centre of something that looks like a close button, or None."""
+    """The centre of something that looks like a close button, or None: a label
+    first, then an id. A box as large as a dialog is no button."""
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:
         return None
+    boxes = []
     for node in root.iter("node"):
-        labelled = any(
-            node.get(key, "").strip() in CLOSE_LABELS
-            for key in ("text", "content-desc")
-        )
-        if not labelled and "close" not in node.get("resource-id", "").lower():
-            continue
-        if found := re.fullmatch(
+        found = re.fullmatch(
             r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", "")
-        ):
+        )
+        if found:
             left, top, right, bottom = map(int, found.groups())
             if right > left and bottom > top:
-                return (left + right) // 2, (top + bottom) // 2
-    return None
+                boxes.append((node, left, top, right, bottom))
+    if not boxes:
+        return None
+    width, height = max(b[3] for b in boxes), max(b[4] for b in boxes)
+    by_id = None
+    for node, left, top, right, bottom in boxes:
+        spot = (left + right) // 2, (top + bottom) // 2
+        if any(node.get(key, "").strip() in CLOSE_LABELS
+               for key in ("text", "content-desc")):
+            return spot
+        large = (right - left) * (bottom - top) * 4 > width * height
+        if by_id is None and not large and (
+                "close" in node.get("resource-id", "").lower()):
+            by_id = spot
+    return by_id
 
 
 def ad_in_front():
@@ -482,6 +502,49 @@ def decline_after_consent(phone, package):
     )
 
 
+def one_ad_per_process(phone):
+    """An ad left by Back, then a second try in the same process, which a new
+    activity and Dart engine make: only native code can still know."""
+    phone.force_stop()
+    phone.new_launch()
+    smoke.start_app(phone, "the start for the one ad")
+    ask(phone)
+    outcome = wait_for_result(phone, ad_screen=True)
+    if outcome != "ad shown":
+        print(f"ADTEST| one ad per process: not checked, no ad ({outcome})")
+        return
+    deadline = time.monotonic() + BACK_SECONDS
+    while not (result := result_of(phone.dump())):
+        phone.check_alive()
+        if time.monotonic() > deadline:
+            print("ADTEST| one ad per process: not checked, the ad never closed")
+            return
+        if ad_in_front():
+            smoke.shell("input", "keyevent", "4")
+        time.sleep(SETTLE_SECONDS)
+    if result not in ("restartNeeded", "earned"):
+        raise SmokeFailure(f"a shown ad left by Back, and the app said {result}")
+    if result == "restartNeeded":
+        phone.wait_for(RESTART)
+        phone.screenshot("adtest-restart.png")
+    # Back ends the activity, not the process; check_alive fails on a new pid.
+    smoke.shell("input", "keyevent", "4")
+    time.sleep(SETTLE_SECONDS)
+    phone.check_alive()
+    smoke.shell("am", "start", "-n", f"{phone.package}/{smoke.ACTIVITY_CLASS}")
+    ask(phone)
+    again = wait_for_result(phone, ad_screen=True)
+    if again != "restartNeeded":
+        raise SmokeFailure(f"a second try in the same process: {again}")
+    phone.wait_for(RESTART)
+    time.sleep(SETTLE_SECONDS)
+    phone.check_alive()
+    if ad_in_front():
+        raise SmokeFailure("a second try in the same process started an ad")
+    phone.screenshot("adtest-second-try.png")
+    print(f"ADTEST| one ad per process: passed (first {result})")
+
+
 def drive(phone, apk):
     package = phone.package
     for name in ("window_animation", "transition_animation", "animator_duration"):
@@ -546,6 +609,7 @@ def drive(phone, apk):
     except SmokeFailure as failure:
         # Reported, never gating. A crash shows in the log and fails there.
         print(f"ADTEST| online outcome: none: {failure}")
+    one_ad_per_process(phone)
     print(f"ADTEST| network on: {sent_now(package)} bytes sent in all")
 
 

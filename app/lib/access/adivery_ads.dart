@@ -13,6 +13,9 @@ import 'consent_ads.dart';
 
 const adsChannel = 'ir.gameone.game_app/ads';
 
+/// The answer of `load` once an ad was asked to show in this process.
+const adsSpent = 'spent';
+
 /// One per app, as it keeps the one [AdAttempts].
 ///
 /// To native: `load`, `show`, `cancel`. From native: `loaded`, `shown`,
@@ -27,12 +30,11 @@ const adsChannel = 'ir.gameone.game_app/ads';
 /// video is as the SDK says.
 ///
 /// The number is not proof of whose ad an event is about: the SDK hands every
-/// event of the placement to the newest listener. So once `show` was sent there
-/// is no new attempt until that ad is `closed` after its `shown`, or the native
-/// side answered `false`: it did not start it. No answer, an error or anything
-/// else leaves the ad as maybe started. An `error` then changes nothing, as
-/// it may be an older load's. An ad that never closes keeps the next ones
-/// [AdResult.unavailable] until the app starts again.
+/// event of the placement to the newest listener. So a process shows one ad at
+/// most. Native code holds that, over a rebuilt engine, and answers `load` with
+/// `spent`. Once `show` was sent this adapter asks for nothing more, unless the
+/// native side answers `false`: it did not start the ad. From then on every try
+/// that does not earn is [AdResult.restartNeeded].
 class AdiveryAds implements FetchingAds {
   AdiveryAds({
     AdAttempts? attempts,
@@ -51,13 +53,18 @@ class AdiveryAds implements FetchingAds {
   /// The latest attempt, kept after it ended: its ad may still be open.
   _Run? _run;
 
+  bool _spent = false;
+
+  @override
+  bool get spent => _spent;
+
   /// From the start of an attempt until its ad is on screen or it is over.
   @override
   ValueListenable<bool> get fetching => _fetching;
 
   @override
   Future<AdResult> show() async {
-    if (_run?.pending ?? false) return AdResult.unavailable;
+    if (_spent) return AdResult.restartNeeded;
     final attempt = _attempts.start(_placement);
     if (attempt == null) return AdResult.unavailable;
     final run = _run = _Run(++_number, attempt);
@@ -73,7 +80,9 @@ class AdiveryAds implements FetchingAds {
     // native side must keep listening: `closed` is what ends the wait.
     if (!run.asked || run.refused) unawaited(_ask('cancel', run.number));
     if (identical(_run, run)) _fetching.value = false;
-    return result;
+    return _spent && result != AdResult.earned
+        ? AdResult.restartNeeded
+        : result;
   }
 
   /// Gives up an ad that is not on screen yet: [AdResult.dismissed].
@@ -85,16 +94,15 @@ class AdiveryAds implements FetchingAds {
   }
 
   Future<void> _load(_Run run) async {
-    if (await _ask('load', run.number) != true) _broke(run);
+    final answer = await _ask('load', run.number);
+    if (answer == adsSpent) _spent = true;
+    if (answer != true) _broke(run);
   }
 
-  /// The native side's yes or no; null if it gave neither, also without one.
-  Future<bool?> _ask(String method, int number) async {
+  /// The native side's answer; null if there is none.
+  Future<Object?> _ask(String method, int number) async {
     try {
-      final answer = await channel.invokeMethod<Object?>(method, {
-        'attempt': number,
-      });
-      return answer is bool ? answer : null;
+      return await channel.invokeMethod<Object?>(method, {'attempt': number});
     } catch (_) {
       return null;
     }
@@ -110,17 +118,20 @@ class AdiveryAds implements FetchingAds {
       return null;
     }
     final token = run.attempt.token;
-    // `shown` and `closed` count after the attempt ended too: they free the
-    // next one. AdAttempts ignores what reaches a finished token.
+    // AdAttempts ignores what reaches a finished token.
     switch (call.method) {
       case 'loaded':
         if (run.asked || run.attempt.isDone) return null;
         run.asked = true;
+        _spent = true;
         unawaited(
           _ask('show', run.number).then((started) {
             if (started != false) return;
             // With a `shown`, an ad is on screen whatever the answer was.
-            if (!run.shown) run.refused = true;
+            if (!run.shown) {
+              run.refused = true;
+              _spent = false;
+            }
             _broke(run);
           }),
         );
@@ -133,7 +144,6 @@ class AdiveryAds implements FetchingAds {
       case 'closed':
         // Without its `shown` it is another ad's.
         if (!run.shown) return null;
-        run.closed = true;
         if (arguments['rewarded'] == true && _watched(arguments)) {
           _attempts.reward(_placement, token);
         } else {
@@ -172,12 +182,6 @@ class _Run {
   bool asked = false;
   bool shown = false;
 
-  /// The ad is closed, after it was shown.
-  bool closed = false;
-
   /// The native side did not start the ad.
   bool refused = false;
-
-  /// An ad of this attempt may be on screen, or may still come.
-  bool get pending => asked && !closed && !refused;
 }

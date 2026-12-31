@@ -249,16 +249,17 @@ class WatchedVideoView(
 }
 
 /**
- * Watches the SDK's ad screen, from [reset] on. The facts go to Dart with
+ * Watches the SDK's ad screen. The facts go to Dart with
  * `closed`, and Dart decides whether the ad was watched
  * (app/lib/access/adivery_ads.dart).
  */
 object AdScreenWatch : Application.ActivityLifecycleCallbacks {
-    /**
-     * The latest ad asked to show. Here, as it lives as long as the process.
-     * The facts below are its own: only a new show clears them.
-     */
-    private var current: AdShow? = null
+    /** Here, as it lives as long as the process. */
+    private val shows = OneShow()
+    private val current: AdShow? get() = shows.current
+
+    /** True once an ad was asked to show: there is no other in this process. */
+    val spent: Boolean get() = shows.spent
 
     /** True while that ad may still be on screen, or still come. */
     val held: Boolean get() = current?.open == true
@@ -269,12 +270,8 @@ object AdScreenWatch : Application.ActivityLifecycleCallbacks {
     private var unknown = false
     private val plays = mutableListOf<VideoPlay>()
 
-    fun begin(show: AdShow) {
-        current = show
-        seen = false
-        unknown = false
-        plays.clear()
-    }
+    /** False if an ad was asked to show before. */
+    fun begin(show: AdShow): Boolean = shows.begin(show)
 
     /** A close that [from] heard. */
     fun close(from: Any, rewarded: Boolean) {
