@@ -191,7 +191,8 @@ So this is not a permanent leak by our app. A real phone has not been measured.
 `tool/check_apk_native.py` checks every 64-bit library: ELF `LOAD` alignment of
 at least 16384 and, if stored uncompressed, the same alignment inside the APK
 (compressed libraries are unpacked at install, so that does not apply to them).
-The app has not been run on a 16 KB system.
+Running it on a 16 KB system:
+[device checks](../docs/testing/release-devices.md), A.
 
 To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
 run that built that APK (symbols of any other build do not work), save the whole
