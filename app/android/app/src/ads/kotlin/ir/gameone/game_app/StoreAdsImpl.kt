@@ -123,14 +123,21 @@ class StoreAdsImpl(private val send: (String, Map<String, Any>) -> Unit) : Store
         override fun onRewardedAdClosed(placementId: String, isRewarded: Boolean) {
             if (placementId != AdIds.REWARDED) return
             main.post {
-                // Also for an activity that is gone.
-                AdScreenWatch.quarantine.closed()
-                if (attempt != of) return@post
-                forget()
-                val facts = AdScreenWatch.facts()
-                Log.i(TAG, "ad closed: rewarded=$isRewarded $facts")
-                send("closed", mapOf("attempt" to of, "rewarded" to isRewarded) + facts)
+                AdScreenWatch.whenScreenFinished(
+                    then = { closed(isRewarded) },
+                    otherwise = { Log.i(TAG, "ad closed: ignored, its screen is not finished") },
+                )
             }
+        }
+
+        private fun closed(isRewarded: Boolean) {
+            // Also for an activity that is gone.
+            AdScreenWatch.quarantine.closed()
+            if (attempt != of) return
+            forget()
+            val facts = AdScreenWatch.facts()
+            Log.i(TAG, "ad closed: rewarded=$isRewarded $facts")
+            send("closed", mapOf("attempt" to of, "rewarded" to isRewarded) + facts)
         }
 
         override fun log(placementId: String, reason: String) =

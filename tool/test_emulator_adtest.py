@@ -227,15 +227,15 @@ CRASHED = [
 ]
 AT_OPEN = adtest.VIDEO_AT_OPEN + " missing"
 RUNS = {
-    "open": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: failed (1, 0)",
-             adtest.PROBE_REPLACED],
-    "late": [adtest.PROBE_WATCHED, AT_OPEN, adtest.PROBE_LAST_PART,
+    "open": [AT_OPEN, adtest.PROBE_WATCHED, "ad video: failed (1, 0)",
+             adtest.PROBE_FAILED],
+    "late": [AT_OPEN, adtest.PROBE_WATCHED, adtest.PROBE_LAST_PART,
              "ad video: file ready after 6000 ms", "ad video: completed",
-             adtest.PROBE_COMPLETED],
-    "never": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: file never ready",
-              adtest.NOT_READY, adtest.PROBE_REPLACED],
-    "leave": [adtest.PROBE_WATCHED, AT_OPEN, "ad video: left before", adtest.NOT_READY,
-              adtest.PROBE_REPLACED],
+             adtest.PROBE_REWARDED],
+    "never": [AT_OPEN, adtest.PROBE_WATCHED, "ad video: file never ready",
+              adtest.NOT_READY, adtest.PROBE_FAILED],
+    "leave": [AT_OPEN, adtest.PROBE_WATCHED, "ad video: left before", adtest.NOT_READY,
+              adtest.PROBE_FAILED],
 }
 
 
@@ -346,53 +346,98 @@ class FollowTest(unittest.TestCase):
         self.assertIsNone(adtest.close_control("<broken"))
 
     def test_the_outcomes_are_told_apart(self):
-        done = ["ad video: completed"]
-        self.assertTrue(adtest.verdict(done, "earned").startswith("completed, earned"))
-        for result in ("dismissed", None):
+        one = [AT_OPEN, "ad video: completed"]
+        two = one * 2
+        for messages, result, said in (
+            (one, "earned", "completed, earned ("),
+            (two, "dismissed", "completed, not earned ("),
+            (two, None, "not closed ("),
+            (one + [AT_OPEN], "dismissed", "closed before the videos completed ("),
+            ([AT_OPEN, "ad video: failed (1, 0)"], "dismissed", "video failed ("),
+            ([], "earned", "closed before the videos completed ("),
+        ):
             self.assertTrue(
-                adtest.verdict(done, result).startswith("completed, not earned"))
-        self.assertTrue(adtest.verdict(["ad video: failed (1, 0)"], "dismissed")
-                        .startswith("video failed"))
-        self.assertIn("neither", adtest.verdict([], None))
+                adtest.verdict(messages, result).startswith(said), (messages, said))
 
-    def follow(self, screens, front=True):
-        old = logged("GameAds ", "ad video: failed (1, 0)")
-        new = logged("GameAds ", "ad video: completed")
-        dumps = iter(screens)
-        phone = mock.Mock(read_log=lambda: f"{old}\n{new}", ui="")
+    def test_a_video_is_playing_until_it_ends(self):
+        self.assertFalse(adtest.playing([]))
+        self.assertTrue(adtest.playing([AT_OPEN]))
+        for end in ("ad video: completed", "ad video: failed (1, 0)"):
+            self.assertFalse(adtest.playing([AT_OPEN, end]))
+            self.assertTrue(adtest.playing([AT_OPEN, end, AT_OPEN]))
+
+    def test_the_pages_nodes(self):
+        xml = screen(("x" * 50, "", "", "[0,0][1,1]"), ("", "", "", "[0,0][2,2]"))
+        self.assertEqual(adtest.page_nodes(xml), [("x" * 40, "", "", "[0,0][1,1]", "")])
+        self.assertEqual(adtest.page_nodes("<broken"), [])
+
+    def follow(self, screens, front=True, logs=None):
+        """follow_ad() on a clock that each sleep moves by 5 s. [screens] are
+        the dumps, the last one staying; [logs] the video lines at each."""
+        clock = [0]
+        seen = [0]
+        old = logged("GameAds ", AT_OPEN)
+        logs = logs or [[AT_OPEN, "ad video: completed"]]
+        phone = mock.Mock(ui="")
+        phone.read_log = lambda: "\n".join([old] + [
+            logged("GameAds ", line) for line in logs[min(seen[0], len(logs)) - 1]])
 
         def dump():
-            phone.ui = next(dumps)
+            phone.ui = screens[min(seen[0], len(screens) - 1)]
+            seen[0] += 1
             return phone.ui
+
+        def sleep(seconds):
+            clock[0] += seconds
 
         phone.dump = dump
         keys = []
+        fake = mock.Mock(monotonic=lambda: clock[0], sleep=sleep)
         with mock.patch.multiple(
-            adtest, VIDEO_SECONDS=0, SETTLE_SECONDS=0, ad_in_front=lambda: front,
+            adtest, time=fake, ad_in_front=lambda: front, SETTLE_SECONDS=5,
+            END_PAGE_SECONDS=10, FOLLOW_SECONDS=100,
         ), mock.patch.object(adtest.smoke, "shell",
-                             lambda *a: keys.append(a)), \
+                             lambda *a: keys.append((a, clock[0]))), \
                 mock.patch("builtins.print") as said:
             adtest.follow_ad(phone, 1)
         return phone, keys, [call.args[0] for call in said.call_args_list]
 
-    def test_it_closes_the_end_page_and_reports_the_result(self):
+    def test_it_taps_the_close_control_and_reads_the_result_after_it(self):
         close = screen(("×", "", "", "[0,0][10,10]"))
-        earned = node("AdResult: earned")
-        phone, keys, said = self.follow([node("page"), close, earned])
-        self.assertEqual(keys, [("input", "keyevent", "4")])
+        phone, keys, said = self.follow([close, node("AdResult: earned")])
+        self.assertEqual(keys, [])
         phone.tap.assert_called_once_with((5, 5))
-        self.assertEqual(said, [
-            "ADTEST| video: ['ad video: completed']",
-            "ADTEST| closed with: ['Back', 'close control']",
-            "ADTEST| online outcome: completed, earned (AdResult: earned)",
+        self.assertTrue(said[0].startswith("ADTEST| end page 1: "))
+        self.assertEqual(said[-2:], [
+            "ADTEST| closed with: ['close control at (5, 5)']",
+            "ADTEST| online outcome: completed, earned "
+            "(AdResult: earned, videos 1, completed 1)",
         ])
 
-    def test_nothing_is_pressed_on_the_app_behind(self):
+    def test_nothing_is_pressed_while_a_video_plays(self):
+        close = screen(("×", "", "", "[0,0][10,10]"))
+        second = [AT_OPEN, "ad video: completed", AT_OPEN]
         phone, keys, said = self.follow(
-            [node("x")] * adtest.CLOSE_TRIES, front=False)
+            [close] * 8 + [node("AdResult: dismissed")], logs=[second])
+        phone.tap.assert_not_called()
+        self.assertEqual(keys, [])
+
+    def test_back_only_after_the_page_had_its_time(self):
+        phone, keys, said = self.follow(
+            [node("page")] * 3 + [node("AdResult: dismissed")])
+        self.assertEqual(keys, [(("input", "keyevent", "4"), 10)])
+        phone.tap.assert_not_called()
+
+    def test_it_gives_up_after_the_limit_and_its_tries(self):
+        phone, keys, said = self.follow([node("page")])
+        self.assertEqual(len(keys), adtest.CLOSE_TRIES)
+        self.assertIn("not closed (AdResult: None", said[-1])
+
+    def test_nothing_is_pressed_on_the_app_behind(self):
+        phone, keys, said = self.follow([node("x")], front=False)
         self.assertEqual(keys, [])
         phone.tap.assert_not_called()
-        self.assertIn("not earned (AdResult: None)", said[-1])
+        self.assertIn("not closed", said[-1])
 
 
 class RefusalsTest(unittest.TestCase):
@@ -428,6 +473,36 @@ class SourcesTest(unittest.TestCase):
             encoding="utf-8")
         self.assertIn("\n  declined,\n", results)
 
+    def impl(self):
+        return (ROOT / "app/android/app/src/adtest/kotlin/ir/gameone/game_app/"
+                "StoreAdsImpl.kt").read_text(encoding="utf-8")
+
+    def test_the_log_line_is_the_native_sides(self):
+        source = self.impl()
+        self.assertIn(f'Log.i(TAG, "{adtest.CONFIGURE_TEXT}")', source)
+        self.assertIn(f'const val TAG = "{adtest.CONFIGURE_TAG}"', source)
+        # Logged before the SDK is touched.
+        self.assertLess(source.index("Log.i(TAG"), source.index("Adivery.configure("))
+        self.assertEqual(len(re.findall(r"Adivery\.configure\(", source)), 1)
+
+    def test_the_quarantine_and_the_screen_are_wired_in(self):
+        impl = self.impl()
+        held = "if (AdScreenWatch.quarantine.active) return false"
+        load = impl.index("override fun load(")
+        self.assertLess(load, impl.index(held))
+        self.assertLess(impl.index(held), impl.index("Adivery.addPlacementListener("))
+        self.assertLess(impl.index("quarantine.showAsked()"),
+                        impl.index("Adivery.showAd("))
+        self.assertIn("!AdScreenWatch.quarantine.active) {", impl)
+        # A close is judged only by the screen of this show.
+        self.assertIn("then = { closed(isRewarded) },", impl)
+        self.assertLess(impl.index("AdScreenWatch.whenScreenFinished("),
+                        impl.index("private fun closed(isRewarded"))
+        self.assertEqual(impl.count("quarantine.closed()"), 1)
+        self.assertLess(impl.index("private fun closed(isRewarded"),
+                        impl.index("quarantine.closed()"))
+        self.assertEqual(impl.count('send("closed"'), 1)
+
     def test_the_probe_and_the_video_lines_are_the_native_sides(self):
         source_sets = ROOT / "app/android/app/src"
         package = "kotlin/ir/gameone/game_app"
@@ -438,9 +513,8 @@ class SourcesTest(unittest.TestCase):
         impl = (sources / "StoreAdsImpl.kt").read_text(encoding="utf-8")
         self.assertEqual(adtest.PROBE, "ir.gameone.game_app." + "AdVideoProbeActivity")
         self.assertIn('"probe: watched view ${video is WatchedVideoView}"', probe)
-        for line in (adtest.PROBE_REPLACED, adtest.PROBE_LAST_PART,
-                     adtest.PROBE_COMPLETED):
-            self.assertIn(f'"{line}"', probe)
+        self.assertIn('"probe: finished $status completed ', probe)
+        self.assertIn(f'"{adtest.PROBE_LAST_PART}"', probe)
         for mode in ("bare", "open", "late", "never"):
             self.assertIn(f'"{mode}"', probe)
         self.assertIn(f'"{adtest.VIDEO_FAILED} ($what, $extra)"', watch)
@@ -455,6 +529,7 @@ class SourcesTest(unittest.TestCase):
         self.assertIn('android:name=".AdVideoProbeActivity"\n'
                       '            android:exported="false"\n'
                       '            android:process=":probe"', manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

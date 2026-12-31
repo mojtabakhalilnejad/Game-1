@@ -13,9 +13,10 @@ emulator verified by emulator_smoke.use_emulator().
    opens it again and presses Back. Each time the app must say
    "AdResult: declined" and the SDK must still not have started.
 
-3. Runs AdVideoProbeActivity, the tests of the SDK's video view with no
-   network, no ad and no SDK configured. Nothing may crash, and a video that
-   fails must reach the error listener. The file is: missing and opened at once
+3. Runs AdVideoProbeActivity: the SDK's own video screen, with our view, over
+   an ad made up in the app; no network and nothing of the SDK configured.
+   Nothing may crash, a video that fails must reach the SDK's error listener,
+   and one that plays must make the SDK set REWARDED. The file is: missing and opened at once
    (below API 26 the framework's own view must crash on this, or the test proves
    nothing); arriving in parts, which must be waited for, played and completed;
    never whole, which must be given up after the limit; and never whole with
@@ -63,9 +64,10 @@ SAFE_SURFACE_API = 26
 # app/android/app/src/adtest/.../AdVideoProbeActivity.kt (checked by the test).
 PROBE = "ir.gameone.game_app.AdVideoProbeActivity"
 PROBE_WATCHED = "probe: watched view true"
-PROBE_REPLACED = "probe: the error listener replaced the view"
+# The SDK's own screen is done with the video: what it set, and our count.
+PROBE_FAILED = "probe: finished ERROR completed 0"
+PROBE_REWARDED = "probe: finished REWARDED completed 1"
 PROBE_LAST_PART = "probe: the last part"
-PROBE_COMPLETED = "probe: completed"
 # AdScreenWatch.kt and StoreAdsImpl.kt (checked by the test).
 VIDEO_FAILED = "ad video: failed"
 VIDEO_COMPLETED = "ad video: completed"
@@ -77,27 +79,30 @@ NOT_READY = "ad video: failed (not ready)"
 VIDEO_LINES = ("ad video:", "ad closed:")
 CRASH = "IWindowSession"
 PROBE_SECONDS = 60
-VIDEO_SECONDS = 90
+# A real ad may hold several videos, each with an end page.
+FOLLOW_SECONDS = 300
+# How long a page with no close control may count down before Back is pressed.
+END_PAGE_SECONDS = 45
 CLOSE_TRIES = 6
 # What a close button of the SDK's end page may be called.
 CLOSE_LABELS = ("×", "✕", "✖", "X", "x", "بستن", "close", "Close", "CLOSE")
 # What each probe must log, in this order, and what it must not.
 PROBES = {
     "open": (
-        (PROBE_WATCHED, VIDEO_AT_OPEN, VIDEO_FAILED, PROBE_REPLACED),
+        (VIDEO_AT_OPEN, PROBE_WATCHED, VIDEO_FAILED, PROBE_FAILED),
         (VIDEO_READY, VIDEO_NEVER, VIDEO_COMPLETED),
     ),
     "late": (
-        (PROBE_WATCHED, VIDEO_AT_OPEN, PROBE_LAST_PART, VIDEO_READY,
-         VIDEO_COMPLETED, PROBE_COMPLETED),
+        (VIDEO_AT_OPEN, PROBE_WATCHED, PROBE_LAST_PART, VIDEO_READY,
+         VIDEO_COMPLETED, PROBE_REWARDED),
         (VIDEO_FAILED, VIDEO_NEVER, VIDEO_LEFT),
     ),
     "never": (
-        (PROBE_WATCHED, VIDEO_AT_OPEN, VIDEO_NEVER, NOT_READY, PROBE_REPLACED),
+        (VIDEO_AT_OPEN, PROBE_WATCHED, VIDEO_NEVER, NOT_READY, PROBE_FAILED),
         (VIDEO_READY, VIDEO_COMPLETED, VIDEO_LEFT),
     ),
     "leave": (
-        (PROBE_WATCHED, VIDEO_AT_OPEN, VIDEO_LEFT, NOT_READY, PROBE_REPLACED),
+        (VIDEO_AT_OPEN, PROBE_WATCHED, VIDEO_LEFT, NOT_READY, PROBE_FAILED),
         (VIDEO_READY, VIDEO_NEVER, VIDEO_COMPLETED),
     ),
 }
@@ -375,41 +380,81 @@ def ad_in_front():
                for line in top.splitlines())
 
 
+def count(messages, *prefixes):
+    return sum(m.startswith(prefixes) for m in messages)
+
+
+def playing(messages):
+    """Whether a video that was opened has neither completed nor failed."""
+    return count(messages, VIDEO_AT_OPEN) > count(
+        messages, VIDEO_COMPLETED, VIDEO_FAILED
+    )
+
+
 def verdict(messages, result):
     """What became of a shown ad."""
-    if any(m.startswith(VIDEO_COMPLETED) for m in messages):
-        earned = "earned" if result == "earned" else "not earned"
-        return f"completed, {earned} (AdResult: {result})"
-    if any(m.startswith(VIDEO_FAILED) for m in messages):
-        return f"video failed (AdResult: {result})"
-    return f"shown, video neither completed nor failed (AdResult: {result})"
+    videos = count(messages, VIDEO_AT_OPEN)
+    completed = count(messages, VIDEO_COMPLETED)
+    seen = f"(AdResult: {result}, videos {videos}, completed {completed})"
+    if result is None:
+        return f"not closed {seen}"
+    if count(messages, VIDEO_FAILED):
+        return f"video failed {seen}"
+    if videos and completed >= videos:
+        return f"completed, {'earned' if result == 'earned' else 'not earned'} {seen}"
+    return f"closed before the videos completed {seen}"
+
+
+def page_nodes(xml):
+    """What the screen offers to press or read, for the log."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    found = []
+    for node in root.iter("node"):
+        said = [node.get(key, "")[:40] for key in ("text", "content-desc", "resource-id")]
+        if any(said) or node.get("clickable") == "true":
+            press = "clickable" if node.get("clickable") == "true" else ""
+            found.append((*said, node.get("bounds", ""), press))
+    return found[:30]
 
 
 def follow_ad(phone, before):
     """Follows a shown ad to the app's result and prints it; [before] is how
-    many messages there were when it was asked for."""
-    ended = (VIDEO_FAILED, VIDEO_COMPLETED)
+    many messages there were when it was asked for.
+
+    Nothing is pressed while a video plays. After it, only a close control is
+    tapped, never the ad; Back is pressed when none shows up, and the SDK
+    counts that as not rewarded."""
 
     def new():
         return ad_messages(phone.read_log())[before:]
 
-    wait_until(lambda: any(m.startswith(ended) for m in new()), VIDEO_SECONDS)
-    time.sleep(SETTLE_SECONDS)
-    phone.screenshot("adtest-after-video.png")
-    result, used = None, []
-    for _ in range(CLOSE_TRIES):
+    deadline = time.monotonic() + FOLLOW_SECONDS
+    result, used, pages, since = None, [], [], None
+    while True:
         phone.check_alive()
         result = result_of(phone.dump())
-        if result:
+        if result or time.monotonic() > deadline:
             break
-        # Only the ad is closed, never the app behind it.
-        if ad_in_front():
-            if spot := close_control(phone.ui):
-                phone.tap(spot)
-                used.append("close control")
-            else:
-                smoke.shell("input", "keyevent", "4")
-                used.append("Back")
+        if not ad_in_front() or playing(new()):
+            since = None
+        else:
+            since = time.monotonic() if since is None else since
+            if (nodes := page_nodes(phone.ui)) not in pages:
+                pages.append(nodes)
+                print(f"ADTEST| end page {len(pages)}: {nodes}")
+                phone.screenshot(f"adtest-end-page-{len(pages)}.png")
+            if len(used) < CLOSE_TRIES:
+                if spot := close_control(phone.ui):
+                    phone.tap(spot)
+                    used.append(f"close control at {spot}")
+                    since = None
+                elif time.monotonic() - since >= END_PAGE_SECONDS:
+                    smoke.shell("input", "keyevent", "4")
+                    used.append("Back")
+                    since = None
         time.sleep(SETTLE_SECONDS)
     phone.screenshot("adtest-closed.png")
     lines = [m for m in new() if m.startswith(VIDEO_LINES)]
