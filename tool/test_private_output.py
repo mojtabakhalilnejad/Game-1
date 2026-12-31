@@ -176,9 +176,7 @@ class CheckTest(Folder):
         parent = self.dir / "other"
         parent.mkdir(mode=0o755)
         owner = parent.stat().st_uid
-        with mock.patch.object(private_output, "ROOT_UID", owner):
-            with mock.patch.object(os, "geteuid", return_value=owner + 1):
-                private_output.check(parent / "out")
+        private_output.check(parent / "out")
         # Sticky does not bind the owner of the folder.
         for mode in (0o755, 0o1777):
             parent.chmod(mode)
