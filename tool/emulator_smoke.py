@@ -60,6 +60,7 @@ PACKAGES = {
     "mock": "ir.gameone.game_app.mock",
     "bazaar": "ir.gameone.game_app",
     "myket": "ir.gameone.game_app",
+    "adtest": "ir.gameone.game_app.adtest",
 }
 PACKAGE = PACKAGES["mock"]
 

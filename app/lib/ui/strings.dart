@@ -153,6 +153,30 @@ abstract final class Strings {
   static const accessUnreadable =
       'فهرست پرونده‌های بازشده خوانده نشد. چیزی پاک نشده است.';
 
+  // Before a real ad: what the advertising company gets, then the wait.
+  static const adConsentTitle = 'پیش از نمایش تبلیغ';
+  static const adConsentIntro =
+      'برای نمایش تبلیغ، شرکت تبلیغاتی Adivery به اینترنت وصل می‌شود و '
+      'اطلاعاتی از این گوشی دریافت می‌کند، از جمله:';
+  static const adConsentApps = 'فهرست برنامه‌های نصب‌شده';
+  static const adConsentModel = 'مدل گوشی و نسخهٔ اندروید';
+  static const adConsentScreen = 'مشخصات صفحه‌نمایش';
+  static const adConsentOperator = 'اپراتور شبکه';
+  static const adConsentStore = 'فروشگاهی که برنامه از آن نصب شده است';
+  static const adConsentGame = 'نسخهٔ بازی و زمان نصب آن';
+  static const adConsentNetwork =
+      'نشانی اینترنتی (IP) و گزارش خطاهای بخش تبلیغ';
+  static const adConsentNotSent =
+      'خود بازی چیزی دربارهٔ نام یا پیشرفت شما نمی‌فرستد.';
+  static const adConsentOffline =
+      'پس از باز شدن قفل، پرونده بدون اینترنت اجرا می‌شود.';
+  static const adConsentAccept = 'موافقم و تبلیغ را نشان بده';
+  static const adConsentDecline = 'فعلاً نه';
+  static const adFetching = 'در حال دریافت تبلیغ…';
+
+  /// The test flavor's button.
+  static const adTest = 'آزمایش تبلیغ';
+
   // The mock build's stand-in for an ad.
   static const standInAd = 'تبلیغ آزمایشی';
   static const standInAdExplain =

@@ -354,7 +354,8 @@ class CheckApkManifestTest(unittest.TestCase):
         self.assertIn(
             f'if (privateTest) applicationIdSuffix = "{suffix}"', gradle
         )
-        self.assertEqual(gradle.count("applicationIdSuffix"), 2)
+        self.assertIn('applicationIdSuffix = ".adtest"', gradle)
+        self.assertEqual(gradle.count("applicationIdSuffix"), 3)
 
 
 if __name__ == "__main__":

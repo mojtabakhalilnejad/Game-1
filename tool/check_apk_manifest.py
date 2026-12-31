@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks the merged binary manifest of a finished APK.
 
-Usage: check_apk_manifest.py {mock|bazaar|myket} [--private-test] [--commit SHA]
+Usage: check_apk_manifest.py {mock|bazaar|myket|adtest} [--private-test]
+       [--commit SHA]
        APK [APK ...]
 
 Fails unless the package id is the flavor's, the app is neither debuggable nor
@@ -12,6 +13,15 @@ The flavor marker must be there once and name the flavor asked for: bazaar and
 myket share their package id. The build commit must be there once,
 as 40 lowercase hex digits, and be SHA when --commit gives one: a build without
 --dart-define=GIT_SHA says "unknown" and fails. Output that cannot be read fails.
+
+adtest is the test build of the ad SDK (ADR 0004), no store. It alone must
+request INTERNET and ACCESS_NETWORK_STATE, and no other permission but
+androidx's own (so no AD_ID, location or phone state). Nothing in it may be
+exported but MainActivity and androidx's profile receiver behind DUMP; the
+SDK's uninstall receiver, deep link activity and crash address must be gone;
+TRACK_ADVERTISING_ID must be false; cleartext traffic may not be allowed; and
+<queries> may hold only the entries listed here, the one place where it may name
+a store.
 
 --private-test, with mock alone, expects the id of a private test build in place
 of the mock one. Only tool/private_cases.py passes it; without it that id fails.
@@ -28,7 +38,9 @@ import sign_mock
 # applicationId and applicationIdSuffix in app/android/app/build.gradle.kts
 # (checked by the test).
 ID = "ir.gameone.game_app"
-PACKAGES = {"mock": f"{ID}.mock", "bazaar": ID, "myket": ID}
+PACKAGES = {
+    "mock": f"{ID}.mock", "bazaar": ID, "myket": ID, "adtest": f"{ID}.adtest",
+}
 # The mock APK of a private test build, with --private-test only.
 PRIVATE_TEST = f"{ID}.mock.privatetest"
 # Added by androidx.core; only this app's own signature can hold it.
@@ -41,17 +53,51 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 # The <meta-data> that the same manifest fills with the name of the Gradle flavor.
 FLAVOR_KEY = f"{ID}.STORE_FLAVOR"
 
+# For adtest only.
+NETWORK = ("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE")
+COMPONENTS = ("activity", "activity-alias", "service", "receiver", "provider")
+MAIN_ACTIVITY = f"{ID}.MainActivity"
+# Exported by androidx; only the shell and the system hold its permission.
+PROFILE_RECEIVER = "androidx.profileinstaller.ProfileInstallReceiver"
+DUMP = "android.permission.DUMP"
+REMOVED = (
+    "com.adivery.sdk.core.UninstallReceiver",
+    "com.adivery.sdk.networks.adivery.DeepLinkActivity",
+    "com.adivery.sdk.sentry.dsn",
+)
+TRACK = "com.adivery.sdk.TRACK_ADVERTISING_ID"
+# What the SDK's own manifest asks to see, and Flutter's PROCESS_TEXT.
+QUERY_PACKAGES = (
+    "ir.mservices.market", "com.farsitel.bazaar", "com.android.vending",
+    "com.huawei.hwid", "com.huawei.hms", "com.huawei.hwid.tv",
+)  # fmt: skip
+QUERY_DATA = {
+    "android.intent.action.VIEW": (
+        ("scheme", "myket"), ("scheme", "bazaar"), ("scheme", "market"),
+        ("scheme", "http"), ("scheme", "https"),
+    ),  # fmt: skip
+    "android.intent.action.PROCESS_TEXT": (("mimeType", "text/plain"),),
+}
+
 ANDROID = "http://schemas.android.com/apk/res/android:"
 # aapt2 also prints the resource id, which is what Android itself goes by.
 NAME, DEBUGGABLE, TEST_ONLY, PROTECTION, VALUE = (
     0x01010003, 0x0101000F, 0x01010272, 0x01010009, 0x01010024,
 )  # fmt: skip
+EXPORTED, PERMISSION, MIME_TYPE, SCHEME = 0x01010010, 0x01010006, 0x01010026, 0x01010027
+CLEARTEXT, NETWORK_CONFIG = 0x010104EC, 0x01010527
 IDS = {
     "name": NAME,
     "debuggable": DEBUGGABLE,
     "testOnly": TEST_ONLY,
     "protectionLevel": PROTECTION,
     "value": VALUE,
+    "exported": EXPORTED,
+    "permission": PERMISSION,
+    "mimeType": MIME_TYPE,
+    "scheme": SCHEME,
+    "usesCleartextTraffic": CLEARTEXT,
+    "networkSecurityConfig": NETWORK_CONFIG,
 }
 
 
@@ -98,6 +144,86 @@ def parse(text):
     return elements
 
 
+def parents(text):
+    """For each element of parse(text), the index of its parent, or None."""
+    found, open_elements = [], []
+    for line in text.splitlines():
+        if element := ELEMENT.fullmatch(line):
+            while open_elements and open_elements[-1][0] >= len(element[1]):
+                open_elements.pop()
+            found.append(open_elements[-1][1] if open_elements else None)
+            open_elements.append((len(element[1]), len(found) - 1))
+    return found
+
+
+def queried(elements, above):
+    """(problems, indices of the good entries) of everything in <queries>."""
+    problems, good = [], set()
+    for index, (element, attributes) in enumerate(elements):
+        parent = above[index]
+        if parent is None or elements[parent][0] != "queries":
+            continue
+        inside = [i for i, p in enumerate(above) if p == index]
+        if element == "package":
+            if not inside and attributes == {
+                android("name"): attributes.get(android("name"))
+            } and attributes[android("name")] in QUERY_PACKAGES:
+                good.add(index)
+                continue
+        elif element == "intent" and not attributes:
+            actions = [elements[i][1].get(android("name")) for i in inside
+                       if elements[i][0] == "action"]
+            data = [elements[i][1] for i in inside if elements[i][0] == "data"]
+            if len(inside) == 2 and len(actions) == 1 and len(data) == 1:
+                allowed = QUERY_DATA.get(actions[0], ())
+                if any(data[0] == {android(key): value} for key, value in allowed):
+                    good.update((index, *inside))
+                    continue
+        said = [elements[i][1] for i in (index, *inside)]
+        problems.append(f"<queries> holds what is not listed: <{element}> {said}")
+    return problems, good
+
+
+def adtest_problems(elements, above):
+    """The rules of adtest alone, but its permissions and <queries>."""
+    problems = []
+    names = [(e, a.get(android("name"))) for e, a in elements]
+    for permission in NETWORK:
+        if names.count(("uses-permission", permission)) != 1:
+            problems.append(f"does not request {permission} once")
+    for index, (element, attributes) in enumerate(elements):
+        name = attributes.get(android("name"))
+        if name in REMOVED:
+            problems.append(f"<{element}> {name} must be removed")
+        if attributes.get(android("usesCleartextTraffic"), "false") != "false":
+            problems.append(f"<{element}> allows cleartext traffic")
+        if android("networkSecurityConfig") in attributes:
+            problems.append(f"<{element}> has a network security config")
+        if element not in COMPONENTS:
+            continue
+        said = attributes.get(android("exported"))
+        filtered = any(
+            elements[i][0] == "intent-filter"
+            for i, p in enumerate(above) if p == index
+        )
+        if not (filtered if said is None else said != "false"):
+            continue
+        if (element, name) == ("activity", MAIN_ACTIVITY):
+            continue
+        guarded = attributes.get(android("permission")) == DUMP
+        if (element, name) == ("receiver", PROFILE_RECEIVER) and guarded:
+            continue
+        problems.append(f"exported <{element}> {name}")
+    track = [
+        attributes.get(android("value"))
+        for element, attributes in elements
+        if element == "meta-data" and attributes.get(android("name")) == TRACK
+    ]
+    if track != ["false"]:
+        problems.append(f"{TRACK} is {track}, not false once")
+    return problems
+
+
 def problems_in(flavor, text, commit=None, private_test=False):
     """A list of problems; empty means the manifest is correct."""
     try:
@@ -106,18 +232,23 @@ def problems_in(flavor, text, commit=None, private_test=False):
         return [f"cannot read the manifest: {error}"]
     package = PRIVATE_TEST if private_test else PACKAGES[flavor]
     allowed = ALLOWED.format(package)
-    problems = []
+    problems, in_queries = [], set()
+    if flavor == "adtest":
+        above = parents(text)
+        problems, in_queries = queried(elements, above)
+        problems += adtest_problems(elements, above)
     found = elements[0][1].get("package")
     if found != package:
         problems.append(f"package {found}, not {package}")
-    for element, attributes in elements:
+    for index, (element, attributes) in enumerate(elements):
         for flag in ("debuggable", "testOnly"):
             if attributes.get(android(flag), "false") != "false":
                 problems.append(f"<{element}> sets {flag}")
         # Also uses-permission-sdk-23 and any later kind of request.
         if element.startswith("uses-permission"):
             name = attributes.get(android("name"))
-            if name != allowed:
+            network = flavor == "adtest" and element == "uses-permission"
+            if name != allowed and not (network and name in NETWORK):
                 problems.append(f"requests permission {name}")
         if element.startswith("permission"):
             # 0x2 is signature.
@@ -129,6 +260,9 @@ def problems_in(flavor, text, commit=None, private_test=False):
         for key, value in attributes.items():
             # Only the expected marker's value may name a store.
             if marker and key == android("value") and value == flavor:
+                continue
+            # Already held to the exact list.
+            if index in in_queries:
                 continue
             if any(store in value.lower() for store in STORES):
                 problems.append(f"<{element}> names a store or billing: {value}")

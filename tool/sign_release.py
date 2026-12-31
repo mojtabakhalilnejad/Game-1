@@ -450,9 +450,11 @@ def sign(args):
     """Signs into --out and returns the report, or raises and leaves no --out."""
     if args.sdk:
         os.environ["ANDROID_HOME"] = args.sdk
-    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py).
-    if {"mock", "privatetest"} & set(args.package.split(".")):
-        raise Failed("a .mock package is a test build: never sign it for a store")
+    # Also ir.gameone.game_app.mock.privatetest (tool/private_cases.py) and
+    # ir.gameone.game_app.adtest, the test build of the ad SDK.
+    if {"mock", "privatetest", "adtest"} & set(args.package.split(".")):
+        raise Failed("a .mock package or an .adtest one is a test build: "
+                     "never sign it for a store")
     args.commit = args.commit.strip().lower()
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         raise Failed("--commit is the full 40-character commit of the CI run")

@@ -55,6 +55,15 @@ class AccessTest(unittest.TestCase):
         for flavor in check_access.FLAVORS:
             self.assertEqual(self.code(flavor), 0)
 
+    def test_adtest_may_lock_like_the_mock_and_is_no_store(self):
+        self.assertIn("adtest", check_access.FLAVORS)
+        self.assertNotIn("adtest", check_access.STORE_FLAVORS)
+        # setUp locks a case, as the store test above shows.
+        self.assertEqual(self.code("adtest"), 0)
+        self.ads("'adtest'")
+        for flavor in check_access.FLAVORS:
+            self.assertEqual(self.code(flavor), 1, flavor)
+
     def test_the_mock_cannot_count_as_real(self):
         self.ads("'mock'")
         self.assertEqual(self.code("mock"), 1)

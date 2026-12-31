@@ -39,13 +39,13 @@ def make_dex(defined=(), referenced=()):
 
 
 class CheckApkBillingTest(unittest.TestCase):
-    def run_check(self, *dexes):
+    def run_check(self, *dexes, adtest=False):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "app.apk")
             with zipfile.ZipFile(path, "w") as apk:
                 for i, dex in enumerate(dexes):
                     apk.writestr(f"classes{i + 1 if i else ''}.dex", dex)
-            return checker.check(path)
+            return checker.check(path, adtest)
 
     def test_an_apk_without_an_sdk_passes(self):
         # The app's own store names are no trace of an SDK.
@@ -64,6 +64,17 @@ class CheckApkBillingTest(unittest.TestCase):
             "ir.mservices.market.BILLING",
         ):
             self.assertTrue(self.run_check(make_dex(["La/B;"], [name])), name)
+
+    def test_adtest_lets_the_two_store_app_names_through_and_no_more(self):
+        dex = make_dex(["La/B;"], list(checker.ADTEST_NAMES))
+        self.assertEqual(self.run_check(dex, adtest=True), [])
+        self.assertTrue(self.run_check(dex))
+        for name in (
+            POOLAKEY, MYKET, "ir.mservices.market.BILLING",
+            "com.farsitel.bazaar.permission.PAY_THROUGH_BAZAAR",
+            "ir.cafebazaar.pardakht.InAppBillingService.BIND",
+        ):
+            self.assertTrue(self.run_check(make_dex([name]), adtest=True), name)
 
     def test_apk_without_dex_fails(self):
         self.assertTrue(self.run_check())

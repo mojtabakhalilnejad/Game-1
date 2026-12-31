@@ -5,8 +5,8 @@ Status: proposed.
 ## Decision
 The owner decided: case 1 is free without ads; another bundled case can be
 locked and is opened, for good on this phone, by watching one rewarded ad to the
-end. This step has the contract and a mock only: no SDK, no internet permission,
-no payment.
+end. The first step had the contract and a mock only: no SDK, no internet
+permission, no payment. A real SDK is now tried in a test build (below).
 
 - **What is locked** is `access.json` in `packages/bundled_cases`. It belongs to
   the build, not to a case, so it changes no case version, rubric or save.
@@ -44,8 +44,36 @@ no payment.
 - A real ad SDK needs the internet permission, a privacy notice and the owner's
   approval, in a later decision.
 
+## Adivery, in a test build only
+The owner approved Adivery for a test. Flavor `adtest` (`ir.gameone.game_app.adtest`)
+is no store build: debug-signed, Adivery's published test ids, never published
+(`tool/sign_release.py` refuses it), no account and no cost. mock, bazaar and myket
+have no ad SDK, no internet permission and no provider (`tool/check_apk_ads.py`,
+`tool/check_apk_manifest.py`). It may lock cases like the mock.
+
+- `com.adivery:sdk:4.10.1` directly, not its Flutter plugin, which would be in every
+  flavor. Its file and what it adds are pinned by SHA-256 in the Gradle build.
+- Nothing of it runs before the player has agreed: `configure` is called on the first
+  `load`, after the app's consent sheet.
+- Removed from its manifest: `AD_ID`, the exported uninstall receiver, the exported
+  deep link activity (it opens any address handed to it) and the crash address
+  entry. Google's advertising id is turned off. No user id, location or phone state.
+- What still leaves the phone when it starts: the list of installed apps (all that
+  are not part of the system; from Android 11 only those Android lets the app see),
+  model, Android version, screen, carrier, the installer, and the game's version and
+  install time. The server also sees the IP address. The consent sheet says so.
+- The SDK's crash reporter (Sentry) cannot be switched off here: whether it runs and
+  where it sends is in Adivery's server answer.
+- It fetches the next ad by itself after one is closed and retries after a failure,
+  after pauses that grow to 20 s, until the app ends. There is no public switch for
+  that.
+
+Open before any store build: consent wording and the installed-app list, the crash
+reporter, the privacy notice and store text, the Myket and Bazaar rules, and real
+ids. Store flavors stay without a provider.
+
 ## Before a real provider
-Nothing here is chosen or installed. All of it needs the owner's approval first.
+For a store flavor nothing is chosen or installed. All of it needs the owner's approval first.
 
 - One network only, pinned to an exact version. No user id, profile data, location
   or phone state goes to it. The merged manifest is checked for every permission.

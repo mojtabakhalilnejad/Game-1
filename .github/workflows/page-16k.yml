@@ -79,6 +79,7 @@ jobs:
           python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
             --access packages/bundled_cases/access.json "$apk"
           python3 tool/check_apk_stand_in.py "$FLAVOR" "$apk"
+          python3 tool/check_apk_ads.py "$FLAVOR" "$apk"
           python3 tool/check_apk_native.py --libs compressed "$apk"
           sha256sum "$apk"
           echo "apk-sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
