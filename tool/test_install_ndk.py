@@ -17,11 +17,21 @@ VERSION = re.search(r"^version=(\S+)", TEXT, re.M)[1]
 TOP = re.search(r"^top=(\S+)", TEXT, re.M)[1]
 
 
-def archive(revision=VERSION):
+BIN = "toolchains/llvm/prebuilt/linux-x86_64/bin"
+TOOLS = ("ndk-build", f"{BIN}/clang", f"{BIN}/llvm-strip")
+
+
+def archive(revision=VERSION, without=None, mode=0o755, changed=None):
+    """without: a tool that is missing. changed: the one that gets mode."""
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as file:
         file.writestr(f"{TOP}/source.properties", f"Pkg.Revision = {revision}\n")
-        file.writestr(f"{TOP}/ndk-build", "#!/bin/sh\n")
+        for tool in TOOLS:
+            if tool != without:
+                info = zipfile.ZipInfo(f"{TOP}/{tool}")
+                info.create_system = 3  # Unix, for the mode
+                info.external_attr = (mode if tool == changed else 0o755) << 16
+                file.writestr(info, "#!/bin/sh\n")
     return data.getvalue()
 
 
@@ -103,6 +113,55 @@ class InstallNdkTest(unittest.TestCase):
         done, _ = self.install([other], pinned=other)
         self.assertNotEqual(done.returncode, 0)
         self.assertFalse(self.target.exists())
+
+    def test_an_archive_without_a_tool_that_runs_is_not_installed(self):
+        for tool in TOOLS:
+            for bad in (archive(without=tool), archive(changed=tool, mode=0o644)):
+                with self.subTest(tool=tool):
+                    done, _ = self.install([bad], pinned=bad)
+                    self.assertNotEqual(done.returncode, 0)
+                    self.assertIn("missing or cannot run", done.stderr)
+                    self.assertFalse(self.target.exists())
+
+    def test_an_incomplete_install_in_its_place_fails_and_is_kept(self):
+        def missing(path):
+            path.unlink()
+
+        def empty(path):
+            path.write_text("")
+
+        def not_executable(path):
+            path.chmod(0o644)
+
+        def broken_link(path):
+            path.unlink()
+            path.symlink_to("nowhere")
+
+        for tool in TOOLS:
+            for spoil in (missing, empty, not_executable, broken_link):
+                with self.subTest(tool=tool, spoil=spoil.__name__):
+                    done, _ = self.install([archive()])
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    spoil(self.target / tool)
+                    before = sorted(self.target.rglob("*"))
+                    done, calls = self.install([])
+                    self.assertEqual((done.returncode, calls), (1, 0), done.stdout)
+                    self.assertIn("missing or cannot run", done.stderr)
+                    self.assertEqual(sorted(self.target.rglob("*")), before)
+                    subprocess.run(["rm", "-r", str(self.target)], check=True)
+
+    def test_a_link_in_its_place_is_refused(self):
+        self.assertEqual(self.install([archive()])[0].returncode, 0)
+        real = self.dir / "elsewhere"
+        self.target.rename(real)
+        for goal in (real, self.dir / "nowhere"):
+            with self.subTest(goal=goal.name):
+                self.target.symlink_to(goal)
+                done, calls = self.install([])
+                self.assertEqual((done.returncode, calls), (1, 0), done.stdout)
+                self.assertIn("not a real folder", done.stderr)
+                self.assertTrue(self.target.is_symlink())
+                self.target.unlink()
 
     def test_something_else_in_its_place_is_not_touched(self):
         self.target.mkdir(parents=True)
