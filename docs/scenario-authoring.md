@@ -105,7 +105,7 @@ Limits:
 - A set samples routes. It does not hold every combination of flags, evidence and visited nodes that players can have, so passing is not proof that every old save loads.
 - It holds saves of the engine that wrote it. An engine released later, with the same case version, writes saves that no set holds.
 - It restores a published version straight into the current package, not through the versions between.
-- `tool/private_cases.py` does not run the check for private cases yet.
+- For private cases it runs in `tool/private_cases.py`, and only if their folder has sets.
 
 ## Code answers
 The engine and the validator compare an answer and a solution after the same steps:
