@@ -68,6 +68,7 @@ def record(version="1.2.0", files=FILES):
         "fingerprint": sign_release.published.fingerprint(digests),
         "files": digests,
         "ids": {},
+        "saves": "0" * 64,  # signing does not read the save set
     }
 
 

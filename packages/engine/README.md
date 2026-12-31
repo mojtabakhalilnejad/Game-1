@@ -26,6 +26,8 @@ if (step.rejection != null) { /* refused; step.state is unchanged */ }
 | `Playthrough` | State plus ordered history; what the app plays with and saves |
 | `Rejection`, `ScenarioError` | Why an action or a package was refused |
 
+`dart run bin/save_set.dart CASE_DIR SAVES_DIR` writes the save set of the upgrade check ([how](../../docs/scenario-authoring.md#upgrade-check)).
+
 Actions, events and state have a plain JSON form. Event lists cannot be changed.
 
 ## Refusals worth knowing

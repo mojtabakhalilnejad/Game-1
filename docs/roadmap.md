@@ -51,7 +51,7 @@ Before first publication:
 - The debug symbols of every published build are kept for as long as that version is in use, stored outside CI and labelled with the commit SHA, the flavor and the ABI. CI deletes its own copy after 90 days, and without the symbols a crash report cannot be read. The owner keeps them with `tool/keep_symbols.py` ([how](release-signing.md#keep-the-debug-symbols)).
 - CI rule: a published case version is immutable. The check is in CI and compares the bytes of `case.json`, the locales and the media with `published.json` ([how](scenario-authoring.md#published-versions)). It protects nothing until a version is recorded on release day; the signing script (`tool/sign_release.py`) refuses a store APK whose cases are not recorded.
 - Text keys and media named by old histories stay available, or get a history migration. CI keeps the text keys and asset ids of every recorded version; a new version may still replace the file behind an asset id. No history migration exists.
-- Upgrade check: old saves are replayed on the new package.
+- Upgrade check: old saves are replayed on the new package. CI restores a kept save set of every published version on the current package ([how](scenario-authoring.md#upgrade-check)). It samples routes, and protects a version from the day it is recorded.
 
 After the first release, not scheduled: online ranking ([ADR 0003](adr/0003-local-profile-and-scores.md)). It needs a server, so the Product Owner decides on the service, its cost and the privacy text first. Until then scores stay on the phone and no global rank is shown.
 

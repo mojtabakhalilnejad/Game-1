@@ -1,10 +1,10 @@
 name: android
 on:
   pull_request:
-    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'saves/**', 'schema/**', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'schema/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'tool/**', 'tools/validator/**', 'tools/private-cases-template/**', 'packages/engine/**', 'packages/billing/**', 'packages/bundled_cases/**', 'scenarios/**', 'saves/**', 'schema/**', '.github/workflows/android.yml']
   # By hand (Actions > android > Run workflow): a second signed build of main
   # without a code change (docs/mock-signing.md).
   workflow_dispatch:
