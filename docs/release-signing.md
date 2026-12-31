@@ -69,16 +69,66 @@ will never ask for them. The mock key of the test builds
 Use the run for the commit that was reviewed for release.
 
 1. On GitHub, signed in: **Actions**, **android**, that green run.
-2. Under **Artifacts**, download **apk-bazaar-** (then the commit) and unzip it
-   into a folder, here `download`. GitHub keeps it **14 days**.
-3. Download **symbols-bazaar-** too and keep it with the release. Without it
-   crash reports cannot be read. GitHub deletes it after 90 days.
+2. Under **Artifacts**, download **apk-bazaar-** (then the commit). Keep the
+   ZIP file, and also unzip it into a folder, here `download`. GitHub keeps it
+   **14 days**.
+3. Download **symbols-bazaar-** too and keep the ZIP file. Without it crash
+   reports cannot be read. GitHub deletes it after 90 days. Keep it as
+   [below](#keep-the-debug-symbols). (Safari may unzip downloads itself: turn off
+   Settings, General, "Open safe files after downloading", and download again.)
 4. In the same run open the job **apk (bazaar)**, then the step **Check sizes,
    store SDKs and checksums**. Near the end are lines of 64 characters followed
    by a file name. Copy the two lines ending in `arm64-v8a-bazaar-release.apk`
    and `armeabi-v7a-bazaar-release.apk` into a text file `sums.txt`.
 5. Get the signing script of the **same commit**: open that commit on GitHub,
    **Browse files**, **Code**, **Download ZIP**, and unzip it.
+
+### Keep the debug symbols
+
+First note, from the page of that run:
+
+- **Run id:** the number at the end of the page's address
+  (`.../actions/runs/NUMBER`).
+- **Digests:** under **Artifacts**, the `sha256:` value shown for
+  `symbols-bazaar-` and for `apk-bazaar-` [3]. Copy them from the page; do not
+  compute them from your downloaded files.
+
+Then, in the same unzipped repository folder, for every build you publish, one
+command:
+
+    python3 tool/keep_symbols.py save --symbols SYMBOLS_ZIP --apks APKS_ZIP --flavor bazaar --commit FULL_COMMIT --run-id RUN_ID --symbols-digest SYMBOLS_DIGEST --apks-digest APKS_DIGEST --archive ARCHIVE --sdk FULL_PATH/android-sdk
+
+- `SYMBOLS_ZIP` and `APKS_ZIP` are the two ZIP files as downloaded, not
+  unzipped folders. Do this within the APKs' 14 days.
+- `FULL_COMMIT` is as in step 5.
+- `ARCHIVE` is a folder of your own, outside every copy of the repository. Keep
+  it **private** and **back it up** like the key's copies, in two places. On
+  macOS and Linux the script makes it readable by you only, and refuses a folder
+  that others can access or that is a link (`chmod 700 ARCHIVE` fixes access).
+  On Windows the script cannot restrict or check who reads it.
+
+It checks the digests and that the files fit each other, and copies the symbols
+into `ARCHIVE/bazaar-VERSION-BUILD-COMMIT/`, with the run id and digests in
+`manifest.json`. It does not contact GitHub, so these are as you typed them. It
+never overwrites an entry. Signing does not change what the symbols fit. To check
+the kept files later, or a copy:
+
+    python3 tool/keep_symbols.py check --archive ARCHIVE
+
+A copy made without its permissions is refused on macOS and Linux:
+`chmod -R go-rwx COPY` fixes that. A USB stick that cannot store permissions
+must be copied back to your own disk to be checked.
+
+The check cannot tell two builds apart when only comments or blank lines differ,
+so take both artifacts from the same run.
+
+**Reading a crash trace:** save the whole trace, with its `***` header lines, as
+`trace.txt`. In the folder of the version that crashed, on a computer with the
+same Flutter version:
+
+    flutter symbolize -i trace.txt -d app.android-arm64.symbols
+
+Use `app.android-arm.symbols` for a 32-bit phone (`armeabi-v7a`).
 
 ## 5. Sign
 
@@ -118,3 +168,4 @@ your approval.
 
 1. [Sign your app](https://developer.android.com/studio/publish/app-signing)
 2. [apksigner](https://developer.android.com/tools/apksigner)
+3. [Validating artifacts](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
