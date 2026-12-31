@@ -276,12 +276,13 @@ def still_off(phone, package, when):
     print(f"ADTEST| {when}: no configure, no SDK file, 0 bytes sent")
 
 
-def wait_for_result(phone, ad_screen=False):
-    """The app's result; "ad shown" if ad_screen and the SDK's screen came up."""
+def wait_for_result(phone, ad_screen=False, read=result_of):
+    """The app's result, as [read] finds it in a dump; "ad shown" if ad_screen
+    and the SDK's screen came up."""
     deadline = time.monotonic() + RESULT_SECONDS
     while True:
         phone.check_alive()
-        name = result_of(phone.dump())
+        name = read(phone.dump())
         if name:
             return name
         if ad_screen:
@@ -440,9 +441,10 @@ def page_nodes(xml):
     return found[:30]
 
 
-def follow_ad(phone, before):
-    """Follows a shown ad to the app's result and prints it; [before] is how
-    many messages there were when it was asked for.
+def follow_ad(phone, before, read=result_of):
+    """Follows a shown ad to the app's result, as [read] finds it in a dump,
+    prints and returns it; [before] is how many messages there were when the ad
+    was asked for.
 
     Nothing is pressed while a video plays. After it, only a close control is
     tapped, never the ad; Back is pressed when none shows up, and the SDK
@@ -455,7 +457,7 @@ def follow_ad(phone, before):
     result, used, pages, since = None, [], [], None
     while True:
         phone.check_alive()
-        result = result_of(phone.dump())
+        result = read(phone.dump())
         if result or time.monotonic() > deadline:
             break
         if not ad_in_front() or playing(new()):
@@ -481,6 +483,7 @@ def follow_ad(phone, before):
     print(f"ADTEST| video: {lines or 'no line: no video, or not our view'}")
     print(f"ADTEST| closed with: {used}")
     print(f"ADTEST| online outcome: {verdict(new(), result)}")
+    return result
 
 
 def decline_after_consent(phone, package):
@@ -545,16 +548,22 @@ def one_ad_per_process(phone):
     print(f"ADTEST| one ad per process: passed (first {result})")
 
 
-def drive(phone, apk):
-    package = phone.package
+def install_fresh(phone, apk):
+    """Installs over nothing, so that the app has no data, and keeps the screen
+    on and still."""
     for name in ("window_animation", "transition_animation", "animator_duration"):
         smoke.shell("settings", "put", "global", f"{name}_scale", "0")
     smoke.shell("svc", "power", "stayon", "true")
     smoke.shell("input", "keyevent", "82")
-    smoke.adb("uninstall", package, check=False, timeout=120)
+    smoke.adb("uninstall", phone.package, check=False, timeout=120)
     installed = smoke.adb("install", apk, timeout=300).decode(errors="replace")
     if "Success" not in installed:
         raise SmokeFailure(f"install failed: {installed}")
+
+
+def drive(phone, apk):
+    package = phone.package
+    install_fresh(phone, apk)
 
     phone.force_stop()
     phone.new_launch()
@@ -613,8 +622,10 @@ def drive(phone, apk):
     print(f"ADTEST| network on: {sent_now(package)} bytes sent in all")
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description="The adtest APK on an emulator.")
+def main(argv=None, steps=None, description="The adtest APK on an emulator."):
+    """Runs [steps](phone, apk), drive unless given, with the log captured; a
+    crash in it fails the run, and the network is turned on again."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--apk", required=True)
     parser.add_argument("--out", required=True, type=pathlib.Path)
     parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
@@ -637,7 +648,7 @@ def main(argv=None):
             logcat = subprocess.Popen(
                 smoke.command("logcat", "-v", "threadtime"), stdout=log
             )
-        drive(phone, args.apk)
+        (steps or drive)(phone, args.apk)
     except SmokeFailure as failure:
         problems.append(str(failure))
         phone.screenshot("failure.png")

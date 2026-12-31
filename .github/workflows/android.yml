@@ -378,6 +378,36 @@ jobs:
           path: app/build/app/outputs/flutter-apk/app-*-adtest-release.apk
           if-no-files-found: error
           retention-days: 14
+      # A second build, in a temporary copy: the same flavor with the invented
+      # locked case of the private-cases job, for the emulator job alone.
+      - name: Build the adtest APK with an invented locked case and check it
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -r tools/validator/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" tool/build_adtest_locked.py \
+            --out "$RUNNER_TEMP/locked" --build-number "$BUILD_NUMBER" \
+            --commit "$BUILD_SHA"
+          apk="$RUNNER_TEMP/locked/app-x86_64-adtest-locked.apk"
+          bytes=$(stat -c %s "$apk")
+          echo "$(basename "$apk"): $bytes bytes"
+          test "$bytes" -le 20000000
+          python3 tool/check_apk_billing.py --ad-sdk "$apk"
+          python3 tool/check_apk_manifest.py adtest --commit "$BUILD_SHA" "$apk"
+          python3 tool/check_apk_launcher.py adtest "$apk"
+          python3 tool/check_apk_cases.py --case scenarios/nilan-folio \
+            --case "$RUNNER_TEMP/locked/case" \
+            --access "$RUNNER_TEMP/locked/access.json" "$apk"
+          python3 tool/check_apk_stand_in.py adtest "$apk"
+          python3 tool/check_apk_ads.py adtest "$apk"
+          python3 tool/check_apk_native.py --libs compressed "$apk"
+          sha256sum "$apk"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          # Holds an invented case: only the emulator job may take it.
+          name: adtest-locked-apk-${{ env.BUILD_SHA }}
+          path: ${{ runner.temp }}/locked/app-x86_64-adtest-locked.apk
+          if-no-files-found: error
+          retention-days: 14
 
   # The SDK does not start before the player asks, and offline the app says the
   # ad is unavailable (tool/emulator_adtest.py). The try with a network is
@@ -385,7 +415,8 @@ jobs:
   adtest-emulator:
     needs: adtest
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # The limits of the steps below (20 + 18 + 10) and the downloads.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -401,6 +432,10 @@ jobs:
         with:
           name: adtest-apk-${{ env.BUILD_SHA }}
           path: apks
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: adtest-locked-apk-${{ env.BUILD_SHA }}
+          path: apks-locked
       - name: Allow KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -408,6 +443,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Start the emulator
+        id: emulator
         timeout-minutes: 20
         run: tool/start_emulator.sh "${{ matrix.api }}" emulator-out/emulator.log
       - name: Check the ad SDK stays off until asked for
@@ -416,6 +452,16 @@ jobs:
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           python3 tool/emulator_adtest.py --apk apks/app-x86_64-adtest-release.apk \
             --out emulator-out
+      # A real test ad on a locked card (NOT PROVEN lines if none is served).
+      # Runs also after a failure above; it reinstalls the app.
+      - name: Check a test ad opens a locked case for good
+        if: ${{ !cancelled() && steps.emulator.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 tool/emulator_adtest_locked.py \
+            --apk apks-locked/app-x86_64-adtest-locked.apk \
+            --out emulator-out/locked
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
