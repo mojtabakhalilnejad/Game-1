@@ -290,6 +290,11 @@ expected.
 5. On the report screen tap «کپی گزارش», paste it into a message and send it,
    with the phone's exact model and advertised RAM, and anything that looked
    wrong.
+6. Go back, reopen the chat and repeat steps 4 and 5 without scrolling, then
+   once more after scrolling far up. Say which report is which. The line
+   «Before the window» says whether a new list was built first; its times are
+   part of no result. These two runs test a guess about a long pause seen in an
+   earlier report. Its cause is not known.
 
 ## Measuring on a phone (no computer or cable needed)
 
