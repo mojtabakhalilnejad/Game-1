@@ -1,91 +1,111 @@
-# First store release: proposal
+# First store release: plan
 
-- Status: proposed, 2026-12-30. Nothing here is done: no release key, no upload, no publication. Each of those needs the Product Owner's approval.
-- Scope decided by the owner: Cafe Bazaar first, free, offline, no ads, no purchases. Myket later.
-- Bazaar rules below come from its developer pages [1-5], read on 30 December 2026 through a stored copy. Myket's publishing pages could not be read: confirm those points in its panel.
+- Status: draft, 2026-12-31. The owner made the decisions below. Nothing is released: no production signing, no real ad SDK in a store build, no upload. Those wait for the privacy points, the tests and the owner's approval.
+- Bazaar rules come from its developer pages [1-5], read on 30 December 2026 through a stored copy. They were not read again for this plan.
 
-## Decisions for the owner
-| # | Question | Proposal |
-|---|---|---|
-| 1 | Application id | `ir.<domain>.<game>`, on a domain the owner holds. The current `ir.gameone.game_app` is a placeholder. The id must name the game, not one case, because later cases go in the same app |
-| 2 | Store name and icon | The owner chose the name «آخرین بازدید» and icon B (`docs/store/art/`); the app and the launcher use them. Bazaar refuses a name similar to an existing one, so search it first |
-| 3 | Support email | Required by Bazaar and public. Not the account's own address |
-| 4 | Who makes and keeps the release key | The owner, on their own computer (see below) |
+## Decided
+| Topic | Decision |
+|---|---|
+| Stores | Cafe Bazaar and Myket, at the same time |
+| Store name, icon | «آخرین بازدید», icon B (`docs/store/art/`). Bazaar refuses a name similar to an existing one, so search it first |
+| Publisher | «استودیوبازی / BAAZISTUDIO» |
+| Application id | `ir.baazistudio.lastvisit` in both stores. It never changes after the first release |
+| Signing and versions | Same certificate in both stores. Same version codes, from one build number |
+| Cases | Two. Case 1 («تابلوی نیلان») is free, without ads, and works offline. Case 2 is locked |
+| Unlocking case 2 | One full watching of one rewarded ad (Adivery). It stays open on that phone and then works offline. Unlocking needs internet. Declining keeps it locked |
+| Money | No purchases. No ads inside the game. Nothing else |
+| Support email, production ad ids | Decided. Not written in this repository. The final values go in after the owner's approval |
 
-The id cannot be changed after the first release: a new id is a new app, without its users, rating or saved games.
+## Open
+- Age rating. 12+ was only an earlier proposal for case 1. For the whole game the owner has 15+ in mind. The final rating follows from the content of both cases and the stores' rules. Adivery says its SDK is not suitable for child-directed games: check the final rating against that too.
+- Whether Myket needs an electronic id for this content (6.20 below).
+- Where the [privacy policy](store/privacy-policy.fa.md) is published, if a panel asks for a link.
+- Myket's rule on where ads may lead for installs (below).
+- What the ad's end page does, and the installed-app list: settle them from official documents, checks in the panels and tests.
 
-## Signing
-- Android updates an app only if the new APK has the **same id, the same certificate** and a higher version code. Bazaar does not keep the developer's key, so **losing it means no update ever again**.
-- The release key is new and separate from the mock key: another file, another password, another place. The mock key has been in CI and signs test builds; it must never sign a store build.
-- The owner makes it offline and keeps two backups in different places, one outside the computer, and tests that one of them opens.
-- Proposal for the first release: CI builds the APK unsigned or with its throwaway key, and the owner signs it locally with a script that first checks the APK's build commit and the key's fingerprint and prints the checksum before and after ([release signing](release-signing.md)). The key never reaches GitHub. Signing in CI can be decided later.
-- We upload APKs, not an App Bundle: a bundle for Bazaar needs its own signing tool, and gains little for an app split by ABI already.
-
-## Packages for one release
-| File | Version code |
+## Packages and signing
+| File, built once per store | Version code |
 |---|---|
 | armeabi-v7a | build number + 1000 |
 | arm64-v8a | build number + 2000 |
 
-Bazaar's page lists only these two ABIs and requires the arm64 code to be the higher one, which it is. The x86_64 APK stays for emulators.
+- Bazaar lists only these two ABIs and requires the arm64 code to be higher [2]. The x86_64 APK is for emulators only.
+- Android updates an app only with the same id, the same certificate and a higher version code. So one store's app can update the other's, and the saved game stays. This is not yet tested with store builds.
+- A player must not be told to uninstall. That deletes the saved game and the unlock of case 2.
+- Bazaar does not keep the developer's key [3]. **A lost key means no update ever again.**
+- The owner's release key exists on the owner's own computer. It is separate from the mock key and never reaches GitHub. Still to confirm: two backups, one of them tested ([release signing](release-signing.md)).
+- We upload APKs, not an App Bundle.
+- **A build that holds case 2 is never made in this repository's Actions.** Its logs and artifacts are public ([private cases](private-cases.md)). The release build comes from the private store build path.
+- The mock app has another id and stays beside the store app. Its saved game does not move.
 
-## Bazaar and Myket on one phone
-| | Same id and key in both (proposed) | Different ids |
-|---|---|---|
-| Second store's app over the first | Updates it if its version code is higher; the saved game stays | Installs beside it: two icons, two saved games |
-| Lower or equal version code | Not a normal update. The player must not be told to uninstall: that deletes the saved game | Does not apply |
-| Different key | Android refuses the install | Does not apply |
+## Order of work
+1. Review and merge the store id, the signing guard and the Adivery test build.
+2. Finish the private store build path. Test it with both cases and test ids.
+3. Settle the privacy points from official documents, checks in the panels and tests: the policy, the end page and the age rating.
+4. The owner confirms the key backups. The owner and Dot give the go for production ids.
+5. Turn the provider on in store builds. Record both cases as published. Make the final build.
+6. Test the final build.
+7. Dot reviews the exact commit. The owner approves the exact files by SHA-256. Upload to both stores.
 
-So both stores must get the **same version code for the same release**, from one build number counter. This has not been tested with store builds. The test: install Bazaar 1, play to the middle, install Myket 2 over it, finish, and the reverse. `upgrade_check.py` already does this for the mock builds.
+<a id="checklist-for-the-first-bazaar-release"></a>
 
-The mock app has another id (`.mock`), so it stays beside the store app and its saved game does not move to it.
+## Checklist
 
-## Work before the first upload
-1. Done in branch `phase-1/store-build-without-billing`: no flavor has a billing SDK. Bazaar may refuse extra permissions, and an app that sells nothing should ask for none.
-2. Done in the same branch: CI reads each finished APK (`tool/check_apk_manifest.py`, `tool/check_apk_billing.py`) and fails on a wrong id or build commit, a debuggable or test-only app, any permission but the one androidx adds for itself (so no `INTERNET` or billing), or a trace of a store SDK.
-3. Final name, icon, label and at least one screenshot, without spoilers.
-4. The save test above on the store flavor, on API 24 and 27, and one real arm64 phone.
-5. ADR 0001 check 2 on a 2 GB phone, the 16 KB page check, and the debug symbols kept outside CI ([roadmap](roadmap.md)).
-6. About 5 people who do not know the story have played it.
-7. Dot reviews the exact commit; the owner approves the exact file by its SHA-256.
-
-## Panel
-Needed: APKs, category (cannot be changed later), specifications form, name, description, support email, icon, at least one screenshot. The page does not give picture sizes or an age rating question; read them in the panel. The price of a free app cannot be changed after release, so **ask Bazaar whether in-app purchases can still be added later** before publishing it as free.
-
-Review takes up to 3 working days, and Thursday, Friday and holidays do not count. 31 December 2026 is a Thursday, so a file sent then or on Friday is not looked at before Saturday 2 January and may be published as late as the middle of that week.
-
-## Checklist for the first Bazaar release
-
-State on 30 December 2026. "Done" means written and tested here, not reviewed or
-run on a real device unless it says so.
+State on 31 December 2026, as reported. "Open" means not merged.
 
 | Item | Who | State |
 |---|---|---|
-| Store build without billing, checked by CI (work 1 and 2 above) | Engineer | done |
-| Application id (decision 1) | Owner | waiting for owner |
-| Store name, launcher label and icon (decision 2) | Owner | waiting for owner |
-| Support email (decision 3) | Owner | waiting for owner |
-| Description, category, specifications form ([Panel](#panel)) | Owner | waiting for owner |
-| Screenshots without spoilers | Owner | waiting for owner |
-| Bazaar's answer on adding purchases later ([Panel](#panel)) | Owner | waiting for owner |
-| Signing script and [its guide](release-signing.md) | Engineer | done |
-| Each case's version [recorded as published](scenario-authoring.md#published-versions) and merged, **before** the release build (the signing script refuses otherwise) | Engineer | not done |
-| `main` is protected on GitHub: pull requests only, checks required, no force push. **It is not protected today**, so a direct push can bypass every check, the one for published versions too | Owner | waiting for owner |
-| Release key, two backups, one tested | Owner | waiting for owner |
-| `arm64-v8a` package of the release commit, signed | Owner | waiting for owner |
-| `armeabi-v7a` package of the release commit, signed | Owner | waiting for owner |
-| `release-checksums.txt` and certificate fingerprint recorded | Owner | waiting for owner |
-| Debug symbols of that run [kept](release-signing.md#keep-the-debug-symbols) outside CI, private and backed up | Owner | waiting for owner |
-| Save test on the store flavor (work 4) | Engineer, owner's phone | waiting for test |
-| [2 GB Android 7 or 8 phone](testing/release-devices.md) (ADR 0001 check 2) | Owner borrows one | waiting for test |
-| [16 KB pages](testing/release-devices.md), run on an emulator (`page-16k`), for the release commit | Engineer | passed at `a93cb77b`; repeat for the release commit |
-| Playtest by about 5 new people (work 6) | Owner | waiting for test |
-| Review of the exact commit | Dot | waiting for test |
-| Approval of the exact files by SHA-256, then upload | Owner | waiting for owner |
+| Store application id `ir.baazistudio.lastvisit` | Engineer | merged (PR 57) |
+| Signing guard for locked and private cases | Engineer | done (PR 58) |
+| Adivery in a test build | Engineer | PR 56 open |
+| Private store build path | Engineer | built; its PR follows |
+| Real provider in store builds, with production ids | Engineer | draft in work, with a placeholder id that signing refuses. Production ids need the owner's and Dot's go |
+| Publish records for both cases, before the release build. The record of case 2 stays private | Engineer | not done |
+| Final build of both stores from one build number | Engineer | not done |
+| Emulator upgrade test under the store id (API 24 and 27) | Engineer | not done |
+| Install test: Bazaar over Myket and Myket over Bazaar, with a saved game and an unlocked case 2 | Engineer | not done |
+| Final build: permissions read from each APK, under 20,000,000 bytes each ([ADR 0004](adr/0004-case-unlock.md)) | Engineer | not done |
+| Unlock tests: offline, no ad, closed early, declined (API 24 and 27) | Engineer | not done |
+| [16 KB pages](testing/release-devices.md), again on a build with the ad SDK | Engineer | passed at `a93cb77b`, without an ad SDK; repeat |
+| Debug symbols of the release build [kept](release-signing.md#keep-the-debug-symbols) | Owner | not done |
+| Production app and placement ids at Adivery, never in the repository | Owner | decided; go in after approval |
+| Installed-app list and the ad's end page: official documents, panels, tests | Engineer, Owner | not done |
+| Myket's rule on where ads may lead for installs | Owner, Engineer | open check |
+| Myket panel | Owner | ready |
+| Bazaar panel | Owner | ready |
+| Support email | Owner | decided; goes in before publication |
+| Release key on the owner's own computer | Owner | exists |
+| Two backups of the key, one tested | Owner | to confirm |
+| `main` protected on GitHub: pull requests only, checks required, no force push (not protected on 30 December; not checked since) | Owner | waiting |
+| Both panels' forms ([listing](store/listing.fa.md)), privacy policy, screenshots from the final build | Owner | waiting |
+| Playtest by about 5 new people | Owner | waiting |
+| [2 GB phone with Android 7 or 8](testing/release-devices.md) (ADR 0001, check 2) | Owner borrows one | waiting |
+| Review of the exact commit | Dot | not done |
+| Approval of the exact files by SHA-256, then upload | Owner | waiting |
 
-The two packages come from the `apk-bazaar-<commit>` artifact of that commit's
-`android` run; how to download and sign them is in
-[release signing](release-signing.md). The `x86_64` APK in it is not uploaded.
+## Bazaar
+- Needed: APKs, category (cannot be changed later), specifications form, name, description, support email, icon, at least one screenshot [4][5]. The pages give no picture sizes and no age rating question; read them in the panel.
+- The price of a free app cannot be changed after release. **Ask Bazaar whether in-app purchases can still be added later.**
+- Review takes up to 3 working days. Thursday, Friday and holidays do not count. 31 December 2026 is a Thursday. A file sent then or on Friday is not looked at before Saturday 2 January 2027, and may be published as late as the middle of that week.
+- Bazaar's rules on ads have not been read.
+
+## Myket
+These rows were given by our reviewer. We have not read the contract. **Check each one in the current contract.**
+
+| Row | Point | What it means here |
+|---|---|---|
+| 6.9 | Payments for digital services go through Myket | We sell nothing. A reward for watching an ad is not a purchase |
+| 6.10 | Only needed permissions | Read the merged permissions of the final APK |
+| (no number given) | Clear notice and consent for personal data | The sheet before the ad, and the policy |
+| 6.20 | Electronic id of digital content from the Ministry of Culture | Owner: find out whether it applies and how to get it |
+| 6.22 | Updates on Myket at the same time as elsewhere, or before | Never release to Bazaar first |
+
+**Open check.** Myket's published rule on ads: ads for apps that Myket carries may lead only to Myket [6]. It is not confirmed that Adivery's ads and end page keep to this for installs.
+
+## Not verified
+- The Bazaar pages were not opened again. Myket's contract and panel were not read.
+- Adivery's behaviour comes from reading SDK 4.10.1 and its policy [7]. It was not measured in our final build. The purposes, servers, TLS and contact address come from our reviewer's reading of the policy on 31 December 2026.
+- The states of the pull requests and panels are as reported on 31 December 2026.
 
 ## Sources
 1. [Package name](https://developers.cafebazaar.ir/en/guidelines/build-app/package-name)
@@ -93,3 +113,5 @@ The two packages come from the `apk-bazaar-<commit>` artifact of that commit's
 3. [App bundle and signing](https://developers.cafebazaar.ir/en/guidelines/app_bundle/)
 4. [Publishing rules](https://developers.cafebazaar.ir/en/app-publish-guidelines/app-publish-guidelines-print/)
 5. [Developer panel](https://developers.cafebazaar.ir/en/guidelines/developer-panel-guideline/guideline/)
+6. [Myket: advertising content](https://myket.ir/docs/publishing-rules/publishing/advertising-content/)
+7. [Adivery privacy policy](https://docs.adivery.ir/privacy-policy)
