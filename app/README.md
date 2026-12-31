@@ -85,6 +85,7 @@ and accusation puzzles.
 Flutter 3.50.4 (Dart 3.14.4), JDK 17.0.16+8 (Temurin), Gradle 9.5.0,
 Android Gradle Plugin 9.3.1, Kotlin 2.4.20, compile and target SDK 36,
 build tools 36.0.0, NDK 28.2.13676358, minimum Android 7.0 (API 24).
+CI installs the NDK first with `tool/install_ndk.sh`, which checks the download.
 `tool/install_flutter.sh DIR` installs the pinned Flutter on Linux.
 
 ## Run, test, build
@@ -191,7 +192,8 @@ So this is not a permanent leak by our app. A real phone has not been measured.
 `tool/check_apk_native.py` checks every 64-bit library: ELF `LOAD` alignment of
 at least 16384 and, if stored uncompressed, the same alignment inside the APK
 (compressed libraries are unpacked at install, so that does not apply to them).
-The app has not been run on a 16 KB system.
+Running it on a 16 KB system:
+[device checks](../docs/testing/release-devices.md), A.
 
 To read a stack trace, take the `symbols-<flavor>-<commit>` artifact of the CI
 run that built that APK (symbols of any other build do not work), save the whole
@@ -203,7 +205,9 @@ phone's processor:
 (`app.android-arm.symbols` for `armeabi-v7a`, `app.android-x64.symbols` for
 `x86_64`.) GitHub deletes the artifact after 90 days at most. Before any store
 release, keep a permanent copy of its symbols, labelled with the commit SHA,
-flavor and ABI (see the release conditions in `docs/roadmap.md`).
+flavor and ABI (see the release conditions in `docs/roadmap.md`), with
+`tool/keep_symbols.py`
+([how](../docs/release-signing.md#keep-the-debug-symbols)).
 
 R8 and resource shrinking are on (the Flutter default for release builds).
 
@@ -286,6 +290,11 @@ expected.
 5. On the report screen tap «کپی گزارش», paste it into a message and send it,
    with the phone's exact model and advertised RAM, and anything that looked
    wrong.
+6. Go back, reopen the chat and repeat steps 4 and 5 without scrolling, then
+   once more after scrolling far up. Say which report is which. The line
+   «Before the window» says whether a new list was built first; its times are
+   part of no result. These two runs test a guess about a long pause seen in an
+   earlier report. Its cause is not known.
 
 ## Measuring on a phone (no computer or cable needed)
 

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""Plays a case in the mock release APK on a running emulator, to the full
+"""Plays a case in a release APK on a running emulator, to the full
 ending, by what is on the screen.
 
 Usage: emulator_play.py --apk APK --out DIR [--serial emulator-PORT]
+                        [--flavor mock|bazaar|myket]
                         [--case DIR] [--timeout SECONDS]
        emulator_play.py --dry-run [--case DIR]
+
+--flavor names the APK's flavor (default mock), which gives the package id.
 
 It changes device settings and uninstalls the app, saved game included, so it
 only runs on an emulator named by --serial or ANDROID_SERIAL and verified.
@@ -988,7 +991,9 @@ def main():
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--serial", help="emulator-PORT, default: ANDROID_SERIAL")
+    parser.add_argument("--flavor", choices=tuple(smoke.PACKAGES), default="mock")
     args = parser.parse_args()
+    smoke.use_flavor(args.flavor)
     try:
         route = plan_route(*load_case(args.case))
     except (RouteError, KeyError, OSError, ValueError, StopIteration) as error:

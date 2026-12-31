@@ -381,12 +381,12 @@ class IntroAndReportTest(PlayerCase):
 
 
 class MainTest(unittest.TestCase):
-    def run_main(self, play_effect):
+    def run_main(self, play_effect, *argv):
         stdout, stderr = io.StringIO(), io.StringIO()
         with (
             tempfile.TemporaryDirectory() as out,
             mock.patch.object(
-                play.sys, "argv", ["x", "--apk", "a", "--out", out]
+                play.sys, "argv", ["x", "--apk", "a", "--out", out, *argv]
             ),
             mock.patch.object(smoke, "use_emulator"),
             mock.patch.object(smoke, "_serial", "emulator-5554"),
@@ -428,6 +428,20 @@ class MainTest(unittest.TestCase):
         code, out, _ = self.run_main(finished)
         self.assertEqual(code, 0)
         self.assertIn("result: PASS", out)
+
+    def test_the_flavor_names_the_package(self):
+        self.addCleanup(smoke.use_flavor, "mock")
+        for flavor, package in [(None, "mock"), ("bazaar", "bazaar")]:
+            seen = []
+
+            def finished(player):
+                seen.append((player.phone.package, smoke.PACKAGE))
+                player.done = player.required()
+
+            argv = ["--flavor", flavor] if flavor else []
+            code, _, _ = self.run_main(finished, *argv)
+            self.assertEqual(code, 0)
+            self.assertEqual(seen, [(smoke.PACKAGES[package],) * 2])
 
 
 if __name__ == "__main__":

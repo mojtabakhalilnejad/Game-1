@@ -48,7 +48,7 @@ Before first publication:
 - ADR 0001 check 2 is closed on a real 2 GB phone with Android 7 or 8.
 - The app has run on a device or emulator with 16 KB memory pages.
 - The release signing key is made and backed up outside this repository, separate from any test key.
-- The debug symbols of every published build are kept for as long as that version is in use, stored outside CI and labelled with the commit SHA, the flavor and the ABI. CI deletes its own copy after 90 days, and without the symbols a crash report cannot be read.
+- The debug symbols of every published build are kept for as long as that version is in use, stored outside CI and labelled with the commit SHA, the flavor and the ABI. CI deletes its own copy after 90 days, and without the symbols a crash report cannot be read. The owner keeps them with `tool/keep_symbols.py` ([how](release-signing.md#keep-the-debug-symbols)).
 - CI rule: a published case version is immutable, checked by a canonical fingerprint over `case.json`, the locales and the media manifest.
 - Text keys and media named by old histories stay available, or get a history migration.
 - Upgrade check: old saves are replayed on the new package.
