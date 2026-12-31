@@ -75,7 +75,12 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with WatchesCase {
   final _scroll = ScrollController();
-  final _newLines = GlobalKey();
+
+  /// The centre of the list. A new key makes a new list: [_showNewest].
+  var _newLines = GlobalKey();
+
+  /// Lines above the centre.
+  late int _split;
 
   /// Built once per line, so a new message does not rebuild the others.
   final Map<int, Widget> _built = {};
@@ -115,6 +120,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     super.initState();
     _lines = _items;
     _initial = _lines.length;
+    _split = _initial > _anchorAtEnd ? _initial : 0;
     _jumpToEnd();
   }
 
@@ -265,12 +271,23 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
   }
 
   void _showNewest() {
+    // Asked for: this ends a fling. Also before a new list replaces this one,
+    // or a reply arriving now would find the old one still in motion.
+    if (_scroll.hasClients) _scroll.jumpTo(_scroll.offset);
+    // A jump lays out every line on the way. From more than three screens up,
+    // a new list is built instead, anchored at the newest line.
+    final far =
+        _scroll.hasClients &&
+        _scroll.position.extentAfter > 3 * _scroll.position.viewportDimension;
     setState(() {
       _atEnd = true;
       _unseenBelow = false;
+      if (far) {
+        _newLines = GlobalKey();
+        _split = _lines.length;
+        _room = null;
+      }
     });
-    // Asked for: this ends a fling.
-    if (_scroll.hasClients) _scroll.jumpTo(_scroll.offset);
     _jumpToEnd(asked: true);
     scheduleCheck();
   }
@@ -322,7 +339,7 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
     }
     if (latest.length >= _lines.length) _lines = latest;
     final items = _lines;
-    final split = _initial > _anchorAtEnd ? _initial : 0;
+    final split = _split;
     final thread = bundle.scenario.threads[widget.threadId];
     final role = thread?.characters.length == 1
         ? bundle.scenario.characters[thread!.characters.single]?.roleKey
@@ -400,24 +417,27 @@ class _ChatScreenState extends State<ChatScreen> with WatchesCase {
             onTap: () {
               if (_timer != null) _moveOn(step);
             },
-            child: CustomScrollView(
-              key: const Key('chat-lines'),
-              controller: _scroll,
-              physics: const _NeverPastEnd(),
-              center: _newLines,
-              anchor: split == 0 ? 0 : 1,
-              slivers: [
-                // Grows upwards from the centre.
-                SliverList.builder(
-                  itemCount: split,
-                  itemBuilder: (_, i) => _line(items, split - 1 - i),
-                ),
-                SliverList.builder(
-                  key: _newLines,
-                  itemCount: items.length - split,
-                  itemBuilder: (_, i) => _line(items, split + i),
-                ),
-              ],
+            child: KeyedSubtree(
+              key: ObjectKey(_newLines),
+              child: CustomScrollView(
+                key: const Key('chat-lines'),
+                controller: _scroll,
+                physics: const _NeverPastEnd(),
+                center: _newLines,
+                anchor: split == 0 ? 0 : 1,
+                slivers: [
+                  // Grows upwards from the centre.
+                  SliverList.builder(
+                    itemCount: split,
+                    itemBuilder: (_, i) => _line(items, split - 1 - i),
+                  ),
+                  SliverList.builder(
+                    key: _newLines,
+                    itemCount: items.length - split,
+                    itemBuilder: (_, i) => _line(items, split + i),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
