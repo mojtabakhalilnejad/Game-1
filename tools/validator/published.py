@@ -17,13 +17,14 @@ the scenarios folder.
 check fails if the save set of a record is missing, changed or not one of that
 case and version, or if SAVES_DIR holds a file that is neither the set of a
 record nor of a current version. It fails if the current version is the last
-record and its content differs from that record, if it is neither the last record nor higher than it (going
-back to an earlier record is not allowed), or if an id of any registered
-version is gone or has another kind. With --base it also fails if a record of
-that git revision is not kept as it was, at the same place, or if a case has
-more than one new record, a new record for another version than the current
-one, or a new record whose files or save set are not those that revision holds:
-content and save set are merged first and recorded in a later change.
+record and its content differs from that record, if it is neither the last
+record nor higher than it (going back to an earlier record is not allowed), or
+if an id of any registered version is gone or has another kind. With --base it
+also fails if a record of that git revision is not kept as it was, at the same
+place, or if a case has more than one new record, a new record for another
+version than the current one, or a new record whose files or save set are not
+those that revision holds: content and save set are merged first and recorded
+in a later change.
 
 record appends the current, committed version and its committed save set. It
 writes only the register.
