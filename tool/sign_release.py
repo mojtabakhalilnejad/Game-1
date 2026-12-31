@@ -7,7 +7,7 @@ Usage: sign_release.py --in DIR --out DIR --keystore FILE --commit SHA
                        (--checksums FILE | --sha256-arm64 HEX --sha256-armv7 HEX)
                        --cert-sha256 HEX
                        [--key-alias NAME] [--password-stdin] [--sdk DIR]
-                       [--private FOLDER]
+                       [--private FOLDER [--private-folder-checked]]
 
 --commit must be the build commit in the manifest of both APKs, and
 --cert-sha256, the "SHA256:" line of `keytool -list -v`, the certificate of the
@@ -33,6 +33,9 @@ is no proof that a record was reviewed or merged.
 registers, save sets (FOLDER/saves), case list and access.json come from FOLDER,
 a committed git tree whose engine.sha is --commit. Only their case ids are
 printed, and never an ad id. Its access.json must lock every case but case 1.
+--out is then made readable by its owner only, and refused in a git, synced or
+shared folder or through a symlink (tool/private_output.py); on Windows it needs
+--private-folder-checked (docs/private-cases.md).
 
 --in is the unzipped CI artifact; only its arm64-v8a and armeabi-v7a APKs are
 taken. --out must not exist, and appears only when every check has passed.
@@ -65,6 +68,7 @@ import check_apk_manifest
 import check_apk_native
 import check_apk_stand_in
 import private_cases
+import private_output
 import sign_mock
 from sign_mock import Failed, keytool
 
@@ -644,15 +648,23 @@ def sign(args):
     keystore = check_keystore(args.keystore)
     # tool/private_cases.py leaves the lock file of its checkout changed.
     check_copy(args.commit, (private_cases.LOCK,) if private else ())
-    out = pathlib.Path(args.out).resolve()
+    if private:
+        out = private_output.check(args.out, args.private_folder_checked)
+    else:
+        out = pathlib.Path(args.out).resolve()
     if os.path.lexists(out):
         raise Failed(f"{out} already exists: nothing is overwritten, name a new one")
     if args.password_stdin and sys.stdin.isatty():
         raise Failed("--password-stdin would show what you type: leave it out")
     if not args.password_stdin and not sys.stdin.isatty():
         raise Failed("no terminal to ask for the password (on Windows use PowerShell)")
-    out.parent.mkdir(parents=True, exist_ok=True)
+    # With private cases nothing made here is for other users.
+    with private_output.owner_only() if private else contextlib.nullcontext():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        return sign_into(args, out, private, keystore, wanted, expected)
 
+
+def sign_into(args, out, private, keystore, wanted, expected):
     with tempfile.TemporaryDirectory(prefix=".signing-", dir=out.parent) as folder:
         inputs, signed = pathlib.Path(folder, "in"), pathlib.Path(folder, "signed")
         inputs.mkdir()
@@ -712,9 +724,12 @@ def sign(args):
                 )
         text = report(rows, args)
         (signed / "release-checksums.txt").write_text(text, encoding="utf-8")
-        if os.path.lexists(out):
+        if private:
+            private_output.publish(signed, out)
+        elif os.path.lexists(out):
             raise Failed(f"{out} appeared meanwhile: nothing is overwritten")
-        signed.rename(out)
+        else:
+            signed.rename(out)
     return text
 
 
@@ -736,6 +751,7 @@ def parser():
     found.add_argument("--password-stdin", action="store_true")
     found.add_argument("--sdk")
     found.add_argument("--private")
+    found.add_argument(private_output.OPTION, action="store_true")
     return found
 
 
@@ -749,7 +765,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("\nStopped. Nothing was written.", file=sys.stderr)
         return 1
-    except (Failed, OSError, ValueError, zipfile.BadZipFile,
+    except (Failed, private_output.Refused, OSError, ValueError, zipfile.BadZipFile,
             subprocess.TimeoutExpired) as error:  # fmt: skip
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

@@ -77,7 +77,12 @@ On your own computer, with the key of section 2. No download from Actions.
 tools 36.0.0 (section 1) and [git](https://git-scm.com/downloads). Flutter is not
 needed.
 
-**Put into one folder**, here `release`, that is not inside a git folder:
+**Put into one folder**, here `release`, that is not inside a git folder, is not
+synced or shared (not Dropbox, OneDrive, Google Drive or iCloud, which may
+include Desktop and Documents), and is readable by you only: on macOS and Linux
+`chmod 700 release`, on Windows as
+[described here](private-cases.md#who-can-read-the-output). Name it by its real
+path, not through a link.
 
 | Here | What |
 |---|---|
@@ -105,6 +110,11 @@ Then one command for each store, with the same key:
 
     python3 -B private/engine/tool/sign_release.py --private private --flavor myket --in myket --checksums myket/sums.txt --out signed-myket --keystore GAME-KEY/game-release.p12 --commit COMMIT --package ir.baazistudio.lastvisit --cert-sha256 FINGERPRINT --sdk FULL_PATH/android-sdk
 
+On Windows add `--private-folder-checked` to both, after you have checked
+`release` ([who can read the output](private-cases.md#who-can-read-the-output)):
+without it the script stops. The same option is needed for
+`private_cases.py --store`.
+
 Each asks for the password three times. `FINGERPRINT` and `FAIL` are as in
 section 5. The files to upload are the two APKs in `signed-bazaar` and in
 `signed-myket`.
@@ -118,10 +128,14 @@ it; if the folder was cloned on Windows, clone it again with
 after signing, for each store, into a private folder of your own that you back up
 (`BUILD` is the build number). macOS (on Linux `sha256sum` for `shasum -a 256`):
 
-    mkdir -p ARCHIVE/bazaar-BUILD && cp -R bazaar/symbols bazaar/sums.txt signed-bazaar/release-checksums.txt ARCHIVE/bazaar-BUILD/
-    (cd ARCHIVE/bazaar-BUILD && shasum -a 256 symbols/* > symbols.sha256)
+    (umask 077 && mkdir -p ARCHIVE && chmod 700 ARCHIVE && mkdir ARCHIVE/bazaar-BUILD && cp -R bazaar/symbols bazaar/sums.txt signed-bazaar/release-checksums.txt ARCHIVE/bazaar-BUILD/)
+    (umask 077 && cd ARCHIVE/bazaar-BUILD && shasum -a 256 symbols/* > symbols.sha256)
 
-Windows:
+`ARCHIVE` is not in a git, synced or shared folder. The second `mkdir` fails
+rather than write over an earlier build.
+
+Windows, after `ARCHIVE` is made and checked with `icacls`
+([how](private-cases.md#who-can-read-the-output)):
 
     New-Item -ItemType Directory ARCHIVE\bazaar-BUILD
     Copy-Item -Recurse bazaar\symbols, bazaar\sums.txt, signed-bazaar\release-checksums.txt ARCHIVE\bazaar-BUILD

@@ -4,7 +4,7 @@
 Usage: private_cases.py PRIVATE_DIR [--apk] [--target-platform PLATFORM]
                         [--build-number NUMBER]
        private_cases.py PRIVATE_DIR --store {bazaar|myket} --build-number NUMBER
-                        --out DIR [--compare DIR]
+                        --out DIR [--compare DIR] [--private-folder-checked]
 
 PRIVATE_DIR is laid out as tools/private-cases-template/, with this repository
 checked out in PRIVATE_DIR/engine at the commit named in engine.sha. If there are
@@ -24,7 +24,9 @@ no locked case unless the flavor has a real ad provider. --out, which must not
 exist, gets the APKs, sums.txt and symbols/: it is --in and --checksums of
 tool/sign_release.py --private. --compare names the --out of the other store:
 both must hold the same cases, files and version codes. app/pubspec.lock and the
-override are put back.
+override are put back. --out is made readable by its owner only, and refused in
+a git, synced or shared folder or through a symlink (tool/private_output.py); on
+Windows it needs --private-folder-checked (docs/private-cases.md).
 
 PRIVATE_DIR/ads.properties, optional and committed, names the ad ids of each
 store: bazaar.app=ID, bazaar.rewarded=ID and the same for myket. Without them a
@@ -47,6 +49,7 @@ import sys
 import tempfile
 
 import check_apk_ads
+import private_output
 
 OVERRIDES = "app/pubspec_overrides.yaml"
 LOCK = "app/pubspec.lock"
@@ -418,19 +421,17 @@ def check_apks(private, app, cases, count, commit):
     run([sys.executable, engine / "tool/check_apk_cases.py", *folders, *apks], app)
 
 
-def check_out(private, out):
-    """The resolved --out of a store build: new, and outside what is committed."""
-    out = pathlib.Path(out).resolve()
-    if os.path.lexists(out):
-        raise Failed(f"{out} already exists: nothing is overwritten, name a new one")
+def check_out(private, out, checked=False):
+    """The resolved --out of a store build: new, outside what is committed and
+    a place for private files (private_output.py)."""
+    resolved = pathlib.Path(out).resolve()
     for part in ("engine", "cases", LIST_PACKAGE, "saves"):
-        if out.is_relative_to(private / part):
+        if resolved.is_relative_to(private / part):
             raise Failed(f"--out may not be in {part}/")
-    # It holds private cases: never where a commit could take it along.
-    for folder in out.parents:
-        if os.path.lexists(folder / ".git"):
-            raise Failed(f"--out may not be in a git folder ({folder})")
-    return out
+    try:
+        return private_output.check(out, checked)
+    except private_output.Refused as error:
+        raise Failed(str(error)) from None
 
 
 def check_store(private, engine, cases, flavor):
@@ -541,27 +542,30 @@ def build_store(private, app, cases, flavor, number, commit, out, compare):
         run([sys.executable, engine / "tool" / script, *arguments, *apks], app)
     if compare:
         compare_stores(outputs, flavor, pathlib.Path(compare))
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".store-", dir=out.parent) as folder:
-        made = pathlib.Path(folder, "made")
-        (made / "symbols").mkdir(parents=True)
-        for path in apks:
-            shutil.move(path, made / path.name)
-        for path in kept:
-            shutil.move(path, made / "symbols" / path.name)
-        sums = "".join(
-            f"{hashlib.sha256((made / p.name).read_bytes()).hexdigest()}  {p.name}\n"
-            for p in apks
-        )
-        (made / "sums.txt").write_text(sums, encoding="utf-8")
-        if os.path.lexists(out):
-            raise Failed(f"{out} appeared meanwhile: nothing is overwritten")
-        made.rename(out)
+    with private_output.owner_only():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".store-", dir=out.parent) as folder:
+            made = pathlib.Path(folder, "made")
+            (made / "symbols").mkdir(parents=True)
+            for path in apks:
+                shutil.move(path, made / path.name)
+            for path in kept:
+                shutil.move(path, made / "symbols" / path.name)
+            sums = "".join(
+                f"{hashlib.sha256((made / p.name).read_bytes()).hexdigest()}  "
+                f"{p.name}\n"
+                for p in apks
+            )
+            (made / "sums.txt").write_text(sums, encoding="utf-8")
+            try:
+                private_output.publish(made, out)
+            except private_output.Refused as error:
+                raise Failed(str(error)) from None
     print(f"{flavor}: APKs, sums.txt and symbols/ are in {out}")
 
 
 def verify(private, apk=False, platform=None, number=None, store=None, out=None,
-           compare=None):
+           compare=None, checked=False):
     private = private.resolve()
     engine = private / "engine"
     found = check_data(private)  # first: nothing has run on private content yet
@@ -571,7 +575,7 @@ def verify(private, apk=False, platform=None, number=None, store=None, out=None,
     check_tree(engine)
     check_access_file(private, found)
     if store:
-        out = check_out(private, out)
+        out = check_out(private, out, checked)
         check_store(private, engine, found, store)
     lock = (engine / LOCK).read_bytes()
     (engine / OVERRIDES).unlink(missing_ok=True)  # never write through a link
@@ -655,6 +659,9 @@ def main(argv=None):
                         help="with --store, the new folder for the APKs")
     parser.add_argument("--compare", type=pathlib.Path,
                         help="with --store, the --out of the other store")
+    parser.add_argument(private_output.OPTION, action="store_true",
+                        help="Windows, with --store: you checked that only your "
+                             "account can read the folder of --out")
     args = parser.parse_args(argv)
     if args.target_platform and not args.apk:
         parser.error("--target-platform needs --apk")
@@ -662,11 +669,11 @@ def main(argv=None):
         parser.error("--store and --apk are two different builds")
     if args.store and not (args.out and args.build_number):
         parser.error("--store needs --build-number and --out")
-    if (args.out or args.compare) and not args.store:
-        parser.error("--out and --compare need --store")
+    if (args.out or args.compare or args.private_folder_checked) and not args.store:
+        parser.error(f"--out, --compare and {private_output.OPTION} need --store")
     try:
         verify(args.private, args.apk, args.target_platform, args.build_number,
-               args.store, args.out, args.compare)
+               args.store, args.out, args.compare, args.private_folder_checked)
     except Failed as error:
         print(f"FAIL: {error}")
         return 1

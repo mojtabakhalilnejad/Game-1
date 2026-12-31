@@ -1059,6 +1059,62 @@ class PrivateTest(Fakes):
         self.assertIn("give --private", said)
         self.signs()
 
+    def signed_out(self, out, *extra):
+        return self.main(*extra, private=self.private, out=out)
+
+    @unittest.skipIf(os.name == "nt", "Unix permissions")
+    def test_signed_files_are_the_owners_alone(self):
+        before = os.umask(0)
+        self.addCleanup(os.umask, before)
+        out = self.dir / "private-out"
+        code, said = self.signed_out(out)
+        self.assertEqual(code, 0, said)
+        found = [out, *out.rglob("*")]
+        self.assertEqual(len(found), 4, found)
+        for path in found:
+            self.assertEqual(
+                path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path
+            )
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_no_git_or_synced_folder_link_or_overwrite(self):
+        (self.dir / "repo/.git").mkdir(parents=True)
+        (self.dir / "real").mkdir()
+        (self.dir / "link").symlink_to(self.dir / "real")
+        (self.dir / "taken").mkdir()
+        for name, why in (("repo/out", "git folder"), ("OneDrive/out", "synced"),
+                          ("link/out", "symlink"), ("taken", "already exists")):
+            with self.subTest(name):
+                code, said = self.signed_out(self.dir / name)
+                self.assertEqual(code, 1, said)
+                self.assertIn(why, said)
+        self.assertEqual(self.keytool_calls() + self.calls(), [])
+
+    def test_a_folder_made_meanwhile_is_not_overwritten(self):
+        out = self.dir / "meanwhile"
+        check = sign_release.check_output
+
+        def made_meanwhile(*args):
+            out.mkdir(exist_ok=True)
+            return check(*args)
+
+        with mock.patch.object(sign_release, "check_output", made_meanwhile):
+            code, said = self.signed_out(out)
+        self.assertEqual(code, 1, said)
+        self.assertIn("appeared meanwhile", said)
+        self.assertEqual(list(out.iterdir()), [])
+
+    def test_on_windows_only_with_the_owners_word(self):
+        out = self.dir / "win-out"
+        with mock.patch.object(sign_release.private_output, "windows",
+                               return_value=True):
+            code, said = self.signed_out(out)
+            self.assertEqual(code, 1, said)
+            self.assertIn("--private-folder-checked", said)
+            self.assertEqual(self.keytool_calls() + self.calls(), [])
+            code, said = self.signed_out(out, "--private-folder-checked")
+        self.assertEqual(code, 0, said)
+
     def test_the_engine_pin_is_the_commit(self):
         self.put("engine.sha", b"f" * 40)
         commit_all(self.private)

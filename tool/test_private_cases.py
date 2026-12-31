@@ -1,3 +1,5 @@
+import io
+import contextlib
 import hashlib
 import json
 import os
@@ -542,8 +544,60 @@ class StoreTest(Private):
         self.assertIn("already exists", output)
         self.assertNotIn("flutter build", calls)
 
+    @unittest.skipIf(os.name == "nt", "Unix permissions")
+    def test_the_output_is_the_owners_alone(self):
+        before = os.umask(0)
+        self.addCleanup(os.umask, before)
+        code, output, _ = self.build()
+        self.assertEqual(code, 0, output)
+        found = [self.out, *self.out.rglob("*")]
+        self.assertGreater(len(found), 5)
+        for path in found:
+            self.assertEqual(
+                path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600, path
+            )
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_no_synced_folder_and_no_link(self):
+        self.out = self.temporary / "Dropbox/built"
+        self.refused("synced or shared")
+        (self.temporary / "real").mkdir()
+        (self.temporary / "link").symlink_to(self.temporary / "real")
+        self.out = self.temporary / "link/built"
+        self.refused("through a symlink")
+
+    def test_on_windows_only_with_the_owners_word(self):
+        out = self.temporary / "built"
+        with mock.patch.object(private_cases.private_output, "windows",
+                               return_value=True):
+            with self.assertRaisesRegex(private_cases.Failed, "folder-checked"):
+                private_cases.check_out(self.private, out)
+            self.assertEqual(private_cases.check_out(self.private, out, True),
+                             out.resolve())
+        passed = []
+        with mock.patch.object(private_cases, "verify",
+                               side_effect=lambda *a: passed.append(a)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            for options in ([], ["--private-folder-checked"]):
+                private_cases.main(["x", "--store", "bazaar", "--build-number", "1",
+                                    "--out", "y", *options])
+        self.assertEqual([a[-1] for a in passed], [False, True])
+        # And verify() hands it on to the check of --out.
+        stop = private_cases.Failed("stop")
+        names = ("check_data", "check_pin", "check_tree", "check_access_file")
+        with mock.patch.multiple(private_cases,
+                                 **{name: mock.DEFAULT for name in names}), \
+                mock.patch.object(private_cases, "check_out",
+                                  side_effect=stop) as checks:
+            for checked in (False, True):
+                with self.assertRaisesRegex(private_cases.Failed, "stop"):
+                    private_cases.verify(self.private, store="bazaar", number=1,
+                                         out=out, checked=checked)
+        self.assertEqual([c.args[2] for c in checks.call_args_list], [False, True])
+
     def test_the_options(self):
         for options in (
+            ["--private-folder-checked"],
             ["--store", "bazaar", "--out", "x"],
             ["--store", "bazaar", "--build-number", "1"],
             ["--store", "bazaar", "--build-number", "1", "--out", "x", "--apk"],

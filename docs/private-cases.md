@@ -67,11 +67,41 @@ be opened, and signing refuses them.
 Each run does every check of the private run, `published.py check` and the store's
 rules for `access.json`, builds the two release APKs (ARM 32 and 64 bit) with the
 command and APK checks of the public CI, and writes them, `sums.txt` and
-`symbols/` to a new folder outside `cases/`, `bundled_cases/`, `engine/` and
+`symbols/` to a new folder ([who can read it](#who-can-read-the-output); on
+Windows add `--private-folder-checked`) outside `cases/`, `bundled_cases/`, `engine/` and
 `saves/`, and outside every git folder. Keep the symbols: they are needed to read a crash report. `--compare`
 refuses a build that does not hold the same id, version codes and case files as
 the other store's. A store without a real ad provider that locks a case is
 refused before anything is built.
+
+### Who can read the output
+The APKs, checksums and symbols of a build with private cases are for you alone,
+from `--store` here and from `sign_release.py --private`.
+
+- **macOS and Linux:** the script makes the `--out` folder `0700` and its files
+  `0600`, whatever your umask. It refuses an existing `--out`, a symlink on the
+  way (the system's own `/tmp` and `/var` of macOS are fine), a parent that
+  others may write to unless it is yours or sticky, any git folder, and folders
+  named Dropbox, OneDrive, Google Drive, iCloud Drive, Mobile Documents,
+  CloudStorage, My Drive, Public or `/Users/Shared`. It **cannot recognise** a
+  folder synced under another name, such as Desktop or Documents with iCloud:
+  choose a folder that nothing syncs or shares.
+- **Windows:** the script protects nothing and reads no access list. It stops
+  unless you add `--private-folder-checked`, which states that you checked that
+  only your account can read the folder `--out` goes into. In PowerShell, to make
+  such a folder and look:
+
+        New-Item -ItemType Directory FOLDER
+        icacls FOLDER /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)F"
+        icacls FOLDER
+
+  The last command must list your account and no one else (no `Everyone`,
+  `Users` or `Authenticated Users`). Administrators of the computer can still
+  take access. Keep the folder out of OneDrive and other synced places.
+
+Copies you make yourself, and what the build leaves in `engine/app/build/`, are
+not covered: keep the private folder itself readable by you only
+(`chmod 700` on macOS and Linux).
 
 The APKs carry a throwaway signature. Each case must be recorded as below before
 [release signing](release-signing.md#a-build-with-private-cases), which takes the
