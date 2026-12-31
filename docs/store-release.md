@@ -56,7 +56,7 @@ State on 31 December 2026, as reported. "Open" means not merged.
 | Item | Who | State |
 |---|---|---|
 | Store application id `ir.baazistudio.lastvisit` | Engineer | merged (PR 57) |
-| Signing guard for locked and private cases | Engineer | PR 58 open |
+| Signing guard for locked and private cases | Engineer | done (PR 58) |
 | Adivery in a test build | Engineer | PR 56 open |
 | Private store build path | Engineer | built; its PR follows |
 | Real provider in store builds, with production ids | Engineer | draft in work, with a placeholder id that signing refuses. Production ids need the owner's and Dot's go |
