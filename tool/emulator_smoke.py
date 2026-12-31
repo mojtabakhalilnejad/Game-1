@@ -169,6 +169,10 @@ class SmokeFailure(Exception):
     pass
 
 
+class TimedOut(SmokeFailure):
+    """adb() got no answer within its timeout."""
+
+
 class NotVerified(SmokeFailure):
     """There is no verified emulator to run adb on."""
 
@@ -478,7 +482,7 @@ def adb(*args, timeout=60, check=True):
         done = subprocess.run(line, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         if check:
-            raise SmokeFailure(f"adb {' '.join(args)}: no answer in {timeout} s")
+            raise TimedOut(f"adb {' '.join(args)}: no answer in {timeout} s")
         return b""
     if check and done.returncode != 0:
         output = (done.stdout + done.stderr).decode(errors="replace")
